@@ -1,0 +1,17 @@
+[package]
+name = "sk-matgen"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "sk_matgen"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sk-matgen"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

@@ -1,0 +1,17 @@
+[package]
+name = "sk-ffi"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "sk_ffi"
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+
+[dependencies]
+sk-core.workspace = true
+uniffi = { workspace = true, features = ["cli"] }

@@ -1,0 +1,219 @@
+Material:
+    Version:                   81
+    Feature level:             1
+    Name:                      tride_graph_9c0185381638c5da
+    Compilation Parameters:    -p mobile -a opengl -a metal -a vulkan -O --variant-filter stereo,motionVectors
+
+Shading:
+    Model:                     unlit
+    Material domain:           surface
+    Material Variant Filter:   true
+    Vertex domain:             object
+    Interpolation:             smooth
+    Shadow multiply:           false
+    Specular anti-aliasing:    false
+        Variance:              0.15
+        Threshold:             0.2
+    Clear coat IOR change:     true
+    Has custom depth:          false
+
+Raster state:
+    Blending:                  opaque
+    Color write:               true
+    Depth write:               true
+    Depth test:                true
+    Instanced:                 false
+    Double sided:              true
+    Culling:                   back
+    Transparency:              default
+
+Required attributes:
+    position
+    tangents
+    color
+    uv0
+
+Parameters:
+    FIELD NAME                 UNIFORM TYPE PRECISION    ASSOCIATED SAMPLER
+    baseColorFactor            float4       default      0            
+    emissiveStrength           float        default      0            
+    n0_power                   float        highp        0            
+    n0_octaves                 float        highp        0            
+    n0_omega                   float        highp        0            
+    n0_lacunarity              float        highp        0            
+    n0_invert                  float        highp        0            
+    n0_gamma                   float        highp        0            
+    n0_contrast                float        highp        0            
+    n0_seed                    float        highp        0            
+    n0_phase                   float        highp        0            
+    n0_loopCells               float        highp        0            
+    n1_scale                   float3       default      0            
+    n1_rotation                float3       default      0            
+    n1_translation             float3       default      0            
+    n2_power                   float        highp        0            
+    n2_octaves                 float        highp        0            
+    n2_omega                   float        highp        0            
+    n2_lacunarity              float        highp        0            
+    n2_invert                  float        highp        0            
+    n2_gamma                   float        highp        0            
+    n2_contrast                float        highp        0            
+    n2_seed                    float        highp        0            
+    n2_phase                   float        highp        0            
+    n2_loopCells               float        highp        0            
+    n3_scale                   float3       default      0            
+    n3_rotation                float3       default      0            
+    n3_translation             float3       default      0            
+    n4_power                   float        highp        0            
+    n4_octaves                 float        highp        0            
+    n4_omega                   float        highp        0            
+    n4_lacunarity              float        highp        0            
+    n4_invert                  float        highp        0            
+    n4_gamma                   float        highp        0            
+    n4_contrast                float        highp        0            
+    n4_seed                    float        highp        0            
+    n4_phase                   float        highp        0            
+    n4_loopCells               float        highp        0            
+    n5_mix                     float        default      0            
+    n6_scale                   float3       default      0            
+    n6_rotation                float3       default      0            
+    n6_translation             float3       default      0            
+    n7_power                   float        highp        0            
+    n7_octaves                 float        highp        0            
+    n7_omega                   float        highp        0            
+    n7_lacunarity              float        highp        0            
+    n7_invert                  float        highp        0            
+    n7_gamma                   float        highp        0            
+    n7_contrast                float        highp        0            
+    n7_seed                    float        highp        0            
+    n7_phase                   float        highp        0            
+    n7_loopCells               float        highp        0            
+    n8_mix                     float        default      0            
+    n9_repetition              float        default      0            
+    n9_polygonSides            float        default      0            
+    n9_gamma                   float        default      0            
+    n9_invert                  float        default      0            
+    n10_bg                     float3       default      0            
+    n11_inputMin               float        default      0            
+    n11_inputMax               float        default      0            
+    n11_outputMin              float        default      0            
+    n11_outputMax              float        default      0            
+    n11_levels                 float        default      0            
+    n11_clamp                  float        default      0            
+    n12_scale                  float3       default      0            
+    n12_rotation               float3       default      0            
+    n12_translation            float3       default      0            
+    n13_repetition             float        default      0            
+    n13_polygonSides           float        default      0            
+    n13_gamma                  float        default      0            
+    n13_invert                 float        default      0            
+    n14_p0                     float        default      0            
+    n14_c0                     float3       default      0            
+    n14_p1                     float        default      0            
+    n14_c1                     float3       default      0            
+    n15_bg                     float3       default      0            
+    n16_bg                     float3       default      0            
+    n17_bg                     float3       default      0            
+    n17_fg                     float3       default      0            
+    _doubleSided               bool         default      0            
+
+Descriptors:
+    TYPE                       STAGES                     BINDING      FLAGS        
+    uniform buffer             vertex | fragment          0            dynamic offset
+
+Constants:
+
+Sub-passes:
+GLSL shaders:
+    #0   mobile vs 0x00   
+    #1   mobile fs 0x00   
+    #2   mobile vs 0x04   SKN
+    #3   mobile vs 0x08   DEP
+    #4   mobile fs 0x08   DEP
+    #5   mobile vs 0x0c   SKN|DEP
+    #6   mobile fs 0x18   DEP|PCK
+    #7   mobile vs 0x28   DEP|MNT
+    #8   mobile fs 0x28   DEP|MNT
+    #9   mobile vs 0x2c   SKN|DEP|MNT
+    #10  mobile fs 0x39   SSR
+
+ESSL1 shaders:
+
+Vulkan shaders:
+    #0   mobile vs 0x00   
+    #1   mobile fs 0x00   
+    #2   mobile vs 0x04   SKN
+    #3   mobile vs 0x08   DEP
+    #4   mobile fs 0x08   DEP
+    #5   mobile vs 0x0c   SKN|DEP
+    #6   mobile fs 0x18   DEP|PCK
+    #7   mobile vs 0x28   DEP|MNT
+    #8   mobile fs 0x28   DEP|MNT
+    #9   mobile vs 0x2c   SKN|DEP|MNT
+    #10  mobile fs 0x39   SSR
+
+Metal shaders:
+    #0   mobile vs 0x00   
+    #1   mobile fs 0x00   
+    #2   mobile vs 0x04   SKN
+    #3   mobile vs 0x08   DEP
+    #4   mobile fs 0x08   DEP
+    #5   mobile vs 0x0c   SKN|DEP
+    #6   mobile fs 0x18   DEP|PCK
+    #7   mobile vs 0x28   DEP|MNT
+    #8   mobile fs 0x28   DEP|MNT
+    #9   mobile vs 0x2c   SKN|DEP|MNT
+    #10  mobile fs 0x39   SSR
+
+Metal precompiled shader libraries:
+
+WGSL precompiled shader libraries:
+
+Chunks:
+    Name        Size
+    MAT_UIB     1766
+    MAT_SIB       23
+    MAT_SUB       23
+    MAT_CRC        4
+    MAT_REQA       4
+    MAT_SPAA       1
+    MAT_TRMD       1
+    MAT_SHAD       1
+    MAT_NAME      29
+    MAT_DBDI      18
+    MAT_DSLI       7
+    MAT_DOSI       1
+    MAT_CWRI       1
+    MAT_DWRI       1
+    MAT_SMDL       4
+    MAT_REFL       1
+    MAT_SHML       1
+    MAT_GLSL   48111
+    MAT_METL   51044
+    MAT_CPRM      80
+    MAT_REFM       1
+    MAT_PCON      45
+    MAT_BLEN       1
+    MAT_DOMN       1
+    MAT_VEDO       1
+    MAT_A2CO       1
+    MAT_CUMO       1
+    MAT_PROP       8
+    MAT_CSDP       1
+    MAT_STER       1
+    MAT_INTR       1
+    MAT_CIOR       1
+    MAT_SVAR       4
+    DIC_SPIR  127756
+    MAT_SPIR      85
+    MAT_STHR       4
+    MAT_DTES       1
+    MAT_A2CS       1
+    MAT_CONS       8
+    MAT_DOSS       1
+    MAT_DEWS       1
+    MAT_VERS       4
+    DIC_TEXT   53842
+    MAT_VFLT       4
+    MAT_REFT       1
+    MAT_FEAT       1
+    MAT_INST       1

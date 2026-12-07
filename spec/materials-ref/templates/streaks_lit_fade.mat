@@ -1,0 +1,56 @@
+material {
+    name : tride_graph_test,
+    shadingModel : lit,
+    blending : fade,
+    transparentShadow : true,
+    culling : back,
+    flipUV : false,
+    requires : [ color, uv0 ],
+    parameters : [
+        { type : float4, name : baseColorFactor },
+        { type : float, name : metallicFactor },
+        { type : float, name : roughnessFactor },
+        { type : float, name : emissiveStrength },
+        { type : float, name : n0_repetition },
+        { type : float, name : n0_polygonSides },
+        { type : float, name : n0_gamma },
+        { type : float, name : n0_invert },
+        { type : float, name : n1_p0 },
+        { type : float3, name : n1_c0 },
+        { type : float, name : n1_p1 },
+        { type : float3, name : n1_c1 },
+        { type : float, name : n2_p0 },
+        { type : float3, name : n2_c0 },
+        { type : float, name : n2_p1 },
+        { type : float3, name : n2_c1 },
+        { type : float3, name : n3_bg },
+        { type : float, name : n3_mix }
+    ]
+}
+fragment {
+    const vec3 SK_LUMA = vec3(0.2126, 0.7152, 0.0722);
+    float sk_luma(vec3 c) { return clamp(dot(c, SK_LUMA), 0.0, 1.0); }
+    float sk_gen_post(float g, float gamma, float invert) {
+        float r = (gamma == 1.0) ? g : pow(max(g, 0.0), max(gamma, 0.01));
+        return mix(r, 1.0 - r, clamp(invert, 0.0, 1.0));
+    }
+    vec3 sk_ramp2(float t, float p0, vec3 c0, float p1, vec3 c1) {
+        return mix(c0, c1, clamp((t - p0) / max(p1 - p0, 1e-6), 0.0, 1.0));
+    }
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        float g = clamp(length(getUV0() - vec2(0.5)) * 2.0 * materialParams.n0_repetition, 0.0, 1.0);
+        float t = sk_luma(vec3(sk_gen_post(g, materialParams.n0_gamma, materialParams.n0_invert)));
+        vec4 n1 = vec4(sk_ramp2(t, materialParams.n1_p0, materialParams.n1_c0, materialParams.n1_p1, materialParams.n1_c1), 1.0);
+        vec4 n2 = vec4(sk_ramp2(t, materialParams.n2_p0, materialParams.n2_c0, materialParams.n2_p1, materialParams.n2_c1), 1.0);
+        vec4 n3 = mix(vec4(materialParams.n3_bg, 1.0), n2, vec4(clamp(materialParams.n3_mix, 0.0, 1.0)));
+        vec3 rgb = max(n1.rgb, vec3(0.0));
+        vec4 c = vec4(rgb, materialParams.baseColorFactor.a * n1.a) * getColor();
+        c.a *= sk_luma(n3.rgb);
+        c.rgb *= c.a;
+        material.baseColor = c;
+        material.roughness = materialParams.roughnessFactor;
+        material.metallic = materialParams.metallicFactor;
+        material.emissive = vec4(rgb * materialParams.emissiveStrength, 0.0);
+    }
+}

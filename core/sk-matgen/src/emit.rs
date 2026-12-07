@@ -1,0 +1,201 @@
+use crate::graph::{Compiled, Uniform};
+use crate::Kind;
+use serde_json::Value;
+
+const BASE: &str = include_str!("glsl/base.glsl");
+const NOISE: &str = include_str!("glsl/noise.glsl");
+const BUMP: &str = include_str!("glsl/bump.glsl");
+
+pub fn shading_model(m: &Value) -> &'static str {
+    if m.get("materialType").and_then(Value::as_str) != Some("lit") {
+        return "unlit";
+    }
+    if m.get("transmission").is_none() && m.get("diffuseTransmission").is_some() {
+        return "subsurface";
+    }
+    "lit"
+}
+
+pub fn blending(m: &Value) -> &'static str {
+    match m.get("alphaMode").and_then(Value::as_str) {
+        Some("blend") => "fade",
+        Some("add") => "add",
+        Some("masked") | Some("mask") => "masked",
+        _ => "opaque",
+    }
+}
+
+fn decl(u: &Uniform) -> String {
+    let precision = if u.high { ", precision : high" } else { "" };
+    format!("        {{ type : {}, name : {}{} }}", u.ty.mat(), u.name, precision)
+}
+
+fn ident(id: &str) -> String {
+    id.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect()
+}
+
+pub fn source(id: &str, m: &Value, c: &Compiled, kind: Kind) -> String {
+    let model = shading_model(m);
+    let blend = blending(m);
+    let lit = model != "unlit";
+    let instanced = kind == Kind::Instanced;
+    let color = if kind == Kind::Mesh { "" } else { " * getColor()" };
+    let vertex_noise = !c.vtx.is_empty();
+    let bump = if lit { c.slots.get("bump") } else { None };
+
+    let mut head: Vec<String> = Vec::new();
+    head.push(format!("    name : sk_{}{},", ident(id), kind.suffix().replace('.', "_")));
+    head.push(format!("    shadingModel : {},", model));
+    head.push(format!("    blending : {},", blend));
+    if blend == "masked" {
+        head.push("    maskThreshold : 0.5,".to_string());
+    }
+    if blend == "fade" {
+        head.push("    transparentShadow : true,".to_string());
+    }
+    if blend == "add" {
+        head.push("    postLightingBlending : multiply,".to_string());
+    }
+    head.push("    culling : back,".to_string());
+    if m.get("doubleSided").and_then(Value::as_bool) == Some(true) {
+        head.push("    doubleSided : true,".to_string());
+    }
+    if model == "unlit" {
+        head.push("    shadowMultiplier : false,".to_string());
+    }
+    head.push("    flipUV : false,".to_string());
+    if instanced {
+        head.push("    instanced : true,".to_string());
+    }
+    if lit && m.get("transmission").is_some() {
+        head.push("    refractionMode : screenspace,".to_string());
+        head.push("    refractionType : thin,".to_string());
+    }
+    let mut requires: Vec<&str> = Vec::new();
+    if kind != Kind::Mesh {
+        requires.push("color");
+    }
+    if c.uv0 {
+        requires.push("uv0");
+    }
+    if !requires.is_empty() {
+        head.push(format!("    requires : [ {} ],", requires.join(", ")));
+    }
+    if c.noise {
+        let mut vars = vec!["{ name : skPos, precision : high }".to_string()];
+        if vertex_noise {
+            vars.push("{ name : skVtx, precision : high }".to_string());
+        }
+        head.push(format!("    variables : [ {} ],", vars.join(", ")));
+    }
+    let mut params: Vec<String> = c.surface.iter().chain(c.nodes.iter()).map(decl).collect();
+    for g in &c.groups {
+        params.push(format!(
+            "        {{ type : sampler2dArray, format : float, precision : high, name : {} }}",
+            g.sampler
+        ));
+    }
+    if instanced {
+        params.push("        { type : sampler2d, format : float, precision : high, name : instanceTransforms }".to_string());
+    }
+    head.push(format!("    parameters : [\n{}\n    ]", params.join(",\n")));
+
+    let mut out = String::new();
+    out.push_str("material {\n");
+    out.push_str(&head.join("\n"));
+    out.push_str("\n}\n");
+
+    if c.noise || instanced {
+        out.push_str("vertex {\n");
+        if vertex_noise {
+            out.push_str(BASE);
+            out.push_str(NOISE);
+        }
+        out.push_str("    void materialVertex(inout MaterialVertexInputs material) {\n");
+        if c.noise {
+            out.push_str("        material.skPos = vec4(getPosition().xyz, 0.0);\n");
+        }
+        if vertex_noise {
+            out.push_str("        material.skVtx = vec4(0.0);\n");
+            for l in &c.vtx {
+                out.push_str(l);
+                out.push('\n');
+            }
+        }
+        if instanced {
+            out.push_str(
+                "        mat4 sk_m = mat4(\n            texelFetch(materialParams_instanceTransforms, ivec2(0, instance_index), 0),\n            texelFetch(materialParams_instanceTransforms, ivec2(1, instance_index), 0),\n            texelFetch(materialParams_instanceTransforms, ivec2(2, instance_index), 0),\n            texelFetch(materialParams_instanceTransforms, ivec2(3, instance_index), 0));\n        vec3 sk_p = (sk_m * vec4(getPosition().xyz, 1.0)).xyz;\n",
+            );
+            if lit {
+                out.push_str("        material.worldNormal = normalize(getWorldFromModelNormalMatrix() * (mat3(sk_m[0].xyz, sk_m[1].xyz, sk_m[2].xyz) * (inverse(getWorldFromModelNormalMatrix()) * material.worldNormal)));\n");
+            }
+            out.push_str("        material.worldPosition = getWorldFromModelMatrix() * vec4(sk_p, 1.0);\n");
+        }
+        out.push_str("    }\n}\n");
+    }
+
+    out.push_str("fragment {\n");
+    out.push_str(BASE);
+    if c.noise {
+        out.push_str(NOISE);
+    }
+    if bump.is_some() {
+        out.push_str(BUMP);
+    }
+    out.push_str("    void material(inout MaterialInputs material) {\n");
+    if bump.is_none() {
+        out.push_str("        prepareMaterial(material);\n");
+    }
+    if !c.frag.is_empty() {
+        out.push_str(&c.frag);
+        out.push('\n');
+    }
+    if let Some(b) = bump {
+        out.push_str(&format!(
+            "        float sk_h = dot({}.rgb, SK_LUMA) * materialParams.bumpHeight;\n        material.normal = sk_bump(sk_h, getWorldPosition(), normalize(getWorldGeometricNormalVector()), getWorldTangentFrame());\n",
+            b
+        ));
+    }
+    if bump.is_some() {
+        out.push_str("        prepareMaterial(material);\n");
+    }
+    match c.slots.get("baseColor") {
+        Some(b) => out.push_str(&format!(
+            "        vec3 sk_bc = max({b}.rgb, vec3(0.0));\n        vec4 base = vec4(sk_bc, materialParams.baseColorFactor.a * {b}.a){color};\n",
+            b = b,
+            color = color
+        )),
+        None => out.push_str(&format!("        vec4 base = materialParams.baseColorFactor{};\n", color)),
+    }
+    if let Some(o) = c.slots.get("opacity") {
+        out.push_str(&format!("        base.a *= sk_luma({}.rgb);\n", o));
+    }
+    match c.slots.get("emissive") {
+        Some(e) => out.push_str(&format!(
+            "        vec3 emi = max({}.rgb, vec3(0.0)) * materialParams.emissiveStrength;\n",
+            e
+        )),
+        None => out.push_str("        vec3 emi = materialParams.emissiveFactor * materialParams.emissiveStrength;\n"),
+    }
+    if lit && m.get("rim").is_some() {
+        out.push_str("        float sk_nov = max(dot(shading_normal, shading_view), 0.0001);\n        emi += materialParams.rimColor * pow(max(1.0 - sk_nov, 0.0), max(materialParams.rimPower, 0.001));\n");
+    }
+    if blend == "fade" {
+        out.push_str("        base.rgb *= base.a;\n");
+    }
+    if blend == "add" {
+        out.push_str("        material.postLightingColor = vec4(base.a);\n");
+    }
+    if model == "subsurface" {
+        out.push_str("        float sk_k = 1.0 - clamp(materialParams.diffuseTransmission, 0.0, 1.0);\n        base.rgb *= sk_k;\n        material.thickness = sk_k;\n        material.subsurfacePower = 12.234;\n        material.subsurfaceColor = materialParams.diffuseTransmissionColor;\n");
+    }
+    out.push_str("        material.baseColor = base;\n        material.emissive = vec4(emi, 0.0);\n");
+    if lit {
+        out.push_str("        material.roughness = materialParams.roughnessFactor;\n        material.metallic = materialParams.metallicFactor;\n");
+    }
+    if lit && m.get("transmission").is_some() {
+        out.push_str("        material.transmission = materialParams.transmissionFactor;\n        material.ior = materialParams.ior;\n");
+    }
+    out.push_str("    }\n}\n");
+    out
+}

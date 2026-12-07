@@ -1,0 +1,12 @@
+[package]
+name = "sk-godot"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+sk-core.workspace = true
+godot.workspace = true

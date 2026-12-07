@@ -1,0 +1,14 @@
+/core/target/
+__pycache__/
+*.pyc
+/tools/filament/
+/reference/tride-projects/
+/reference/probes/in*
+/reference/probes/out*
+/reference/probes/ours*
+/reference/probes/*.log
+/reference/probes/*.txt
+/build/
+/samples/
+/addon/
+/player/
