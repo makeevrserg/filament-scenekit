@@ -237,7 +237,7 @@ fn lsystem_json(system: &sk_core::lsystem::LSystem, level: u32) -> Json {
     let frames: Vec<Json> = system
         .frames()
         .iter()
-        .map(|f| json!({"s": f.symbol.to_string(), "p": f.position, "h": f.heading, "l": f.left, "u": f.up, "sc": f.scale, "b": f.birth}))
+        .map(|f| json!({"s": f.symbol.to_string(), "p": f.position, "h": f.heading, "l": f.left, "u": f.up, "sc": f.scale[0], "s3": f.scale, "b": f.birth}))
         .collect();
     let geometry = if level >= 2 {
         let g = system.geometry();
@@ -247,7 +247,10 @@ fn lsystem_json(system: &sk_core::lsystem::LSystem, level: u32) -> Json {
     } else {
         Json::Null
     };
-    json!({"epoch": system.epoch(), "error": system.error(), "frames": frames, "flow": Json::Null, "geometry": geometry})
+    let flow = system.pulses().map_or(Json::Null, |t| {
+        json!({"rows": t.rows, "count": t.count, "capacity": t.capacity, "length": t.length, "tail": t.tail, "spread": t.spread})
+    });
+    json!({"epoch": system.epoch(), "error": system.error(), "frames": frames, "flow": flow, "geometry": geometry})
 }
 
 fn bench(manifest: &Path, from: &str, to: &str, steps: &str) -> Result<(), String> {

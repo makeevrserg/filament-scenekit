@@ -60,3 +60,16 @@ Designers build and edit animated logic scenes (hardwork_9.1, busy_onboarding_1.
 - WP-F (L-system for zen): running. WP-G (onboarding/busy pixel gaps): running.
 - WP-D Godot addon v2 is done, 699 headless checks pass. The editor needs a restart (stale GDExtension placeholder + v1 class cache); I asked the user. After the restart: rebuild the scenes via MCP.
 - Commits: main thread cannot commit (git-guard); use pr-creator for scenekit local repo + worktree when the user wants.
+
+## Status 2026-12-08 ~03:05
+- WP-F L-system is done (456/513 probes, zen frames exact, ~1 ms per update). Also fixed: paused-exit freeze (statemachine) and sk-matgen absent-input defaults taken from Tride runtime values (M_ probes).
+- WP-G: onboarding curl above 20000 clones is a global-phase wobble (Tride log). Random effector noise is per cloner slot. The remaining onboarding MAE comes from the random streak draw, which the owner accepted.
+- Rebuild by hand through MCP (builder agent, rules in briefs/rebuild.md): busy_6.1 is COMPLETE in res://scenes/busy_6_1.tscn. The export diff vs Tride shows 0 mismatches over 7203 values. Pixel MAE vs Tride is 1-6 (idle/start/work). Hardwork is in progress.
+- Addon gap fixes are done: typed condition values, input links, material/pointer graph targets, orphan materials, render snake_case pointer, vec3 tangent merge, node version, contour_points.
+- Sample: the right pane is switchable between "Godot export" (build/scenes/godot_<scene>) and "Tride data". capture2 takes src=<folder>.
+- Open items:
+  - zen pulses are not drawn;
+  - zen IBL blue excess;
+  - spot intensity is measured (manifest/4π);
+  - editor preview needs a Godot editor restart (asked the user);
+  - one-tick boundary offsets.

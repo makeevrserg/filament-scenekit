@@ -317,3 +317,64 @@ add('L_Z_pulse', scene(zen_gen(False, 25, pulse=True)), times=PT, level=1)
 
 open(P + '/batch_l1.txt', 'w').write('\n'.join(lines) + '\n')
 print(len(lines), 'L-system probes')
+
+# ===== round L2: open questions =====
+lines_l1 = lines
+lines = []
+probe('L2_trop_T2', '&(90)T(2)FS', values={"tropism": 0.5})
+probe('L2_trop_Tm1', '&(90)T(-1)FS', values={"tropism": 0.5})
+probe('L2_trop_T05', '&(90)T(0.5)FS', values={"tropism": 0.5})
+probe('L2_trop_30', '&(30)T(1)FS', values={"tropism": 0.5})
+probe('L2_trop_up', 'T(1)FS', values={"tropism": 0.5})
+probe('L2_trop_chain', '&(90)TFTFTFS', values={"tropism": 0.3})
+probe('L2_grow_move_arg', 'A', 'A=F(2)SA', growth=2.5, values={"growMove": True})
+probe('L2_grow_scale_arg', 'A', 'A=FS(2)A', growth=2.5, values={"growScale": True})
+probe('L2_grow_angle_arg', 'A', 'A=+(30)FSA', growth=2.5, values={"growAngle": True})
+probe('L2_grow_tropism', 'A', 'A=&(90)TFSA', growth=2.5, values={"growAngle": True, "tropism": 0.5})
+probe('L2_grow_offset', 'A', 'A=M(1,1,0)SA', growth=2.5, values={"growMove": True})
+probe('L2_return_branch', 'F[+FF/(30)RFS]FE')
+probe('L2_return_nested', 'F[+F[-FRFS]FE]FK')
+P12 = 'F[$W^(12)' + 'F' * 12 + ']FS'
+for waves, sub, ct in [(3, 4, 'bspline'), (1, 4, 'bspline'), (3, 1, 'catmull_rom'), (2.5, 1, 'catmull_rom'), (0.5, 1, 'catmull_rom'), (3, 2, 'catmull_rom')]:
+    probe('L2_ruffle_w%g_%s%d' % (waves, ct[:2], sub), P12, pens=pen(fold=0, columns=5, width=1, ruffle={"amplitude": 0.3, "waves": waves, "phase": 0}),
+          render=SW, curve={"type": ct, "subdivisions": sub}, level=2)
+PCURVE = 'F[$W^(12)F+(20)F/(40)&(15)F-(10)F]FS'
+probe('L2_pen_curve_1', PCURVE, pens=pen(fold=0, columns=3, width=1), render=SW, level=2)
+probe('L2_pen_curve_bs4', PCURVE, pens=pen(fold=0, columns=3, width=1), render=SW, curve={"type": "bspline", "subdivisions": 4}, level=2)
+probe('L2_pen_fold_ruffle', P12, pens=pen(fold=12, columns=5, width=1, ruffle={"amplitude": 0.3, "waves": 1, "phase": 0}), render=SW, level=2)
+probe('L2_pen_width_change', 'F[$W^(12)F!(0.5)FF!(2)F]FS', pens=pen(fold=0, columns=3, width=1), render=SW, level=2)
+probe('L2_zero_mid', 'FF(0)FS', render=SW, level=2)
+probe('L2_zero_end', 'FFF(0)S', render=SW, level=2)
+probe('L2_zero_start', 'F(0)FFS', render=SW, level=2)
+probe('L2_zero_all', 'F(0)F(0)S', render=SW, level=2)
+probe('L2_zero_bs4', 'FF(0)F(0)FS', render=SW, curve={"type": "bspline", "subdivisions": 4}, level=2)
+probe('L2_zero_pen', 'F[$W^(12)FF(0)F]FS', pens=pen(fold=0, columns=3, width=1), render=SW, level=2)
+probe('L2_zero_pen_all', 'F[$W^(12)F(0)F(0)]FS', pens=pen(fold=0, columns=3, width=1), render=SW, level=2)
+probe('L2_branch_bs4', 'FF[+FF]FF', render=SW, curve={"type": "bspline", "subdivisions": 4}, level=2)
+probe('L2_branch_cr4', 'FF[+FF]FF', render=SW, curve={"type": "catmull_rom", "subdivisions": 4}, level=2)
+probe('L2_curve_bend_cr4', PATH, render=SW, curve={"type": "catmull_rom", "subdivisions": 4}, level=2)
+probe('L2_taper_bend_bs4', PATH, render=dict(SW, taper=TAPER), curve={"type": "bspline", "subdivisions": 4}, level=2)
+probe('L2_uneven_bs4', 'F(0.2)F(2)+F(0.5)FS', render=SW, curve={"type": "bspline", "subdivisions": 4}, level=2)
+probe('L2_caps_branch', 'F[+FS]FE', render=dict(SW, capEnds=True), level=2)
+probe('L2_sweep_r8_bs4', PATH, render=dict(SW, radial=8, capEnds=True), curve={"type": "bspline", "subdivisions": 4}, level=2)
+open(P + '/batch_l2.txt', 'w').write('\n'.join(lines) + '\n')
+print(len(lines), 'L2 probes')
+lines = lines_l1
+
+# ===== round L3 =====
+lines_keep = lines
+lines = []
+probe('L3_trop_roll', '/(30)&(40)T(1)FS', values={"tropism": 0.5})
+probe('L3_trop_roll2', '+(30)&(60)/(20)T(2)FS', values={"tropism": 0.3})
+probe('L3_pen_roll', 'F[/(60)W^(12)FF]FS', pens=pen(fold=0, columns=3, width=1), render=SW, level=2)
+probe('L3_pen_turn', 'F[+(45)&(30)W^(12)FF]FS', pens=pen(fold=0, columns=3, width=1), render=SW, level=2)
+probe('L3_tube_roll', '/(60)&(30)FFS', render=SW, level=2)
+probe('L3_tube_down', '&(180)FFS', render=SW, level=2)
+probe('L3_ruffle_bs4_dense', 'F[$W^(12)FF]FS', pens=pen(fold=0, columns=5, width=1, ruffle={"amplitude": 0.3, "waves": 3, "phase": 0}),
+      render=SW, curve={"type": "bspline", "subdivisions": 4}, level=2)
+ZEN_TRD = os.path.expanduser('~/Desktop/scenekit/reference/tride-projects/zen_5.1/zen_5.1_export.trd')
+ZACT = 'act=0/set/timer_mode/enum/interval,0/set/work_total/number/1,1/fire/start,2/set/work_elapsed/number/0.1,3/set/work_elapsed/number/0.25,4/set/work_elapsed/number/0.5,5/set/pause/bool/true,7/set/pause/bool/false,11/set/work_elapsed/number/0.9,13/set/work_elapsed/number/1'
+lines.append(f"{ZEN}|{P}/out/L3_zen_session.json|times=0,1.5,2.5,3.5,4.5,6,8,11.5,13.5,16;{ZACT};noinst=0;lsys=1;base={ZEN_TRD}")
+open(P + '/batch_l3.txt', 'w').write('\n'.join(lines) + '\n')
+print(len(lines), 'L3 probes')
+lines = lines_keep

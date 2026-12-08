@@ -253,6 +253,8 @@ a string (an object fails to load) and has no effect.
   (ease-in-out) for every easing value (X_fade_cubic_* all equal). Only channels the destination keys are written during a fade: a
   channel both states key is lerped, a destination-only channel jumps to its value, a source-only channel keeps its last value
   (L_unkeyed_crossfade). A transition during a fade fades from a frozen snapshot of the layer's output (X_interrupt, X_fade_back).
+- A looping source that leaves on its clip-end wrap with pauseWhenExiting is frozen at the clip END value, not at the wrapped clock
+  (X_endpause_loop/cubic/percent1/once VERIFIED; zen camera following -> arc). A running source keeps looping (X_endrun_loop).
 - Actions run when the transition fires and are visible to later transitions in the next tick at the latest (X_action_then_cond).
   onEnter reportEvent fires on entering, also for the initial state on the first tick (X_onenter*).
 
@@ -307,3 +309,92 @@ negY posZ negZ`, mode `withinBox limited unlimited`, origin `bottom centerC cent
   BD_busy_xf against the model.
 - sk-core: `Scene::deformed_nodes()` and `Scene::deform_mesh(node_uid, positions, normals)` (mesh-local xyz triples; normals rotated
   by phi with the inverse-transpose stretch) so the renderer deforms on the CPU once per change.
+
+## 6. L-system (WP-F; oracle rounds L1-L3 2026-12-08, 513 probes)
+Labels as above. VERIFIED = `sk-probe` output equals the oracle within 1e-3 (`diff_l.py`); FITTED = read off oracle data, implemented,
+not yet re-diffed; STAT = random by design (owner: patterns may differ), compared by counts only.
+Probes: `reference/probes/tools/gen_l.py` writes `in_l/` and `batch_l1.txt` (469), `batch_l2.txt` (37), `batch_l3.txt` (8). Probe.kt
+`lsys=1` dumps `generatorFrames` + `generatorFlow` per sample, `lsys=2` adds `generatedGeometry`; sk-probe takes the same keys.
+Compare: `python3 -I reference/probes/tools/diff_l.py <ours_dir> reference/probes/out L_T_ L_W_ L_G_ L_V_ L_C_ L_R_ L_P_ L_MC_ L_Z_ L2_ L3_`.
+Timing: `core/target/release/sk-probe --bench <manifest> <growth_from> <growth_to> <steps>`. Code: `core/sk-core/src/lsystem/`.
+
+### 6.1 Turtle (VERIFIED: L_T_*, L_W_* sweep of every printable character, L2_trop_*, L3_trop_*)
+- Start frame H = +Y, L = -X, U = +Z (L = U x H) at the origin of the L-system node; frames and module matrices are node-local.
+- `+`/`-` rotate about U by +/-a, `&`/`^` about L by +/-a, `\`/`/` about H by +/-a (right-handed); default a = values.angle.
+  `|` 180 about U, `*` 180 about H (arguments ignored). `$` sets L = norm(Y x H), U = H x L (`$(x)` differs, unused, not matched).
+- `F`,`G` step drawing, `H` half step drawing, `f`/`h` the same without drawing (a non-drawing move ends the path); default length
+  values.move. `M(x,y,z)`/`m` offset x L + y H + z U; `P(x,y,z)`/`p` move to the node-local point; `R`/`r` back to the state at
+  the start of the current branch.
+- `"`/`_` multiply/divide the step, `!`/`?` the width, `;` multiplies the angle (argument, else move/scale/angleMultiplier).
+  `%` cuts the rest of the branch; an unmatched `]` is ignored. `:` `@` and other characters are not commands.
+- `T(x)`: H' = norm(H + tropism x (0,-1,0)); U' = norm(U - (U.H')H'), L' = U' x H' (the minimal-rotation variant is off by up to 0.08
+  on zen frames). No automatic tropism on `F`.
+- Modules: matrix columns (-L, H, U) times the module scale; scale = turtle width (relative, values.scale does not apply), `S(s)`
+  uniform, `S(x,y,z)` per axis; `align: world` drops the rotation.
+
+### 6.2 Derivation and growth (VERIFIED: L_G_*, L_V_*, L2_grow_*, all L_Z_det frames)
+- Generations = ceil(growth). Item level = the generation that created it (premise 0); the first successor module with the
+  predecessor's symbol keeps the predecessor's level (`F=FF` at growth 2.5 draws 4 + 4 x 0.5 = 6).
+- `_born` = clamp(growth - level + 1, 0, 1) (premise 1), `_age` = max(0, growth - level), `_level`, `_growth`, `_index`/`_total`
+  (position in / length of the final string), `_x _y _z` and `_length` (turtle position / path distance), `_move _scale _rotate`
+  (values), `params.<name>`; `random` = `_rnd`. Arguments are evaluated when the turtle reaches them; rule conditions see the final
+  `_growth` with `_age` = 0 and `_y` = 0.
+- `growMove` scales every step by `_born`, `growAngle` every turn and `T` by `_born`, `growScale` raises a width multiplier to
+  `_born` and scales modules by `_born` (the zen grammar divides by `max(_born, 0.001)` to undo growMove).
+- Rules: the first rule whose condition holds; a weighted first match picks among all matching weighted rules by weight.
+- `_rnd` is one value per rule application, stable while growth grows, 0 in the premise (STAT: Tride values look uniform in
+  [-1, 1]; ours hash). Stochastic choices STAT.
+- sk-core caches the derived string per generation count and extends it by one generation when growth crosses an integer;
+  conditions or rewritten-module arguments that read dynamic builtins or params add those to the cache key.
+
+### 6.3 Paths, curves, tube (VERIFIED: L_C_*, L2_zero_*, L2_branch_*, L3_tube_*; FITTED: taper by reach, vertical threshold 0.9)
+- The trunk path runs through branch points; a branch path starts at the branch point on its first drawing step. Each point keeps
+  the turtle width and U at its creation and the path distance.
+- Curve: `subdivisions` samples per segment; 1 means no smoothing. `catmull_rom` = cardinal Hermite, m_i = (1 - tension)
+  (P[i+1] - P[i-1]) with clamped ends; `bspline` = uniform cubic with reflected end points (interpolates both ends). Width and
+  distance are interpolated linearly; uv v = sampled arc length / path length.
+- Ring radius = width x values.scale / 2 x taper(distance / trunk reach) (taper is tree-relative, not per path: zen ring 1 = 1.2).
+- Ring frame: axis_k = forward difference of samples (last backward); U0 = norm(Y x T0), or norm(X x T0) when |T0.y| > 0.9;
+  U is transported by `from_to(T[k-1], T[k])` (skipped across a zero axis), L = U x T; vertex dir = -U cos t + L sin t,
+  t = 2 pi k / radial, no seam duplicate, uv (k / radial, v). Zero-length axes give L = 0 (Tride draws them that way).
+- Indices per quad (a, b1, b, a, a1, b1); flat caps: centre plus ring copy, normal -/+axis, uv 0.5 + 0.5 (cos, sin).
+  Round caps NOT matched (unused). `render.start/end/offset` trim by arc fraction (FITTED on L_C_sweep_start_end/offset).
+- `lines` mode emits the sampled polylines (trunk and pens); `none` emits nothing. Groups: trunk first (render.material), then one
+  per pen (Tride omits groups when the recipe has no pens).
+
+### 6.4 Ribbon pens (VERIFIED: L_R_*, L2_pen_*, L3_pen_*; FITTED: ruffle rows rule, lift along the folded normal)
+- A pen letter switches the branch's drawing into that pen; nested branches inherit it; pen paths draw only the ribbon.
+- Row frame: across = norm(U_point x T), lift axis = T x across (U_point interpolated between path points).
+- Columns c (odd 3-15), s = (1 - 2 j/(c-1)) hw, hw = pen.width x values.scale x width x pen.taper(v) / 2; v = (distance from the
+  pen start) / (distance to this path's tip). Position = across (s cos f - lift sin f sign s) + liftAxis (|s| sin f + lift cos f),
+  lift = amplitude x hw x (s/hw)^2 x sin(2 pi waves v + phase deg) on the +across half (s > 0) and sin(2 pi waves v) on the other
+  half (phase = offset between the two edges; VERIFIED on every row of L_R_ruffle).
+- Two vertex sets per row (front then back), front faces (a, a+1, b+1),(a, b+1, b), back reversed; normals from central
+  differences across columns and rows (one-sided at the edges), back = -front; uv (j/(c-1), v).
+- Rows per segment = subdivisions x ceil(share x 8 x waves / subdivisions) when the ruffle is on (share = segment length / path
+  length). APPROXIMATE: it reproduces the long zen leaf segments (8 rows) and the sub-1 probes, but Tride's zen leaves place rows on a
+  1/48 v grid with 2 or 4 rows per equal segment, and exact float ties (catmull subdivisions 2, share x 24 = 2) differ; zen pen row
+  counts are within 1-3 %. Ribbon normals at zero-length rows differ (normals only).
+
+### 6.5 Modules cloner, pulse (VERIFIED: L_MC_* placement; STAT: subset choice, L_P_*)
+- `distribution.mode: modules`: frames of the listed symbols in string order; `count` of them (all when fewer). Placement =
+  inverse(cloner world) x L-system node world x frame matrix, then the source orientation like any cloner. Which `count` frames
+  are taken is random (STAT).
+- Pulse: one at emit start, then every 1/rate x (1 +/- rateJitter); head = speed x (1 +/- speedJitter) x age; dropped when
+  head > reach + length + tail or above capacity; rows `head, route, 0, 1, rgb x intensity, 0` oldest first; no table when
+  enabled or emit is false. sk-core computes the table (`Scene::lsystem(id).pulses()`, FFI `lsystem_pulses`); the renderer does
+  not draw pulses yet (needs the flow attribute and material).
+
+### 6.6 Results (2026-12-08)
+- `diff_l.py`: 456 of 513 probes match. The rest are STAT (stochastic rules, `_rnd`, modules-cloner subset, pulse jitter/boundary
+  ticks) or listed above (ruffle row counts, zero-length ribbon normals, round caps, `$(x)`). Zen derandomised frames match exactly at
+  growth 1.84-25 and with wilt/bloom; zen trunk index counts are identical; zen growth 25 geometry max vertex error 0.012.
+- Real zen session (L3_zen_session): growth from the state machine equals Tride to 1e-7 at every sample; B/E/S module counts equal;
+  `finale_seeds` places 28 clones as in Tride.
+- `sk-probe --bench` zen growth 1.84 -> 25 in 600 updates: mean 1.04 ms, worst 1.52 ms per L-system update (incremental derivation);
+  the rest of the zen scene costs about 1 ms per tick.
+
+### 6.7 Material node defaults (VERIFIED from `TrideScene.materialGraphValues`, Probe.kt `matvals=1`, out/M_*.json, 4 scenes)
+An absent node input takes: mix.mix 0.5, gradient_generator.polygonSides 6 and gamma 2.2, noise.octaves 5, range.input 0.5 (x3),
+range.levels 8; every other absent input matches the sk-matgen table. Unresolved: hardwork material_7_2/material_8 report
+emissiveStrength 0 and range.outputMax 0 although material_8's manifest has outputMax 1.

@@ -89,6 +89,16 @@ pub struct GeneratedGeometry {
 }
 
 #[derive(uniffi::Record)]
+pub struct PulseRows {
+    pub rows: Vec<u8>,
+    pub count: u32,
+    pub capacity: u32,
+    pub length: f32,
+    pub tail: f32,
+    pub spread: f32,
+}
+
+#[derive(uniffi::Record)]
 pub struct LSystemInfo {
     pub id: String,
     pub node: String,
@@ -267,6 +277,19 @@ impl SkCore {
 
     pub fn lsystem_epoch(&self, id: String) -> u64 {
         self.scene().lsystem(&id).map_or(0, |s| s.epoch())
+    }
+
+    pub fn lsystem_pulses(&self, id: String) -> Option<PulseRows> {
+        let scene = self.scene();
+        let table = scene.lsystem(&id)?.pulses()?;
+        Some(PulseRows {
+            rows: floats_to_bytes(table.rows.iter().copied()),
+            count: table.count,
+            capacity: table.capacity,
+            length: table.length,
+            tail: table.tail,
+            spread: table.spread,
+        })
     }
 
     pub fn lsystem_geometry(&self, id: String) -> Option<GeneratedGeometry> {

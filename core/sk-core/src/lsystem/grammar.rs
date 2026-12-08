@@ -27,6 +27,7 @@ pub(crate) struct Grammar {
     pub premise: Vec<Module>,
     pub rules: Vec<Rule>,
     pub by_symbol: Vec<(char, Vec<usize>)>,
+    pub derive_uses: Uses,
 }
 
 impl Grammar {
@@ -47,7 +48,24 @@ impl Grammar {
                 None => by_symbol.push((r.predecessor, vec![i])),
             }
         }
-        Ok(Self { premise, rules: parsed, by_symbol })
+        let mut grammar = Self { premise, rules: parsed, by_symbol, derive_uses: Uses::default() };
+        let mut uses = Uses::default();
+        let mut merge = |u: Uses| {
+            uses.dynamic |= u.dynamic;
+            uses.params |= u.params;
+        };
+        for r in &grammar.rules {
+            if let Some(c) = &r.condition {
+                merge(c.uses);
+            }
+        }
+        for m in grammar.premise.iter().chain(grammar.rules.iter().flat_map(|r| r.successor.iter())) {
+            if grammar.rules_for(m.symbol).is_some() {
+                m.args.iter().for_each(|a| merge(a.uses));
+            }
+        }
+        grammar.derive_uses = uses;
+        Ok(grammar)
     }
 
     pub(crate) fn rules_for(&self, symbol: char) -> Option<&[usize]> {

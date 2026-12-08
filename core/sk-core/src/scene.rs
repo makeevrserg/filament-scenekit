@@ -338,7 +338,7 @@ impl Scene {
             noise: self.noise.as_ref(),
             time: self.time,
         };
-        let mut outputs = crate::lsystem::evaluate_all(&self.manifest, &mut self.lsystems);
+        let mut outputs = crate::lsystem::evaluate_all(&self.manifest, &mut self.lsystems, self.time);
         for def in &self.manifest.generators {
             let Some(cloner) = &def.cloner else { continue };
             let Some(node_index) = self.manifest.nodes.iter().position(|n| n.generator.as_deref() == Some(def.id.as_str()))
@@ -346,8 +346,12 @@ impl Scene {
                 continue;
             };
             let layout = match &cloner.distribution {
-                crate::manifest::Distribution::Modules(m) => crate::lsystem::module_layout(m, &self.lsystems),
-                other => cloner::layout(other),
+                crate::manifest::Distribution::Modules(m) => {
+                    let host = self.manifest.nodes.iter().position(|n| n.generator.as_deref() == Some(m.generator.as_str()));
+                    let to_cloner = self.worlds[node_index].inverse_affine().mul(&host.map_or(Mat4::IDENTITY, |h| self.worlds[h]));
+                    crate::lsystem::module_layout(m, &self.lsystems, &to_cloner)
+                }
+                other => cloner::layout(other).into_iter().map(|(p, q)| (p, q, [1.0; 3])).collect(),
             };
             outputs.push(evaluate_cloner(&ctx, node_index, &def.id, cloner, layout, &mut self.curl_paths));
         }
@@ -404,7 +408,7 @@ fn evaluate_cloner(
     node_index: usize,
     id: &str,
     def: &ClonerDef,
-    layout: Vec<(Vec3, Quat)>,
+    layout: Vec<(Vec3, Quat, Vec3)>,
     curl_paths: &mut HashMap<(usize, usize), EffectorCache>,
 ) -> GeneratorOutput {
     let manifest = ctx.manifest;
@@ -428,7 +432,7 @@ fn evaluate_cloner(
     let mut instances: Vec<Instance> = layout
         .into_iter()
         .enumerate()
-        .map(|(index, (position, rotation))| Instance { index, euler: [0.0; 3], rest: position, position, rotation, scale: [1.0; 3] })
+        .map(|(index, (position, rotation, scale))| Instance { index, euler: [0.0; 3], rest: position, position, rotation, scale })
         .collect();
     let selection = cloner::select(def, instances.len());
 

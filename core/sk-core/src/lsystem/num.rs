@@ -43,7 +43,7 @@ impl Builtin {
     }
 
     fn dynamic(self) -> bool {
-        matches!(self, Self::Age | Self::Growth | Self::X | Self::Y | Self::Z | Self::Length | Self::Index | Self::Total)
+        !matches!(self, Self::Level | Self::Rnd)
     }
 }
 

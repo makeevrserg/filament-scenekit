@@ -196,8 +196,12 @@ impl Machine {
             for action in &t.actions {
                 run(action, bindings, events);
             }
+            let leaving = &layer.states[layer.current];
+            let end_clip = leaving.clip.filter(|_| t.pause && wrapped && leaving.time_source.is_none() && matches!(t.exit, Some(Exit::End)));
             let source = if layer.fade.is_some() {
                 Source::Snapshot(output(&self.clips, layer, bindings, None).into_iter().collect())
+            } else if let Some(clip) = end_clip.map(|c| &self.clips[c]) {
+                Source::Snapshot(clip.tracks.iter().map(|(ch, curve)| (*ch, curve.sample(clip.duration))).collect())
             } else {
                 Source::Live { state: layer.current, time: layer.time, pause: t.pause }
             };

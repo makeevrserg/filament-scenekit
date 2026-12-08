@@ -2,10 +2,12 @@ mod derive;
 mod grammar;
 mod mesh;
 mod num;
+mod pulse;
 mod recipe;
 mod turtle;
 
 pub use mesh::{Geometry, Group};
+pub use pulse::PulseTable;
 pub use recipe::{CurveSettings, ModuleBinding, Pen, PenSection, Pulse, Recipe, Render, Ruffle, Values};
 pub use turtle::Frame;
 
@@ -21,20 +23,21 @@ use crate::scene::{GeneratorOutput, ModuleOutput};
 pub struct LSystem {
     source: (String, String, Vec<String>),
     grammar: Option<Result<Grammar, String>>,
-    derived: Option<(u32, Vec<u64>, Derived)>,
+    derived: Option<(Vec<u64>, Derived)>,
     key: Vec<u64>,
     epoch: u64,
-    frames: Vec<Frame>,
+    drawing: turtle::Drawing,
+    scratch: mesh::Scratch,
     geometry: Geometry,
+    emitter: pulse::Emitter,
 }
 
 impl LSystem {
     pub fn update(&mut self, recipe: &Recipe) -> bool {
         let names: Vec<String> = recipe.params.keys().cloned().collect();
-        let source = (recipe.premise.clone(), recipe.rules.clone(), names);
-        if self.grammar.is_none() || self.source != source {
-            self.grammar = Some(Grammar::parse(&source.0, &source.1, &source.2));
-            self.source = source;
+        if self.grammar.is_none() || self.source.0 != recipe.premise || self.source.1 != recipe.rules || self.source.2 != names {
+            self.source = (recipe.premise.clone(), recipe.rules.clone(), names);
+            self.grammar = Some(Grammar::parse(&self.source.0, &self.source.1, &self.source.2));
             self.derived = None;
             self.key.clear();
         }
@@ -45,39 +48,52 @@ impl LSystem {
         self.key = key;
         self.epoch += 1;
         let Some(Ok(grammar)) = &self.grammar else {
-            self.frames.clear();
+            self.drawing = turtle::Drawing::default();
             self.geometry = Geometry::default();
             return true;
         };
         let params: Vec<f64> = recipe.params.values().copied().collect();
-        let generations = recipe.growth.max(0.0).floor() as u32;
-        let derive_key: Vec<u64> = params.iter().map(|p| p.to_bits()).chain([recipe.values.seed]).collect();
-        let fresh = !matches!(&self.derived, Some((g, k, _)) if *g == generations && *k == derive_key);
-        if fresh {
-            let derived = derive::derive(&DeriveInput {
-                grammar,
-                generations,
-                growth: recipe.growth,
-                seed: recipe.values.seed,
-                params: &params,
-                values: [recipe.values.step, recipe.values.angle, recipe.values.scale],
-            });
-            self.derived = Some((generations, derive_key, derived));
+        let generations = recipe.growth.max(0.0).ceil() as u32;
+        let values = [recipe.values.step, recipe.values.angle, recipe.values.scale];
+        let mut derive_key = vec![recipe.values.seed];
+        if grammar.derive_uses.params {
+            derive_key.extend(params.iter().map(|p| p.to_bits()));
         }
-        let Some((_, _, derived)) = &self.derived else { return true };
-        let is_module = |c: char| recipe.modules.keys().any(|k| k.starts_with(c));
-        let is_pen = |c: char| recipe.pens.keys().any(|k| k.starts_with(c));
-        let drawing = turtle::interpret(&turtle::TurtleInput {
-            grammar,
-            derived,
-            values: &recipe.values,
-            growth: recipe.growth,
-            params: &params,
-            is_module: &is_module,
-            is_pen: &is_pen,
-        });
-        mesh::build(recipe, &drawing, &mut self.geometry);
-        self.frames = drawing.frames;
+        if grammar.derive_uses.dynamic {
+            derive_key.extend([recipe.growth].iter().chain(&values).map(|v| v.to_bits()));
+        }
+        let input = DeriveInput { grammar, generations, growth: recipe.growth, seed: recipe.values.seed, params: &params, values };
+        let derived = match self.derived.take() {
+            Some((k, d)) if k == derive_key && d.generation == generations => d,
+            Some((k, d)) if k == derive_key => derive::derive(&input, Some(d)),
+            _ => derive::derive(&input, None),
+        };
+        self.derived = Some((derive_key, derived));
+        let Some((_, derived)) = &self.derived else { return true };
+        let mut modules = [false; 128];
+        let mut pens = [false; 128];
+        for (table, keys) in [(&mut modules, recipe.modules.keys().collect::<Vec<_>>()), (&mut pens, recipe.pens.keys().collect())] {
+            for k in keys {
+                if let Some(c) = k.chars().next().filter(char::is_ascii) {
+                    table[c as usize] = true;
+                }
+            }
+        }
+        let is_module = |c: char| c.is_ascii() && modules[c as usize];
+        let is_pen = |c: char| c.is_ascii() && pens[c as usize];
+        turtle::interpret(
+            &turtle::TurtleInput {
+                grammar,
+                derived,
+                values: &recipe.values,
+                growth: recipe.growth,
+                params: &params,
+                is_module: &is_module,
+                is_pen: &is_pen,
+            },
+            &mut self.drawing,
+        );
+        mesh::build(recipe, &self.drawing, &mut self.scratch, &mut self.geometry);
         true
     }
 
@@ -92,8 +108,12 @@ impl LSystem {
         self.epoch
     }
 
+    pub fn pulses(&self) -> Option<&PulseTable> {
+        self.emitter.table()
+    }
+
     pub fn frames(&self) -> &[Frame] {
-        &self.frames
+        &self.drawing.frames
     }
 
     pub fn geometry(&self) -> &Geometry {
@@ -118,6 +138,9 @@ fn recipe_key(recipe: &Recipe) -> Vec<u64> {
         r.end,
         r.offset,
         f64::from(r.radial),
+        recipe.curve.tension,
+        f64::from(recipe.curve.subdivisions),
+        f64::from(u8::from(v.grow_angle) | u8::from(v.grow_scale) << 1 | u8::from(v.grow_move) << 2),
     ]
     .iter()
     .map(|x| x.to_bits())
@@ -131,12 +154,14 @@ fn recipe_key(recipe: &Recipe) -> Vec<u64> {
     key
 }
 
-pub(crate) fn evaluate_all(manifest: &crate::manifest::Manifest, systems: &mut HashMap<String, LSystem>) -> Vec<GeneratorOutput> {
+pub(crate) fn evaluate_all(manifest: &crate::manifest::Manifest, systems: &mut HashMap<String, LSystem>, time: f64) -> Vec<GeneratorOutput> {
     let mut outputs = Vec::new();
     for def in manifest.generators.iter().filter(|g| g.kind == "lsystem") {
         let Some(node) = manifest.nodes.iter().find(|n| n.generator.as_deref() == Some(def.id.as_str())) else { continue };
         let system = systems.entry(def.id.clone()).or_default();
         system.update(&def.lsystem);
+        let reach = system.drawing.length;
+        system.emitter.advance(def.lsystem.pulse.as_ref(), time, reach);
         let modules = def
             .lsystem
             .modules
@@ -144,6 +169,7 @@ pub(crate) fn evaluate_all(manifest: &crate::manifest::Manifest, systems: &mut H
             .map(|(symbol, binding)| {
                 let c = symbol.chars().next().unwrap_or(' ');
                 let transforms: Vec<[f32; 16]> = system
+                    .drawing
                     .frames
                     .iter()
                     .filter(|f| f.symbol == c)
@@ -164,18 +190,38 @@ pub(crate) fn evaluate_all(manifest: &crate::manifest::Manifest, systems: &mut H
 pub(crate) fn module_layout(
     distribution: &crate::manifest::ModulesDistribution,
     systems: &HashMap<String, LSystem>,
-) -> Vec<(Vec3, Quat)> {
+    to_cloner: &Mat4,
+) -> Vec<(Vec3, Quat, Vec3)> {
     let Some(system) = systems.get(&distribution.generator) else { return Vec::new() };
-    let mut candidates: Vec<&Frame> =
-        system.frames.iter().filter(|f| distribution.symbols.iter().any(|s| s.starts_with(f.symbol))).collect();
-    let count = (distribution.count as usize).min(candidates.len());
-    for i in 0..count {
-        let j = i + ((crate::noise::hash01(distribution.seed, i as u64, 0x6d0d) * (candidates.len() - i) as f32) as usize)
-            .min(candidates.len() - i - 1);
-        candidates.swap(i, j);
+    let mut candidates: Vec<(usize, &Frame)> = system
+        .drawing
+        .frames
+        .iter()
+        .filter(|f| distribution.symbols.iter().any(|s| s.starts_with(f.symbol)))
+        .enumerate()
+        .collect();
+    let count = distribution.count as usize;
+    if count < candidates.len() {
+        candidates.sort_by(|a, b| {
+            let ka = crate::noise::hash01(distribution.seed, a.0 as u64, 0x6d0d);
+            let kb = crate::noise::hash01(distribution.seed, b.0 as u64, 0x6d0d);
+            ka.total_cmp(&kb)
+        });
+        candidates.truncate(count);
+        candidates.sort_by_key(|c| c.0);
     }
-    candidates.truncate(count);
-    candidates.iter().map(|f| (f.position, frame_rotation(f))).collect()
+    let m = &to_cloner.0;
+    let columns = [[m[0], m[1], m[2]], [m[4], m[5], m[6]], [m[8], m[9], m[10]]];
+    let scale = columns.map(crate::math::length);
+    let basis = columns.map(|c| crate::math::normalize(c).unwrap_or([0.0; 3]));
+    let rotation = quat_from_basis(basis[0], basis[1], basis[2]);
+    candidates
+        .iter()
+        .map(|(_, f)| {
+            let s = [f.scale[0] * scale[0], f.scale[1] * scale[1], f.scale[2] * scale[2]];
+            (to_cloner.transform_point(f.position), rotation.mul(frame_rotation(f)), s)
+        })
+        .collect()
 }
 
 fn frame_rotation(frame: &Frame) -> Quat {

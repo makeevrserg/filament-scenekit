@@ -73,14 +73,14 @@ const TRANSFORM: Table = &[
 const IMAGE: Table = &[("layer", Ty::F, &[0.0]), ("power", Ty::F, &[1.0]), ("invert", Ty::F, &[0.0])];
 const GENERATOR: Table = &[
     ("repetition", Ty::F, &[1.0]),
-    ("polygonSides", Ty::F, &[3.0]),
-    ("gamma", Ty::F, &[1.0]),
+    ("polygonSides", Ty::F, &[6.0]),
+    ("gamma", Ty::F, &[2.2]),
     ("invert", Ty::F, &[0.0]),
 ];
 const MIX: Table = &[
     ("bg", Ty::F3, &[0.0, 0.0, 0.0]),
     ("fg", Ty::F3, &[1.0, 1.0, 1.0]),
-    ("mix", Ty::F, &[1.0]),
+    ("mix", Ty::F, &[0.5]),
 ];
 const CC: Table = &[
     ("brightness", Ty::F, &[1.0]),
@@ -95,7 +95,7 @@ const CC: Table = &[
 ];
 const NOISE: Table = &[
     ("power", Ty::F, &[1.0]),
-    ("octaves", Ty::F, &[1.0]),
+    ("octaves", Ty::F, &[5.0]),
     ("omega", Ty::F, &[0.5]),
     ("lacunarity", Ty::F, &[2.0]),
     ("invert", Ty::F, &[0.0]),
@@ -107,12 +107,12 @@ const NOISE: Table = &[
     ("vertexOctaves", Ty::F, &[0.0]),
 ];
 const RANGE: Table = &[
-    ("input", Ty::F3, &[0.0, 0.0, 0.0]),
+    ("input", Ty::F3, &[0.5, 0.5, 0.5]),
     ("inputMin", Ty::F, &[0.0]),
     ("inputMax", Ty::F, &[1.0]),
     ("outputMin", Ty::F, &[0.0]),
     ("outputMax", Ty::F, &[1.0]),
-    ("levels", Ty::F, &[0.0]),
+    ("levels", Ty::F, &[8.0]),
     ("clamp", Ty::F, &[1.0]),
 ];
 const COLOR: Table = &[("color", Ty::F3, &[1.0, 1.0, 1.0])];
