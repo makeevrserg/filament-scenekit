@@ -1,16 +1,26 @@
 use godot::prelude::*;
-use sk_core::{ModuleOutput, Scene, Value, procedural};
+use sk_api::Session;
+use sk_api::v1::command::Action;
+use sk_api::v1::{Command, Fire, Frame, ModuleFrame, Reset, SetBool, SetNumber, SetText, Span, property};
+use sk_core::{Value, procedural};
 
-struct SceneKitExtension;
+#[allow(unsafe_code, reason = "gdext requires the entry point trait to be implemented as unsafe; there is no safe form")]
+mod entry {
+    use godot::prelude::*;
 
-#[gdextension]
-unsafe impl ExtensionLibrary for SceneKitExtension {}
+    struct SceneKitExtension;
+
+    #[gdextension]
+    unsafe impl ExtensionLibrary for SceneKitExtension {}
+}
 
 #[derive(GodotClass)]
 #[class(tool, init, base = RefCounted, rename = SKCore)]
 struct SkCore {
-    scene: Option<Scene>,
-    json: String,
+    session: Option<Session>,
+    frame: Option<Frame>,
+    data: Vec<u8>,
+    events: Vec<String>,
 }
 
 fn put(dict: &mut VarDictionary, key: &str, value: impl ToGodot) {
@@ -26,19 +36,32 @@ fn value_variant(value: &Value) -> Variant {
     }
 }
 
-fn variant_value(value: &Variant) -> Option<Value> {
+fn property_variant(value: &property::Value) -> Variant {
+    match value {
+        property::Value::Number(n) => n.to_variant(),
+        property::Value::Flag(b) => b.to_variant(),
+        property::Value::Text(s) => GString::from(s.as_str()).to_variant(),
+        property::Value::Vector(v) => PackedFloat32Array::from(v.components.iter().map(|x| *x as f32).collect::<Vec<f32>>()).to_variant(),
+    }
+}
+
+fn variant_action(id: String, value: &Variant) -> Option<Action> {
     let kind = value.get_type();
     if kind == VariantType::BOOL {
-        Some(Value::Bool(value.to::<bool>()))
+        Some(Action::SetBool(SetBool { id, value: value.to::<bool>() }))
     } else if kind == VariantType::INT {
-        Some(Value::Number(value.to::<i64>() as f64))
+        Some(Action::SetNumber(SetNumber { id, value: value.to::<i64>() as f64 }))
     } else if kind == VariantType::FLOAT {
-        Some(Value::Number(value.to::<f64>()))
+        Some(Action::SetNumber(SetNumber { id, value: value.to::<f64>() }))
     } else if kind == VariantType::STRING || kind == VariantType::STRING_NAME {
-        Some(Value::Text(value.stringify().to_string()))
+        Some(Action::SetText(SetText { id, value: value.stringify().to_string() }))
     } else {
         None
     }
+}
+
+fn floats(bytes: &[u8]) -> Vec<f32> {
+    bytes.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
 }
 
 fn mesh_dict(mesh: procedural::MeshBuffers) -> VarDictionary {
@@ -54,16 +77,32 @@ fn mesh_dict(mesh: procedural::MeshBuffers) -> VarDictionary {
 }
 
 impl SkCore {
-    fn module(&self, generator_id: &GString, symbol: &GString) -> Option<&ModuleOutput> {
+    fn current(&mut self) -> Option<(&Frame, &[u8])> {
+        if self.frame.is_none() {
+            let mut frame = self.session.as_mut()?.frame(true, &mut self.data);
+            self.events.extend(frame.events.drain(..).map(|event| event.name));
+            self.frame = Some(frame);
+        }
+        Some((self.frame.as_ref()?, self.data.as_slice()))
+    }
+
+    fn module(&mut self, generator_id: &GString, symbol: &GString) -> Option<(&ModuleFrame, &[u8])> {
         let (generator_id, symbol) = (generator_id.to_string(), symbol.to_string());
-        self.scene
-            .as_ref()?
-            .generators()
-            .iter()
-            .find(|g| g.id == generator_id)?
-            .modules
-            .iter()
-            .find(|m| m.symbol == symbol)
+        let (frame, data) = self.current()?;
+        let module = frame.generators.iter().find(|g| g.id == generator_id)?.modules.iter().find(|m| m.symbol == symbol)?;
+        Some((module, data))
+    }
+
+    fn apply(&mut self, action: Action, method: &str) -> bool {
+        self.frame = None;
+        let Some(session) = self.session.as_mut() else { return false };
+        match session.apply(Command { action: Some(action) }) {
+            Ok(()) => true,
+            Err(error) => {
+                godot_error!("SKCore.{method}: {error}");
+                false
+            }
+        }
     }
 }
 
@@ -71,16 +110,16 @@ impl SkCore {
 impl SkCore {
     #[func]
     fn load_json(&mut self, json: GString) -> bool {
-        match Scene::from_json(&json.to_string()) {
-            Ok(scene) => {
-                self.scene = Some(scene);
-                self.json = json.to_string();
+        self.frame = None;
+        self.events.clear();
+        match Session::load(json.to_string()) {
+            Ok(session) => {
+                self.session = Some(session);
                 true
             }
             Err(error) => {
                 godot_error!("SKCore.load_json: {error}");
-                self.scene = None;
-                self.json.clear();
+                self.session = None;
                 false
             }
         }
@@ -88,42 +127,32 @@ impl SkCore {
 
     #[func]
     fn is_loaded(&self) -> bool {
-        self.scene.is_some()
+        self.session.is_some()
     }
 
     #[func]
     fn reset(&mut self) -> bool {
-        if self.json.is_empty() {
-            return false;
-        }
-        match Scene::from_json(&self.json) {
-            Ok(scene) => {
-                self.scene = Some(scene);
-                true
-            }
-            Err(error) => {
-                godot_error!("SKCore.reset: {error}");
-                false
-            }
-        }
+        self.apply(Action::Reset(Reset {}), "reset")
     }
 
     #[func]
     fn tick(&mut self, dt: f64) {
-        if let Some(scene) = self.scene.as_mut() {
-            scene.tick(dt as f32);
+        self.frame = None;
+        if let Some(session) = self.session.as_mut() {
+            session.tick(dt as f32);
         }
     }
 
     #[func]
     fn advance(&mut self, seconds: f64, step: f64) {
-        let Some(scene) = self.scene.as_mut() else { return };
+        self.frame = None;
+        let Some(session) = self.session.as_mut() else { return };
         let step = step.max(1e-4);
         let mut left = seconds.max(0.0);
         let mut guard = 0;
         while left > 1e-9 && guard < 20_000 {
             let dt = step.min(left);
-            scene.tick(dt as f32);
+            session.tick(dt as f32);
             left -= dt;
             guard += 1;
         }
@@ -131,60 +160,35 @@ impl SkCore {
 
     #[func]
     fn time(&self) -> f64 {
-        self.scene.as_ref().map_or(0.0, Scene::time)
+        self.session.as_ref().map_or(0.0, |s| s.scene().time())
     }
 
     #[func]
     fn node_count(&self) -> i64 {
-        self.scene.as_ref().map_or(0, |s| s.manifest().nodes.len() as i64)
+        self.session.as_ref().map_or(0, |s| s.scene().manifest().nodes.len() as i64)
     }
 
     #[func]
-    fn node_worlds(&self) -> PackedFloat32Array {
-        let flat: Vec<f32> = self.scene.as_ref().map(|s| s.node_worlds().iter().flat_map(|m| m.0).collect()).unwrap_or_default();
-        PackedFloat32Array::from(flat)
+    fn node_worlds(&mut self) -> PackedFloat32Array {
+        PackedFloat32Array::from(self.current().map(|(f, data)| floats(Span::slice(f.node_worlds.as_ref(), data))).unwrap_or_default())
     }
 
     #[func]
-    fn node_visible(&self) -> PackedByteArray {
-        let Some(scene) = self.scene.as_ref() else { return PackedByteArray::new() };
-        let nodes = &scene.manifest().nodes;
-        let mut parents = vec![None; nodes.len()];
-        for (i, node) in nodes.iter().enumerate() {
-            for &child in &node.children {
-                if let Some(slot) = parents.get_mut(child) {
-                    *slot = Some(i);
-                }
-            }
-        }
-        let flags: Vec<u8> = (0..nodes.len())
-            .map(|start| {
-                let mut at = Some(start);
-                let mut hops = 0;
-                while let Some(i) = at {
-                    if !nodes[i].visible || hops > nodes.len() {
-                        return 0;
-                    }
-                    at = parents[i];
-                    hops += 1;
-                }
-                1
-            })
-            .collect();
-        PackedByteArray::from(flags)
+    fn node_visible(&mut self) -> PackedByteArray {
+        PackedByteArray::from(self.current().map(|(f, _)| f.node_visible.clone()).unwrap_or_default())
     }
 
     #[func]
-    fn generators(&self) -> VarArray {
+    fn generators(&mut self) -> VarArray {
         let mut out = VarArray::new();
-        let Some(scene) = self.scene.as_ref() else { return out };
-        for g in scene.generators() {
+        let Some((frame, _)) = self.current() else { return out };
+        for g in &frame.generators {
             let mut modules = VarArray::new();
             for m in &g.modules {
                 let mut entry = VarDictionary::new();
                 put(&mut entry, "symbol", GString::from(m.symbol.as_str()));
                 put(&mut entry, "datablock", GString::from(m.datablock.as_str()));
-                put(&mut entry, "count", m.transforms.len() as i64);
+                put(&mut entry, "count", i64::from(m.count));
                 modules.push(&entry.to_variant());
             }
             let mut entry = VarDictionary::new();
@@ -197,11 +201,12 @@ impl SkCore {
     }
 
     #[func]
-    fn module_buffer(&self, generator_id: GString, symbol: GString) -> PackedFloat32Array {
+    fn module_buffer(&mut self, generator_id: GString, symbol: GString) -> PackedFloat32Array {
         let mut buffer: Vec<f32> = Vec::new();
-        if let Some(module) = self.module(&generator_id, &symbol) {
-            buffer.reserve(module.transforms.len() * 12);
-            for m in &module.transforms {
+        if let Some((module, data)) = self.module(&generator_id, &symbol) {
+            let transforms = floats(Span::slice(module.transforms.as_ref(), data));
+            buffer.reserve(transforms.len() / 16 * 12);
+            for m in transforms.chunks_exact(16) {
                 buffer.extend_from_slice(&[m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13], m[2], m[6], m[10], m[14]]);
             }
         }
@@ -209,36 +214,28 @@ impl SkCore {
     }
 
     #[func]
-    fn module_transforms(&self, generator_id: GString, symbol: GString) -> PackedFloat32Array {
-        let flat: Vec<f32> = self
-            .module(&generator_id, &symbol)
-            .map(|m| m.transforms.iter().flatten().copied().collect())
-            .unwrap_or_default();
-        PackedFloat32Array::from(flat)
+    fn module_transforms(&mut self, generator_id: GString, symbol: GString) -> PackedFloat32Array {
+        PackedFloat32Array::from(self.module(&generator_id, &symbol).map(|(m, data)| floats(Span::slice(m.transforms.as_ref(), data))).unwrap_or_default())
     }
 
     #[func]
-    fn module_colors(&self, generator_id: GString, symbol: GString) -> PackedFloat32Array {
-        let flat: Vec<f32> = self
-            .module(&generator_id, &symbol)
-            .map(|m| m.colors.iter().flatten().copied().collect())
-            .unwrap_or_default();
-        PackedFloat32Array::from(flat)
+    fn module_colors(&mut self, generator_id: GString, symbol: GString) -> PackedFloat32Array {
+        PackedFloat32Array::from(self.module(&generator_id, &symbol).map(|(m, data)| floats(Span::slice(m.colors.as_ref(), data))).unwrap_or_default())
     }
 
     #[func]
     fn instance_count(&self, cloner_id: GString) -> i64 {
-        self.scene
+        self.session
             .as_ref()
-            .map_or(0, |scene| scene.instance_count(&cloner_id.to_string()) as i64)
+            .map_or(0, |session| session.scene().instance_count(&cloner_id.to_string()) as i64)
     }
 
     #[func]
     fn instances(&self, cloner_id: GString) -> PackedFloat32Array {
         let flat: Vec<f32> = self
-            .scene
+            .session
             .as_ref()
-            .map(|scene| scene.instances(&cloner_id.to_string()))
+            .map(|session| session.scene().instances(&cloner_id.to_string()))
             .unwrap_or_default()
             .into_iter()
             .flatten()
@@ -248,45 +245,31 @@ impl SkCore {
 
     #[func]
     fn set_binding(&mut self, id: GString, value: Variant) -> bool {
-        let Some(value) = variant_value(&value) else {
+        let Some(action) = variant_action(id.to_string(), &value) else {
             godot_error!("SKCore.set_binding {id}: unsupported value type");
             return false;
         };
-        let Some(scene) = self.scene.as_mut() else { return false };
-        match scene.set_binding(&id.to_string(), value) {
-            Ok(()) => true,
-            Err(error) => {
-                godot_error!("SKCore.set_binding: {error}");
-                false
-            }
-        }
+        self.apply(action, "set_binding")
     }
 
     #[func]
     fn fire(&mut self, id: GString) -> bool {
-        let Some(scene) = self.scene.as_mut() else { return false };
-        match scene.fire(&id.to_string()) {
-            Ok(()) => true,
-            Err(error) => {
-                godot_error!("SKCore.fire: {error}");
-                false
-            }
-        }
+        self.apply(Action::Fire(Fire { id: id.to_string() }), "fire")
     }
 
     #[func]
     fn binding(&self, id: GString) -> Variant {
-        self.scene
+        self.session
             .as_ref()
-            .and_then(|s| s.binding(&id.to_string()))
+            .and_then(|s| s.scene().binding(&id.to_string()))
             .map_or_else(Variant::nil, |v| value_variant(&v))
     }
 
     #[func]
     fn bindings(&self) -> VarDictionary {
         let mut out = VarDictionary::new();
-        if let Some(scene) = self.scene.as_ref() {
-            for (id, value) in scene.bindings() {
+        if let Some(session) = self.session.as_ref() {
+            for (id, value) in session.scene().bindings() {
                 put(&mut out, &id, value_variant(&value));
             }
         }
@@ -295,31 +278,30 @@ impl SkCore {
 
     #[func]
     fn take_events(&mut self) -> PackedStringArray {
-        let names: Vec<GString> = self
-            .scene
-            .as_mut()
-            .map(|s| s.take_events().into_iter().map(|e| GString::from(e.name.as_str())).collect())
-            .unwrap_or_default();
+        self.current();
+        let names: Vec<GString> = self.events.drain(..).map(|name| GString::from(name.as_str())).collect();
         PackedStringArray::from(names)
     }
 
     #[func]
-    fn layer_states(&self) -> VarDictionary {
+    fn layer_states(&mut self) -> VarDictionary {
         let mut out = VarDictionary::new();
-        if let Some(scene) = self.scene.as_ref() {
-            for (layer, state) in scene.layer_states() {
-                put(&mut out, &layer, GString::from(state.as_str()));
+        if let Some((frame, _)) = self.current() {
+            for state in &frame.layer_states {
+                put(&mut out, &state.layer, GString::from(state.state.as_str()));
             }
         }
         out
     }
 
     #[func]
-    fn properties(&self) -> VarDictionary {
+    fn properties(&mut self) -> VarDictionary {
         let mut out = VarDictionary::new();
-        if let Some(scene) = self.scene.as_ref() {
-            for (pointer, value) in scene.properties() {
-                put(&mut out, &pointer, value_variant(&value));
+        if let Some((frame, _)) = self.current() {
+            for p in &frame.properties {
+                if let Some(value) = p.value.as_ref() {
+                    put(&mut out, &p.pointer, property_variant(value));
+                }
             }
         }
         out

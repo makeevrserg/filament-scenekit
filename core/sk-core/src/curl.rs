@@ -12,6 +12,11 @@ const DAMPING: [(f32, f32); 8] =
 const SCALE_TOLERANCE: f32 = 0.005;
 const REFRESH_BUDGET: usize = 48;
 
+pub(crate) enum CurlCache {
+    Paths(CurlPaths),
+    Wobble(WobbleFields),
+}
+
 pub(crate) struct CurlPaths {
     key: [u32; 4],
     scales: Vec<f32>,
@@ -20,20 +25,25 @@ pub(crate) struct CurlPaths {
     cursor: usize,
 }
 
-pub(crate) fn apply(ctx: &Context, params: &Curl, instances: &mut [Instance], weights: &[f32], cache: &mut Option<CurlPaths>) {
+pub(crate) struct WobbleFields {
+    key: (u64, u32, u32, usize),
+    rest: Vec<Option<Vec3>>,
+    stations: Vec<(Vec3, Vec3)>,
+}
+
+pub(crate) fn apply(ctx: &Context, params: &Curl, instances: &mut [Instance], weights: &[f32], cache: &mut Option<CurlCache>) {
     if instances.len() > LIFE_CYCLE_MAX_CLONES {
-        *cache = None;
-        wobble(ctx, params, instances, weights);
+        wobble(ctx, params, instances, weights, wobble_fields(cache, params, instances.len()));
         return;
     }
     let key = cache_key(params, instances.len());
     let steps = (params.travel.abs() / STEP).ceil() as usize;
-    if cache.as_ref().is_none_or(|c| c.key != key) {
+    if !matches!(cache, Some(CurlCache::Paths(c)) if c.key == key) {
         let n = instances.len();
         let paths = instances.iter().map(|it| vec![it.rest]).collect();
-        *cache = Some(CurlPaths { key, scales: vec![params.scale; n], paths, ended: vec![false; n], cursor: 0 });
+        *cache = Some(CurlCache::Paths(CurlPaths { key, scales: vec![params.scale; n], paths, ended: vec![false; n], cursor: 0 }));
     }
-    let built = cache.as_mut().expect("curl paths are built above");
+    let Some(CurlCache::Paths(built)) = cache else { unreachable!("curl paths are built above") };
     built.refresh(params.scale, instances);
     let intro = smoothstep(ctx.time as f32 / INTRO_SECONDS);
     let (drive_time, phase) = match params.drive {
@@ -166,7 +176,16 @@ fn sample(path: &[Vec3], distance: f32) -> (Vec3, Option<Vec3>) {
     (add(a, mul(tangent, t)), normalize(tangent).filter(|_| length(tangent) > 0.0))
 }
 
-fn wobble(ctx: &Context, params: &Curl, instances: &mut [Instance], weights: &[f32]) {
+fn wobble_fields<'a>(cache: &'a mut Option<CurlCache>, params: &Curl, count: usize) -> &'a mut WobbleFields {
+    let key = (params.seed, params.roughness.to_bits(), params.scale.to_bits(), count);
+    if !matches!(cache, Some(CurlCache::Wobble(f)) if f.key == key) {
+        *cache = Some(CurlCache::Wobble(WobbleFields { key, rest: vec![None; count], stations: vec![([0.0; 3], [0.0; 3]); count] }));
+    }
+    let Some(CurlCache::Wobble(fields)) = cache else { unreachable!("wobble fields are built above") };
+    fields
+}
+
+fn wobble(ctx: &Context, params: &Curl, instances: &mut [Instance], weights: &[f32], fields: &mut WobbleFields) {
     let (drive_time, phase) = match params.drive {
         Drive::Auto => (ctx.time, 0.0),
         Drive::Manual => (0.0, params.phase),
@@ -175,7 +194,8 @@ fn wobble(ctx: &Context, params: &Curl, instances: &mut [Instance], weights: &[f
     let loop_period = if params.loop_period.abs() > 1e-6 { params.loop_period as f64 } else { 1.0 };
     let axis = align_axis(&params.align_axis);
     let gain = WOBBLE_GAIN * params.travel * params.follow * damping(params.roughness, params.octaves);
-    for (it, &w) in instances.iter_mut().zip(weights) {
+    let cached = fields.rest.iter_mut().zip(fields.stations.iter_mut());
+    for ((it, &w), (rest, stations)) in instances.iter_mut().zip(weights).zip(cached) {
         if w == 0.0 {
             continue;
         }
@@ -185,8 +205,11 @@ fn wobble(ctx: &Context, params: &Curl, instances: &mut [Instance], weights: &[f
             + drive_time * params.time_scale as f64 * laps as f64 / loop_period)
             .rem_euclid(1.0) as f32;
         let blend = 1.0 - (1.0 - 2.0 * u).abs();
-        let a = flow(ctx.noise, params, params.scale, it.rest, 0, 1);
-        let b = flow(ctx.noise, params, params.scale, it.rest, 1, 1);
+        if rest.is_none_or(|r| r.map(f32::to_bits) != it.rest.map(f32::to_bits)) {
+            *stations = (flow(ctx.noise, params, params.scale, it.rest, 0, 1), flow(ctx.noise, params, params.scale, it.rest, 1, 1));
+            *rest = Some(it.rest);
+        }
+        let (a, b) = *stations;
         let v = [lerp(a[0], b[0], blend), lerp(a[1], b[1], blend), lerp(a[2], b[2], blend)];
         it.position = add(it.position, mul(v, gain * w));
         if params.align > 0.0

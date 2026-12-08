@@ -1,4 +1,4 @@
-use crate::curl::{self, CurlPaths};
+use crate::curl::{self, CurlCache};
 use crate::field::FieldStack;
 use crate::manifest::{Attract, Effector, EffectorParams, Plain, PushApart, Random, RandomNoise};
 use crate::math::{Mat4, Vec3, add, mul, mul_each, normalize, sub};
@@ -75,7 +75,7 @@ fn transform(it: &mut Instance, plain: &Plain, w: f32, np: Vec3, nr: Vec3, ns: f
 
 #[derive(Default)]
 pub(crate) struct EffectorCache {
-    curl: Option<CurlPaths>,
+    curl: Option<CurlCache>,
     random_key: Option<[u32; 4]>,
     random: Vec<Option<(Vec3, RandomSample)>>,
 }

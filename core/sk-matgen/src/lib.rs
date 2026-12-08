@@ -12,6 +12,7 @@ pub enum Kind {
     Generated,
     Mesh,
     Instanced,
+    Flow,
 }
 
 impl Kind {
@@ -20,6 +21,7 @@ impl Kind {
             Kind::Generated => "",
             Kind::Mesh => ".mesh",
             Kind::Instanced => ".instanced",
+            Kind::Flow => ".flow",
         }
     }
 
@@ -28,6 +30,7 @@ impl Kind {
             Kind::Generated => "generated",
             Kind::Mesh => "mesh",
             Kind::Instanced => "instanced",
+            Kind::Flow => "flow",
         }
     }
 }
@@ -88,12 +91,15 @@ pub fn generate_full(manifest_json: &str, opts: &Options) -> Result<Output, Stri
         if usage.instanced.contains(&id) {
             kinds.push(Kind::Instanced);
         }
+        if usage.flow.contains(&id) {
+            kinds.push(Kind::Flow);
+        }
         let variants = kinds
             .iter()
             .map(|k| Variant {
                 id: format!("{}{}", id, k.suffix()),
                 kind: *k,
-                source: emit::source(&id, m, &c, *k),
+                source: if *k == Kind::Flow { emit::flow_source(&id, &c) } else { emit::source(&id, m, &c, *k) },
             })
             .collect();
         out.materials.push(Material { params: params_json(&id, m, &c, &kinds), id, variants });

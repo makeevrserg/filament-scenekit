@@ -30,6 +30,7 @@ pub struct Values {
     pub scale: f64,
     pub tropism: f64,
     pub randomness: f64,
+    #[serde(deserialize_with = "whole::u64")]
     pub seed: u64,
     pub move_multiplier: f64,
     pub angle_multiplier: f64,
@@ -63,6 +64,7 @@ impl Default for Values {
 pub struct CurveSettings {
     #[serde(rename = "type")]
     pub kind: String,
+    #[serde(deserialize_with = "whole::u32")]
     pub subdivisions: u32,
     pub tension: f64,
 }
@@ -77,6 +79,7 @@ impl Default for CurveSettings {
 #[serde(default, rename_all = "camelCase")]
 pub struct Render {
     pub mode: String,
+    #[serde(deserialize_with = "whole::u32")]
     pub radial: u32,
     pub cap_ends: bool,
     pub cap_style: String,
@@ -124,6 +127,7 @@ pub struct Pen {
 pub struct PenSection {
     pub kind: String,
     pub fold: f64,
+    #[serde(deserialize_with = "whole::u32")]
     pub columns: u32,
     pub ruffle: Ruffle,
 }
@@ -147,6 +151,7 @@ pub struct Ruffle {
 pub struct Pulse {
     pub enabled: bool,
     pub emit: bool,
+    #[serde(deserialize_with = "whole::u32")]
     pub capacity: u32,
     pub rate: f64,
     pub rate_jitter: f64,
@@ -157,6 +162,7 @@ pub struct Pulse {
     pub spread: f64,
     pub color: [f64; 3],
     pub intensity: f64,
+    #[serde(deserialize_with = "whole::u64")]
     pub seed: u64,
 }
 
@@ -243,5 +249,24 @@ impl Recipe {
             }
             _ => {}
         }
+    }
+}
+
+/// JSON numbers carry no integer type: editors (Godot dictionaries) write 5 as 5.0.
+mod whole {
+    use serde::{Deserialize, Deserializer, de::Error};
+
+    fn number<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
+        let n = f64::deserialize(deserializer)?;
+        if n.fract() == 0.0 && n >= 0.0 { Ok(n) } else { Err(D::Error::custom(format!("expected a whole number, got {n}"))) }
+    }
+
+    pub fn u32<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+        let n = number(deserializer)?;
+        if n <= f64::from(u32::MAX) { Ok(n as u32) } else { Err(D::Error::custom(format!("{n} does not fit u32"))) }
+    }
+
+    pub fn u64<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+        Ok(number(deserializer)? as u64)
     }
 }

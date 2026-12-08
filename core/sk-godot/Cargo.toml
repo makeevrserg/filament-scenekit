@@ -8,5 +8,9 @@ publish.workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
+sk-api.workspace = true
 sk-core.workspace = true
 godot.workspace = true
+
+[lints]
+workspace = true

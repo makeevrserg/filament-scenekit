@@ -243,7 +243,7 @@ fn lsystem_json(system: &sk_core::lsystem::LSystem, level: u32) -> Json {
         let g = system.geometry();
         let groups: Vec<Json> = g.groups.iter().map(|gr| json!({"material": gr.material, "start": gr.start, "count": gr.count})).collect();
         json!({"epoch": system.epoch(), "topology": if g.lines { "lines" } else { "triangles" }, "positions": g.positions, "normals": g.normals,
-            "uvs": g.uvs, "indices": g.indices, "groups": groups})
+            "uvs": g.uvs, "flow": g.flow, "indices": g.indices, "groups": groups})
     } else {
         Json::Null
     };

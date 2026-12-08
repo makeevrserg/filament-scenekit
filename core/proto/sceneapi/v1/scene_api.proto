@@ -1,0 +1,115 @@
+syntax = "proto3";
+
+package sceneapi.v1;
+
+message Command {
+  oneof action {
+    SetNumber set_number = 1;
+    SetBool set_bool = 2;
+    SetText set_text = 3;
+    Fire fire = 4;
+    Reset reset = 5;
+  }
+}
+
+message SetNumber {
+  string id = 1;
+  double value = 2;
+}
+
+message SetBool {
+  string id = 1;
+  bool value = 2;
+}
+
+message SetText {
+  string id = 1;
+  string value = 2;
+}
+
+message Fire {
+  string id = 1;
+}
+
+message Reset {}
+
+// Byte range in the data block that travels beside the encoded Frame.
+message Span {
+  uint32 offset = 1;
+  uint32 length = 2;
+}
+
+message Frame {
+  double time = 1;
+  // Little-endian f32, 16 per node, column-major.
+  Span node_worlds = 2;
+  // One byte per node: 1 when the node and all its ancestors are visible.
+  bytes node_visible = 3;
+  repeated GeneratorFrame generators = 4;
+  repeated Property properties = 5;
+  repeated Event events = 6;
+  repeated LayerState layer_states = 7;
+  repeated LSystemFrame lsystems = 8;
+  repeated DeformerSignature deformers = 9;
+}
+
+message GeneratorFrame {
+  string id = 1;
+  string node = 2;
+  repeated ModuleFrame modules = 3;
+}
+
+message ModuleFrame {
+  string symbol = 1;
+  string datablock = 2;
+  uint32 count = 3;
+  // Little-endian f32, 16 per clone.
+  Span transforms = 4;
+  // Little-endian f32, 4 per clone; empty unless the core was loaded with module colors.
+  Span colors = 5;
+}
+
+message Property {
+  string pointer = 1;
+  oneof value {
+    double number = 2;
+    bool flag = 3;
+    string text = 4;
+    Vector vector = 5;
+  }
+}
+
+message Vector {
+  repeated double components = 1;
+}
+
+message Event {
+  string name = 1;
+}
+
+message LayerState {
+  string layer = 1;
+  string state = 2;
+}
+
+message LSystemFrame {
+  string id = 1;
+  string node = 2;
+  uint64 epoch = 3;
+  Pulses pulses = 4;
+}
+
+message Pulses {
+  // Little-endian f32, 8 per pulse.
+  Span rows = 1;
+  uint32 count = 2;
+  uint32 capacity = 3;
+  float length = 4;
+  float tail = 5;
+  float spread = 6;
+}
+
+message DeformerSignature {
+  string node = 1;
+  repeated float signature = 2;
+}

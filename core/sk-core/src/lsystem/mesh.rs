@@ -8,6 +8,7 @@ pub struct Geometry {
     pub positions: Vec<f32>,
     pub normals: Vec<f32>,
     pub uvs: Vec<f32>,
+    pub flow: Vec<f32>,
     pub indices: Vec<u32>,
     pub groups: Vec<Group>,
 }
@@ -26,6 +27,7 @@ struct Sample {
     width: f32,
     distance: f32,
     v: f32,
+    route: [f32; 2],
 }
 
 #[derive(Default)]
@@ -41,15 +43,17 @@ impl Geometry {
         self.positions.clear();
         self.normals.clear();
         self.uvs.clear();
+        self.flow.clear();
         self.indices.clear();
         self.groups.clear();
     }
 
-    fn vertex(&mut self, p: Vec3, n: Vec3, uv: [f32; 2]) -> u32 {
+    fn vertex(&mut self, p: Vec3, n: Vec3, uv: [f32; 2], s: &Sample) -> u32 {
         let i = (self.positions.len() / 3) as u32;
         self.positions.extend(p);
         self.normals.extend(n);
         self.uvs.extend(uv);
+        self.flow.extend([s.distance, s.route[0], s.route[1], 0.0]);
         i
     }
 }
@@ -70,7 +74,7 @@ pub(crate) fn build(recipe: &Recipe, drawing: &Drawing, scratch: &mut Scratch, o
         .map(|p| p.distance)
         .fold(0.0f32, f32::max);
     for path in drawing.paths.iter().filter(|p| p.pen.is_none() && p.points.len() >= 2) {
-        sample(&recipe.curve, path, 0.0, &mut scratch.samples);
+        sample(&recipe.curve, drawing, path, 0.0, &mut scratch.samples);
         trim(recipe, &mut scratch.samples);
         if scratch.samples.len() < 2 {
             continue;
@@ -88,7 +92,7 @@ pub(crate) fn build(recipe: &Recipe, drawing: &Drawing, scratch: &mut Scratch, o
         for path in drawing.paths.iter().filter(|p| p.pen == Some(c) && p.points.len() >= 2) {
             let ruffle = &pen.section.ruffle;
             let density = if ruffle.amplitude != 0.0 && ruffle.waves > 0.0 { 8.0 * ruffle.waves as f32 } else { 0.0 };
-            sample(&recipe.curve, path, density, &mut scratch.samples);
+            sample(&recipe.curve, drawing, path, density, &mut scratch.samples);
             pen_v(path, &mut scratch.samples);
             if out.lines {
                 lines(&scratch.samples, out);
@@ -100,7 +104,7 @@ pub(crate) fn build(recipe: &Recipe, drawing: &Drawing, scratch: &mut Scratch, o
     }
 }
 
-fn sample(curve: &CurveSettings, path: &Path, density: f32, out: &mut Vec<Sample>) {
+fn sample(curve: &CurveSettings, drawing: &Drawing, path: &Path, density: f32, out: &mut Vec<Sample>) {
     out.clear();
     let points = &path.points;
     let n = points.len();
@@ -139,11 +143,26 @@ fn sample(curve: &CurveSettings, path: &Path, density: f32, out: &mut Vec<Sample
                 _ => add(a.position, mul(sub(b.position, a.position), u)),
             };
             let up = add(mul(a.up, 1.0 - u), mul(b.up, u));
-            out.push(Sample { position, up, width: a.width + (b.width - a.width) * u, distance: a.distance + (b.distance - a.distance) * u, v: 0.0 });
+            let owner = if j == 0 { a } else { b };
+            out.push(Sample {
+                position,
+                up,
+                width: a.width + (b.width - a.width) * u,
+                distance: a.distance + (b.distance - a.distance) * u,
+                v: 0.0,
+                route: drawing.route(owner.node, owner.stage),
+            });
         }
     }
     let last = &points[n - 1];
-    out.push(Sample { position: last.position, up: last.up, width: last.width, distance: last.distance, v: 0.0 });
+    out.push(Sample {
+        position: last.position,
+        up: last.up,
+        width: last.width,
+        distance: last.distance,
+        v: 0.0,
+        route: drawing.route(last.node, last.stage),
+    });
     let mut run = 0.0;
     for k in 1..out.len() {
         run += length(sub(out[k].position, out[k - 1].position));
@@ -188,6 +207,7 @@ fn trim(recipe: &Recipe, samples: &mut Vec<Sample>) {
             width: a.width + (b.width - a.width) * t,
             distance: a.distance + (b.distance - a.distance) * t,
             v,
+            route: if t > 0.0 { b.route } else { a.route },
         }
     };
     let mut kept = vec![at(samples, lo)];
@@ -221,6 +241,7 @@ fn lines(samples: &[Sample], out: &mut Geometry) {
     let base = (out.positions.len() / 3) as u32;
     for s in samples {
         out.positions.extend(s.position);
+        out.flow.extend([s.distance, s.route[0], s.route[1], 0.0]);
     }
     for k in 0..samples.len() as u32 - 1 {
         out.indices.extend([base + k, base + k + 1]);
@@ -288,7 +309,7 @@ fn tube(recipe: &Recipe, reach: f32, scratch: &mut Scratch, out: &mut Geometry) 
         radii.push(r);
         for j in 0..radial as usize {
             let dir = add(mul(up, -cosines[j]), mul(left, sines[j]));
-            out.vertex(add(s.position, mul(dir, r)), dir, [j as f32 / radial as f32, s.v]);
+            out.vertex(add(s.position, mul(dir, r)), dir, [j as f32 / radial as f32, s.v], s);
         }
     }
     for i in 0..samples.len() as u32 - 1 {
@@ -306,10 +327,10 @@ fn tube(recipe: &Recipe, reach: f32, scratch: &mut Scratch, out: &mut Geometry) 
             let (left, up) = scratch.frames[k];
             let axis = scratch.axes[k];
             let normal = if end { axis } else { mul(axis, -1.0) };
-            let center = out.vertex(samples[k].position, normal, [0.5, 0.5]);
+            let center = out.vertex(samples[k].position, normal, [0.5, 0.5], &samples[k]);
             for j in 0..radial as usize {
                 let dir = add(mul(up, -cosines[j]), mul(left, sines[j]));
-                out.vertex(add(samples[k].position, mul(dir, radii[k])), normal, [0.5 + 0.5 * cosines[j], 0.5 + 0.5 * sines[j]]);
+                out.vertex(add(samples[k].position, mul(dir, radii[k])), normal, [0.5 + 0.5 * cosines[j], 0.5 + 0.5 * sines[j]], &samples[k]);
             }
             for j in 0..radial {
                 let a = center + 1 + j;
@@ -361,7 +382,7 @@ fn ribbon(recipe: &Recipe, pen: &Pen, scratch: &mut Scratch, out: &mut Geometry)
                 let dt = sub(at((r + 1).min(rows - 1), j), at(r.saturating_sub(1), j));
                 let normal = normalize(cross(ds, dt)).unwrap_or(fallback);
                 let normal = if side == 0 { normal } else { mul(normal, -1.0) };
-                out.vertex(grid[r * columns + j], normal, [j as f32 / (columns - 1) as f32, v]);
+                out.vertex(grid[r * columns + j], normal, [j as f32 / (columns - 1) as f32, v], &samples[r]);
             }
         }
     }

@@ -199,3 +199,64 @@ pub fn source(id: &str, m: &Value, c: &Compiled, kind: Kind) -> String {
     out.push_str("    }\n}\n");
     out
 }
+
+const FLOW_PARAMS: [&str; 5] = ["baseColorFactor", "metallicFactor", "roughnessFactor", "emissiveFactor", "emissiveStrength"];
+
+pub fn flow_source(id: &str, c: &Compiled) -> String {
+    let mut params: Vec<String> = c.surface.iter().filter(|u| FLOW_PARAMS.contains(&u.name.as_str())).map(decl).collect();
+    for name in ["pulseCount", "pulseLength", "pulseTail", "pulseSpread"] {
+        params.push(format!("        {{ type : float, name : {} }}", name));
+    }
+    params.push("        { type : sampler2d, format : float, precision : high, name : pulses }".to_string());
+    let has = |name: &str| c.surface.iter().any(|u| u.name == name);
+    let emissive = if has("emissiveFactor") { "materialParams.emissiveFactor * materialParams.emissiveStrength" } else { "vec3(0.0)" };
+    format!(
+        "material {{
+    name : sk_{id}_flow,
+    shadingModel : lit,
+    blending : opaque,
+    culling : back,
+    flipUV : false,
+    requires : [ color, custom0 ],
+    variables : [ {{ name : flow, precision : high }} ],
+    parameters : [
+{params}
+    ]
+}}
+vertex {{
+    void materialVertex(inout MaterialVertexInputs material) {{
+        material.flow = getCustom0();
+    }}
+}}
+fragment {{
+    void material(inout MaterialInputs material) {{
+        prepareMaterial(material);
+        vec4 flow = variable_flow;
+        float sk_length = max(materialParams.pulseLength, 0.0001);
+        float sk_tail = max(materialParams.pulseTail, 0.0001);
+        int sk_count = int(materialParams.pulseCount + 0.5);
+        vec3 glow = vec3(0.0);
+        float lit = 0.0;
+        for (int i = 0; i < sk_count; i++) {{
+            vec4 head = texelFetch(materialParams_pulses, ivec2(0, i), 0);
+            if (head.y < flow.y - materialParams.pulseSpread || head.y >= flow.z + materialParams.pulseSpread) continue;
+            float d = flow.x - head.x;
+            float m = (1.0 - smoothstep(0.0, sk_length, d)) * (1.0 - smoothstep(0.0, sk_tail, -d));
+            if (m > 0.0) {{
+                glow += texelFetch(materialParams_pulses, ivec2(1, i), 0).xyz * m;
+                lit = max(lit, m);
+            }}
+        }}
+        vec4 base = materialParams.baseColorFactor;
+        material.baseColor = mix(base * getColor(), base, lit);
+        material.metallic = materialParams.metallicFactor;
+        material.roughness = materialParams.roughnessFactor;
+        material.emissive = vec4({emissive} * (1.0 - lit) + glow, 0.0);
+    }}
+}}
+",
+        id = ident(id),
+        params = params.join(",\n"),
+        emissive = emissive
+    )
+}

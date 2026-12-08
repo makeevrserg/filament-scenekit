@@ -80,6 +80,16 @@ pub(crate) struct PathPoint {
     pub up: Vec3,
     pub width: f32,
     pub distance: f32,
+    pub node: u32,
+    pub stage: u32,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Branch {
+    parent: u32,
+    at: u32,
+    spawned: u32,
+    drawn: i32,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -94,6 +104,29 @@ pub(crate) struct Drawing {
     pub frames: Vec<Frame>,
     pub paths: Vec<Path>,
     pub length: f32,
+    branches: Vec<Branch>,
+    routes: Routes,
+}
+
+#[derive(Debug, Default)]
+struct Routes {
+    low: Vec<f32>,
+    first: Vec<u32>,
+    high: Vec<f32>,
+    weight: Vec<u32>,
+    sum: Vec<u32>,
+    last: Vec<i32>,
+    run: Vec<f32>,
+}
+
+impl Drawing {
+    pub(crate) fn route(&self, node: u32, stage: u32) -> [f32; 2] {
+        let n = node as usize;
+        match (self.routes.low.get(n), self.routes.first.get(n)) {
+            (Some(&low), Some(&first)) => [low, self.routes.high[(first + stage) as usize]],
+            _ => [0.0, 1.0],
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -110,6 +143,7 @@ struct State {
     pen: Option<char>,
     pen_root: f64,
     origin: usize,
+    node: u32,
 }
 
 pub(crate) struct TurtleInput<'a> {
@@ -133,6 +167,8 @@ pub(crate) fn interpret(input: &TurtleInput, out: &mut Drawing) {
     out.frames.clear();
     out.paths.clear();
     out.length = 0.0;
+    out.branches.clear();
+    out.branches.push(Branch { parent: 0, at: 0, spawned: 0, drawn: -1 });
     let initial = State {
         position: [0.0; 3],
         heading: [0.0, 1.0, 0.0],
@@ -146,6 +182,7 @@ pub(crate) fn interpret(input: &TurtleInput, out: &mut Drawing) {
         pen: None,
         pen_root: 0.0,
         origin: 0,
+        node: 0,
     };
     let mut state = initial;
     let mut stack: Vec<State> = Vec::new();
@@ -257,6 +294,11 @@ pub(crate) fn interpret(input: &TurtleInput, out: &mut Drawing) {
                 stack.push(state);
                 state.origin = stack.len();
                 state.path = NO_PATH;
+                let parent = state.node;
+                let at = out.branches[parent as usize].spawned;
+                out.branches[parent as usize].spawned += 1;
+                state.node = out.branches.len() as u32;
+                out.branches.push(Branch { parent, at, spawned: 0, drawn: -1 });
             }
             Command::Pop => {
                 if let Some(s) = stack.pop() {
@@ -297,22 +339,79 @@ pub(crate) fn interpret(input: &TurtleInput, out: &mut Drawing) {
             }
         }
     }
+    assign_routes(out);
+}
+
+fn assign_routes(out: &mut Drawing) {
+    let n = out.branches.len();
+    let r = &mut out.routes;
+    r.weight.clear();
+    r.weight.resize(n, 0);
+    r.sum.clear();
+    r.sum.resize(n, 0);
+    r.last.clear();
+    r.last.resize(n, -1);
+    for i in (0..n).rev() {
+        let b = out.branches[i];
+        let tail = u32::from(b.drawn > r.last[i]);
+        let weight = r.sum[i] + tail;
+        r.weight[i] = weight;
+        if i > 0 && weight > 0 {
+            let p = b.parent as usize;
+            r.sum[p] += weight;
+            r.last[p] = r.last[p].max(b.at as i32);
+        }
+    }
+    r.first.clear();
+    let mut total = 0u32;
+    for b in &out.branches {
+        r.first.push(total);
+        total += b.spawned + 1;
+    }
+    r.high.clear();
+    r.high.resize(total as usize, 1.0);
+    r.low.clear();
+    r.low.resize(n, 0.0);
+    r.run.clear();
+    r.run.resize(n, 1.0);
+    for i in 0..n {
+        let b = out.branches[i];
+        if i > 0 {
+            let p = b.parent as usize;
+            let weight = r.weight[i];
+            let span = r.high[r.first[p] as usize] - r.low[p];
+            let share = if weight > 0 && r.weight[p] > 0 { span * weight as f32 / r.weight[p] as f32 } else { 0.0 };
+            let top = r.run[p];
+            r.low[i] = top - share;
+            r.high[r.first[i] as usize] = top;
+            r.run[i] = top;
+            r.run[p] = top - share;
+            let slot = (r.first[p] + b.at + 1) as usize;
+            r.high[slot] = r.run[p];
+        } else {
+            r.run[0] = 1.0;
+        }
+    }
 }
 
 fn travel(out: &mut Drawing, state: &mut State, target: Vec3, draw: bool) {
     let step = length(sub(target, state.position));
+    let node = state.node;
+    let stage = out.branches[node as usize].spawned;
     if draw && state.path == NO_PATH {
         state.path = out.paths.len();
         out.paths.push(Path {
             pen: state.pen,
             root: if state.pen.is_some() { state.pen_root as f32 } else { state.distance as f32 },
-            points: vec![PathPoint { position: state.position, up: state.up, width: state.width as f32, distance: state.distance as f32 }],
+            points: vec![PathPoint { position: state.position, up: state.up, width: state.width as f32, distance: state.distance as f32, node, stage }],
         });
     }
     state.position = target;
     state.distance += f64::from(step);
     if draw {
-        out.paths[state.path].points.push(PathPoint { position: target, up: state.up, width: state.width as f32, distance: state.distance as f32 });
+        let branch = &mut out.branches[node as usize];
+        branch.drawn = branch.drawn.max(stage as i32);
+        out.paths[state.path].points.push(PathPoint { position: target, up: state.up, width: state.width as f32, distance: state.distance as f32, node, stage });
     } else {
         state.path = NO_PATH;
     }

@@ -27,6 +27,7 @@ GAP_RES = [
      "render track pointer: SKRenderSettings exposes toneMapping/saturation, Tride's channel says tone_mapping/saturation"),
     (r"material:sphere nodes/transform/inputs/translation\]\.key\d+\.tangents", "vec3 channels cannot carry per-key tangents: value tracks have none and bezier tracks are scalar"),
     (r"materials\.[^.]+\.nodes\.noise\w*\.version", "SKMatNode.manifest_node only writes version for tride_gradient; Tride's tride_noise nodes carry version 2"),
+    (r"nodes\.[^.]+\.tags", "node tags (e.g. look_at_camera billboard on smoke) have no property in the addon"),
     (r"contour\.curve\.points\[\d+\]\.tangent(In|Out)\[0\]", "Godot Curve handles always span 1/3 of the segment in x; Tride's differ"),
 ]
 SKIP = None  # --skip REGEX: mismatches whose text matches are counted as deferred (parts not built yet)
@@ -35,6 +36,15 @@ ATOL = 2e-5
 
 
 def png_pixels(path):
+    try:
+        from PIL import Image
+        im = Image.open(path).convert("RGBA")
+        return ImageRef(im.width, im.height, im.tobytes())
+    except ImportError:
+        return png_pixels_raw(path)
+
+
+def png_pixels_raw(path):
     """sha1 of the decoded RGBA pixels (the exporter re-encodes the PNG, so file bytes differ)."""
     data = open(path, "rb").read()
     pos, idat, ihdr = 8, b"", None
@@ -115,11 +125,53 @@ class ImageRef:
     __hash__ = None
 
 
+class MeshSig:
+    """Equal when triangle counts match and at least 97% of the (quantised, winding-sensitive) triangles coincide."""
+
+    def __init__(self, tris, colors=None):
+        self.tris = tris
+        self.colors = colors or {}
+        self.score = None
+        self.color_ok = None
+
+    def __eq__(self, other):
+        if not isinstance(other, MeshSig) or len(self.tris) != len(other.tris):
+            return False
+        from collections import Counter
+        matched = [False] * len(self.tris)
+        for g in (0, 1):
+            pool = Counter(tri[g] for tri in other.tris)
+            for i, tri in enumerate(self.tris):
+                if pool[tri[g]] > 0:
+                    pool[tri[g]] -= 1
+                    matched[i] = True
+        self.score = sum(matched) / max(1, len(self.tris))
+        if self.colors or other.colors:
+            shared = [k for k in self.colors if k in other.colors]
+            good = sum(1 for k in shared if all(any(max(abs(x - y) for x, y in zip(c, d)) <= 0.01 for d in self.colors[k]) for c in other.colors[k]))
+            self.color_ok = (bool(self.colors) == bool(other.colors)) and good >= 0.99 * max(1, len(shared)) and len(shared) >= 0.9 * len(self.colors)
+            if not self.color_ok:
+                return False
+        return self.score >= 0.97  # the remainder: Godot's OBJ importer rewrites a few pole/degenerate vertices
+
+    def __repr__(self):
+        return "mesh(%d tris%s%s)" % (len(self.tris), "" if self.score is None else ", %.1f%% match" % (100 * self.score), "" if self.color_ok is None else (", colours ok" if self.color_ok else ", COLOURS DIFFER"))
+
+    __hash__ = None
+
+
 class Canon:
     def __init__(self, path):
         self.dir = os.path.dirname(path)
         m = json.load(open(path))
         self.m = m
+        by_name = {}
+        for i, n in enumerate(m["nodes"]):  # duplicate names: ordered by (kind, index); the k-th becomes name_k (same rule on both sides)
+            by_name.setdefault(n["name"], []).append((n["kind"], i))
+        for name, items in by_name.items():
+            for k, (kind, i) in enumerate(sorted(items)):
+                if k:
+                    m["nodes"][i]["name"] = "%s_%d" % (name, k + 1)
         self.node_name = {n["uid"]: n["name"] for n in m["nodes"]}
         self.owner = {}
         for n in m["nodes"]:
@@ -163,6 +215,8 @@ class Canon:
             if n["name"] not in NODES:
                 continue
             d = {k: v for k, v in n.items() if k not in ("uid", "children", "generator", "effector", "field", "light", "camera", "deformer", "datablock")}
+            if all(abs(x) < 1e-5 for x in n.get("rotationEuler", [0, 0, 0])):
+                d.pop("rotationOrder", None)  # the exporter writes the order only for a non-zero rotation (is_zero_approx)
             parent = None
             for p in self.m["nodes"]:
                 if i in p["children"]:
@@ -183,6 +237,12 @@ class Canon:
             if name not in NODES:
                 continue
             out[name] = self.rewrite(e, drop=("name",))
+            if section == "effectors" and out[name]["params"].get("type") == "curl":
+                out[name]["params"].setdefault("timeScale", 1.0)  # absent in Tride = the schema default
+            if section == "fields" and out[name].get("shape", {}).get("type") == "linear":
+                out[name]["shape"].setdefault("space", "field")  # absent in Tride's linear shape = the default
+            if section == "lights":
+                out[name].setdefault("castShadows", False)  # the exporter omits default-valued keys
         return out
 
     def rewrite(self, v, drop=()):
@@ -208,9 +268,43 @@ class Canon:
             owner = self.db_owner.get(d["uid"])
             if owner not in NODES:
                 continue
-            e = {"procedural": d.get("procedural"), "primitives": [dict(p, material=self.mat_name.get(p.get("material"), p.get("material"))) for p in d["primitives"]]}
+            prims = []
+            for p in d["primitives"]:
+                q = dict(p, material=self.mat_name.get(p.get("material"), p.get("material")))
+                if p.get("attributes"):
+                    q = {"material": q["material"], "topology": p["topology"], "mesh": self.mesh_sig(p)}
+                prims.append(q)
+            e = {"procedural": d.get("procedural"), "primitives": prims}
             out[owner] = e
         return out
+
+    def mesh_sig(self, p):
+        """Imported mesh as a winding-sensitive triangle multiset (vertex welding and order differ between exporters; tangents are ignored)."""
+        cnt = p["attributes"][0]["count"]
+        data = {}
+        for a in p["attributes"]:
+            k = a["semantic"]["kind"]
+            comps = {"vec3": 3, "vec2": 2, "vec4": 4}[a["elementType"]]
+            blob = open(os.path.join(self.dir, a["data"]["uri"]), "rb").read()[a["data"]["byteOffset"]:a["data"]["byteOffset"] + a["data"]["byteLength"]]
+            data[k] = struct.unpack("<%df" % (a["count"] * comps), blob)
+        ix = p["indices"]
+        blob = open(os.path.join(self.dir, ix["data"]["uri"]), "rb").read()[ix["data"]["byteOffset"]:ix["data"]["byteOffset"] + ix["data"]["byteLength"]]
+        idx = struct.unpack("<%d%s" % (ix["count"], "H" if ix["componentType"] == "u16" else "I"), blob)
+        def vert(i, shift):
+            uv = tuple(math.floor(x * 1000 + shift) for x in data["texCoord"][i * 2:i * 2 + 2]) if "texCoord" in data else ()
+            return (tuple(math.floor(x * 1000 + shift) for x in data["position"][i * 3:i * 3 + 3]), tuple(math.floor(x * 50 + shift) for x in data["normal"][i * 3:i * 3 + 3]), uv)
+        tris = []
+        for t in range(0, len(idx), 3):
+            pair = []
+            for shift in (0.0, 0.5):  # two grids offset by half a cell: a coordinate on one grid's boundary is mid-cell on the other
+                vs = [vert(i, shift) for i in idx[t:t + 3]]
+                pair.append(min(tuple(vs[r:] + vs[:r]) for r in range(3)))  # canonical cyclic rotation (also for degenerate triangles)
+            tris.append(tuple(pair))
+        colors = {}
+        if "color" in data:  # compared separately: Godot keeps vertex colours as 8-bit, Tride as f32
+            for i in range(len(data["position"]) // 3):
+                colors.setdefault(tuple(round(x * 300) for x in data["position"][i * 3:i * 3 + 3]), []).append(data["color"][i * 4:i * 4 + 4])
+        return MeshSig(tris, colors)
 
     def materials(self):
         out = {}
@@ -218,6 +312,10 @@ class Canon:
             if x["name"] not in MATERIALS:
                 continue
             d = {k: v for k, v in x.items() if k not in ("id", "nodes")}
+            d.setdefault("metallic", 0.0)
+            d.setdefault("roughness", 0.5)
+            d.setdefault("emissive", [0.0, 0.0, 0.0])
+            d.setdefault("emissiveStrength", 1.0)  # absent in Tride; SKMaterial's default (assumption: the core defaults to 1)
             d.setdefault("alphaMode", "opaque")  # Tride omits the defaults, the exporter writes them
             d.setdefault("doubleSided", False)
             nodes = {}
@@ -262,7 +360,11 @@ class Canon:
         return out
 
     def bindings(self):
-        return {b["id"]: {k: v for k, v in b.items() if k not in IGNORE_KEYS} for b in self.m["bindings"] if b["id"] in BINDINGS}
+        out = {b["id"]: {k: v for k, v in b.items() if k not in IGNORE_KEYS} for b in self.m["bindings"] if b["id"] in BINDINGS}
+        for b in out.values():
+            if "max" in b and "min" not in b:
+                b["min"] = 0.0  # SKBinding always writes min with max; a max-only Tride binding reads as min 0
+        return out
 
     def graph(self):
         out = {}
@@ -280,7 +382,7 @@ class Canon:
         cam = {}
         for c in m["cameras"]:
             if self.owner.get(("camera", c["id"])) in NODES:
-                cam[self.owner[("camera", c["id"])]] = {k: v for k, v in c.items() if k not in ("id", "name")}
+                cam[self.owner[("camera", c["id"])]] = {k: (self.ref(v) if k == "focusTarget" else v) for k, v in c.items() if k not in ("id", "name")}
         return {
             "nodes": self.nodes(), "generators": self.entity("generators", "generator"), "effectors": self.entity("effectors", "effector"),
             "fields": self.entity("fields", "field"), "lights": self.entity("lights", "light"), "cameras": cam,
@@ -433,7 +535,7 @@ def cmp_timelines(a, b, rep):
                         want = expected_handle(ka, i, side)
                         got = v.get(side)
                         label = "%s.%s(%s)" % (q, side, "tride custom" if side in u else ("linear" if linear_side(ka, i, side) else "auto Catmull-Rom"))
-                        if got is None or abs(want[0] - got["dt"]) > 1e-3 * max(1, abs(want[0])) or abs(want[1] - got["dv"]) > 1e-3 * max(1, abs(want[1])) + 1e-4:
+                        if not handle_close(want, got):
                             rep.fail(label, want, got and [got["dt"], got["dv"]])
                         else:
                             rep.ok += 1
@@ -452,22 +554,38 @@ def linear_side(ka, i, side):
 
 def expected_handle(ka, i, side):
     """Handle (dt, dv) a Godot bezier key must carry to reproduce Tride's key: explicit tangent, collinear 1/3 for linear
-    segments, Catmull-Rom slope (flat at the first/last key) with length segment/3 for auto spline."""
+    segments, Catmull-Rom slope (flat at the first/last key) with length segment/3 for auto spline. dv is a list for vec3 channels."""
     k = ka[i]
     val = lambda x: x["value"]["value"] if isinstance(x["value"], dict) else x["value"]
+    sub = lambda p, q: [a - b for a, b in zip(p, q)] if isinstance(p, list) else p - q
+    mul = lambda p, s: [a * s for a in p] if isinstance(p, list) else p * s
+    zero = lambda p: [0.0] * len(p) if isinstance(p, list) else 0.0
     if side in k:
         return (k[side]["dt"], k[side]["dv"])
     n = len(ka)
     if side == "tangentOut":
         seg = (ka[i + 1]["time"] - k["time"]) / 3.0
         if linear_side(ka, i, side):
-            return (seg, (val(ka[i + 1]) - val(k)) / 3.0)
+            return (seg, mul(sub(val(ka[i + 1]), val(k)), 1 / 3.0))
     else:
         seg = -(k["time"] - ka[i - 1]["time"]) / 3.0
         if linear_side(ka, i, side):
-            return (seg, (val(k) - val(ka[i - 1])) / 3.0)
-    slope = 0.0 if i == 0 or i == n - 1 else (val(ka[i + 1]) - val(ka[i - 1])) / (ka[i + 1]["time"] - ka[i - 1]["time"])
-    return (seg, slope * seg)
+            return (seg, mul(sub(val(k), val(ka[i - 1])), 1 / 3.0))
+    if i == 0 or i == n - 1:
+        return (seg, zero(val(k)))
+    slope = mul(sub(val(ka[i + 1]), val(ka[i - 1])), 1 / (ka[i + 1]["time"] - ka[i - 1]["time"]))
+    return (seg, mul(slope, seg))
+
+
+def handle_close(want, got):
+    if got is None:
+        return False
+    if abs(want[0] - got["dt"]) > 1e-3 * max(1, abs(want[0])):
+        return False
+    wv, gv = want[1], got["dv"]
+    wv = wv if isinstance(wv, list) else [wv]
+    gv = gv if isinstance(gv, list) else [gv]
+    return len(wv) == len(gv) and all(abs(x - y) <= 1e-3 * max(1, abs(x)) + 1e-4 for x, y in zip(wv, gv))
 
 
 def main():

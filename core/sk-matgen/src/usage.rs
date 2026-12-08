@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 pub struct Usage {
     pub instanced: HashSet<String>,
     pub mesh: HashSet<String>,
+    pub flow: HashSet<String>,
 }
 
 fn items(v: Option<&Value>) -> Vec<&Value> {
@@ -41,6 +42,11 @@ pub fn scan(manifest: &Value) -> Usage {
         }
     }
     for g in items(manifest.get("generators")) {
+        let pulsed = g.get("kind").and_then(Value::as_str) == Some("lsystem")
+            && g.pointer("/pulse/enabled").and_then(Value::as_bool) == Some(true);
+        if let (true, Some(m)) = (pulsed, g.pointer("/render/material").and_then(Value::as_str)) {
+            usage.flow.insert(m.to_string());
+        }
         for module in items(g.get("modules")) {
             let db = module.get("datablock").and_then(Value::as_str).unwrap_or("");
             if let Some(mats) = db_materials.get(db) {
