@@ -12,3 +12,17 @@ __pycache__/
 /samples/
 /addon/
 /player/
+*.md
+/scenekit-kotlin/.gradle/
+/scenekit-kotlin/.kotlin/
+/scenekit-kotlin/build/
+/scenekit-kotlin/*/build/
+/scenekit-kotlin/local.properties
+/reference/
+/reports/
+/briefs/
+/spec/
+/tools/perf_*
+/.claude/
+/.codex/
+/.idea/
