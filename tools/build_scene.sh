@@ -2,7 +2,7 @@
 set -eu
 root="$(cd "$(dirname "$0")/.." && pwd)"
 scene="${1:?usage: build_scene.sh <scene>  (busy_6.1 | hardwork_9.1 | zen_5.1 | busy_onboarding_1.7)}"
-proj="$root/reference/tride-projects/$scene/proj"
+proj="$root/.ignore/reference/tride-projects/$scene/proj"
 materials="$root/build/materials/$scene"
 out="$root/build/scenes/$scene"
 test -f "$proj/manifest.json" || { echo "no manifest: $proj/manifest.json" >&2; exit 1; }
