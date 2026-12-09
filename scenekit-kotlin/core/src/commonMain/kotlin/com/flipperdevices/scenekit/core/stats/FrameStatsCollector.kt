@@ -7,6 +7,7 @@ import com.flipperdevices.scenekit.core.model.FrameTotals
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 
 internal class FrameStatsCollector(private val capacity: Int = MAX_SAMPLES) {
@@ -31,12 +32,10 @@ internal class FrameStatsCollector(private val capacity: Int = MAX_SAMPLES) {
     private var dropped = 0
     private var capped = 0
     private var missed = 0
-    private var mainSum = 0L
-    private var mainMax = 0L
-    private var totalDrawn = 0L
-    private var totalMissed = 0L
-
-    fun totals(): FrameTotals = FrameTotals(framesDrawn = totalDrawn, vsyncsMissed = totalMissed)
+    private var renderSum = 0L
+    private var renderMax = 0L
+    private val totalsState = MutableStateFlow(FrameTotals(framesDrawn = 0L, vsyncsMissed = 0L))
+    val totals: StateFlow<FrameTotals> = totalsState.asStateFlow()
 
     fun dropped() {
         dropped++
@@ -52,20 +51,18 @@ internal class FrameStatsCollector(private val capacity: Int = MAX_SAMPLES) {
         closeWindow(now)
     }
 
-    fun frame(now: Long, mainThreadNanos: Long, expectedNanos: Long) {
+    fun frame(now: Long, renderThreadNanos: Long, expectedNanos: Long) {
         drawn++
-        totalDrawn++
-        mainSum += mainThreadNanos
-        mainMax = max(mainMax, mainThreadNanos)
+        renderSum += renderThreadNanos
+        renderMax = max(renderMax, renderThreadNanos)
+        var skipped = 0
         if (lastDrawn != 0L) {
             val interval = now - lastDrawn
             if (count < capacity) intervals[count++] = interval
-            if (interval * 2 > expectedNanos * 3) {
-                val skipped = (interval.toDouble() / expectedNanos).roundToInt() - 1
-                missed += skipped
-                totalMissed += skipped
-            }
+            if (interval * 2 > expectedNanos * 3) skipped = (interval.toDouble() / expectedNanos).roundToInt() - 1
         }
+        missed += skipped
+        totalsState.update { current -> current.copy(framesDrawn = current.framesDrawn + 1, vsyncsMissed = current.vsyncsMissed + skipped) }
         lastDrawn = now
         closeWindow(now)
     }
@@ -87,8 +84,8 @@ internal class FrameStatsCollector(private val capacity: Int = MAX_SAMPLES) {
             frameTimeP50Millis = percentile(0.5f),
             frameTimeP95Millis = percentile(0.95f),
             frameTimeMaxMillis = percentile(1f),
-            mainThreadAverageMillis = if (drawn == 0) 0f else mainSum / NANOS_PER_MILLI / drawn,
-            mainThreadMaxMillis = mainMax / NANOS_PER_MILLI,
+            renderThreadAverageMillis = if (drawn == 0) 0f else renderSum / NANOS_PER_MILLI / drawn,
+            renderThreadMaxMillis = renderMax / NANOS_PER_MILLI,
             resolutionScale = resolutionScale(),
             gpuFrameMillis = gpuFrameMillis(),
         )
@@ -99,8 +96,8 @@ internal class FrameStatsCollector(private val capacity: Int = MAX_SAMPLES) {
         dropped = 0
         capped = 0
         missed = 0
-        mainSum = 0L
-        mainMax = 0L
+        renderSum = 0L
+        renderMax = 0L
         latest.value = stats
     }
 

@@ -10,8 +10,8 @@ public data class FrameStats(
     val frameTimeP50Millis: Float,
     val frameTimeP95Millis: Float,
     val frameTimeMaxMillis: Float,
-    val mainThreadAverageMillis: Float,
-    val mainThreadMaxMillis: Float,
+    val renderThreadAverageMillis: Float,
+    val renderThreadMaxMillis: Float,
     val resolutionScale: Float?,
     val gpuFrameMillis: Float?,
 )

@@ -1,54 +1,51 @@
 package com.flipperdevices.scenekit.core.filament
 
+import android.graphics.SurfaceTexture
 import android.view.Surface
-import android.view.TextureView
 import com.flipperdevices.scenekit.core.folder.SceneFolder
 import com.flipperdevices.scenekit.core.image.BitmapImageDecoder
+import com.flipperdevices.scenekit.core.model.SceneRuntimeConfig
+import com.flipperdevices.scenekit.core.runtime.RenderLane
 import com.google.android.filament.Engine
 import com.google.android.filament.Filament
 import com.google.android.filament.SwapChain
 import com.google.android.filament.Viewport
-import com.google.android.filament.android.UiHelper
 
-
-internal actual class SceneTarget actual constructor(folder: SceneFolder) : AutoCloseable {
-    private val engine = SceneStage.createEngine(Engine.Backend.DEFAULT)
+internal actual class SceneTarget actual constructor(
+    folder: SceneFolder,
+    config: SceneRuntimeConfig,
+    lane: RenderLane,
+) : AutoCloseable {
+    private val engine = SceneStage.createEngine(Engine.Backend.DEFAULT, config.filamentWorkerThreads)
     actual val stage = SceneStage(engine, scalesInView = true)
     actual val renderer = SceneRenderer(stage, folder, BitmapImageDecoder)
-    private val surfaces = UiHelper(UiHelper.ContextErrorPolicy.DONT_CHECK)
+    private var surfaceTexture: SurfaceTexture? = null
     private var surface: Surface? = null
     private var swapChain: SwapChain? = null
-    private var attachedView: TextureView? = null
 
-    init {
-        surfaces.renderCallback = object : UiHelper.RendererCallback {
-            override fun onNativeWindowChanged(surface: Surface) {
-                this@SceneTarget.surface = surface
-                createSwapChain(surface)
-            }
-
-            override fun onDetachedFromSurface() {
-                surface = null
-                destroySwapChain()
-            }
-
-            override fun onResized(width: Int, height: Int) {
-                surface?.let(::createSwapChain)
-                stage.view.viewport = Viewport(0, 0, width, height)
-                if (height > 0) renderer.setAspect(width.toDouble() / height)
-            }
+    fun bindSurface(texture: SurfaceTexture, width: Int, height: Int) {
+        if (surfaceTexture !== texture) {
+            unbindSurface()
+            val created = Surface(texture)
+            surfaceTexture = texture
+            surface = created
+            swapChain = engine.createSwapChain(created)
         }
+        resizeSurface(width, height)
     }
 
-    fun attach(view: TextureView) {
-        attachedView = view
-        surfaces.attachTo(view)
+    fun resizeSurface(width: Int, height: Int) {
+        stage.view.viewport = Viewport(0, 0, width, height)
+        if (height > 0) renderer.setAspect(width.toDouble() / height)
     }
 
-    fun detach(view: TextureView) {
-        if (attachedView !== view) return
-        attachedView = null
-        surfaces.detach()
+    fun unbindSurface(texture: SurfaceTexture) {
+        if (surfaceTexture === texture) unbindSurface()
+    }
+
+    fun releaseSurface(texture: SurfaceTexture) {
+        unbindSurface(texture)
+        texture.release()
     }
 
     actual fun draw(frameTimeNanos: Long) {
@@ -60,23 +57,21 @@ internal actual class SceneTarget actual constructor(folder: SceneFolder) : Auto
     }
 
     actual override fun close() {
-        surfaces.detach()
+        unbindSurface()
         renderer.close()
         stage.close()
         engine.destroy()
     }
 
-    private fun createSwapChain(surface: Surface) {
-        destroySwapChain()
-        swapChain = engine.createSwapChain(surface, surfaces.swapChainFlags)
-    }
-
-    private fun destroySwapChain() {
+    private fun unbindSurface() {
         swapChain?.let { chain ->
             engine.destroySwapChain(chain)
             engine.flushAndWait()
         }
         swapChain = null
+        surface?.release()
+        surface = null
+        surfaceTexture = null
     }
 
     private companion object {

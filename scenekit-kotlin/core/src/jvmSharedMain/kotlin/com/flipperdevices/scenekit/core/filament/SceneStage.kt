@@ -76,8 +76,13 @@ internal class SceneStage(val engine: Engine, scalesInView: Boolean) : AutoClose
         private const val GPU_HISTORY_FRAMES = 8
         private const val NANOS_PER_MILLI = 1_000_000f
 
-        fun createEngine(backend: Engine.Backend): Engine = Engine.Builder().backend(backend)
-            .config(Engine.Config().apply { enableMultipleDirectionalLights = true })
+        fun createEngine(backend: Engine.Backend, workerThreads: Int): Engine = Engine.Builder().backend(backend)
+            .config(
+                Engine.Config().apply {
+                    enableMultipleDirectionalLights = true
+                    jobSystemThreadCount = workerThreads.toLong()
+                },
+            )
             .feature("backend.disable_parallel_shader_compile", true)
             .feature("engine.color_grading.use_1d_lut", true)
             .build()

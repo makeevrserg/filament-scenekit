@@ -21,10 +21,10 @@ internal class FramePacer(private val stats: FrameStatsCollector) {
         return true
     }
 
-    fun drawn(now: Long, mainThreadNanos: Long, targetFps: Int?) {
+    fun drawn(now: Long, renderThreadNanos: Long, targetFps: Int?) {
         val vsync = stats.vsyncNanos
         val expected = targetFps?.let { vsync * max(1, ceil(NANOS_PER_SECOND.toDouble() / it / vsync - VSYNC_ROUNDING).toInt()) } ?: vsync
-        stats.frame(now, mainThreadNanos, expected)
+        stats.frame(now, renderThreadNanos, expected)
     }
 
     private companion object {

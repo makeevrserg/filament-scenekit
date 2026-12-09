@@ -1,6 +1,8 @@
 package com.flipperdevices.scenekit.core.filament
 
 import com.flipperdevices.scenekit.core.model.SceneFrame
+import com.flipperdevices.scenekit.core.model.SceneRuntimeConfig
+import com.flipperdevices.scenekit.core.runtime.RenderLane
 import com.google.android.filament.Engine
 import com.google.android.filament.SwapChain
 import com.google.android.filament.SwapChainFlags
@@ -13,16 +15,15 @@ import javax.swing.SwingUtilities
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 
-internal class OffscreenTarget : AutoCloseable {
-    val engine: Engine = SceneStage.createEngine(Engine.Backend.METAL)
+internal class OffscreenTarget(config: SceneRuntimeConfig, private val lane: RenderLane) : AutoCloseable {
+    val engine: Engine = SceneStage.createEngine(Engine.Backend.METAL, config.filamentWorkerThreads)
     val stage = SceneStage(engine, scalesInView = false)
     private var swapChain: SwapChain? = null
-    var width = 0
-        private set
-    var height = 0
-        private set
+    private var width = 0
+    private var height = 0
     private val slots = arrayOfNulls<ByteBuffer>(2)
     private val busy = BooleanArray(2)
     private val toMain = Executor { job -> SwingUtilities.invokeLater(job) }
@@ -30,8 +31,6 @@ internal class OffscreenTarget : AutoCloseable {
     private var front = ByteArray(0)
     private val latest = MutableStateFlow<SceneFrame?>(null)
     val frames: StateFlow<SceneFrame?> = latest.asStateFlow()
-
-    val readBacksPending: Boolean get() = busy.any { it }
 
     fun resize(w: Int, h: Int) {
         if (w <= 0 || h <= 0 || (w == width && h == height)) return
@@ -63,11 +62,8 @@ internal class OffscreenTarget : AutoCloseable {
         renderer.readPixels(
             0, 0, w, h,
             Texture.PixelBufferDescriptor(buffer, Texture.Format.RGBA, Texture.Type.UBYTE, 1, 0, 0, w, toMain, Runnable {
-                try {
-                    if (w == width && h == height) publish(index, w, h, buffer)
-                } finally {
-                    busy[slot] = false
-                }
+                publish(index, w, h, buffer)
+                lane.laneScope.launch { busy[slot] = false }
             }),
         )
         renderer.endFrame()
