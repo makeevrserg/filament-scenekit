@@ -1,0 +1,33 @@
+[versions]
+agp = "9.2.1" # matches busy-app
+kotlin = "2.4.0" # matches busy-app
+compose-multiplatform = "1.12.1" # matches busy-app
+kotlin-coroutines = "1.11.0"
+kotlin-serialization = "1.11.0"
+wire = "7.0.4" # https://github.com/square/wire/releases
+okio = "3.18.2" # https://github.com/square/okio/releases
+jna = "5.19.1" # https://github.com/java-native-access/jna/releases
+filament = "1.81.0" # the Filament build TrideKit resolves on Android
+tridekit = "0.23.0" # brings the Filament Java classes on desktop, https://github.com/trideapp/tride-android/releases
+
+[libraries]
+kotlin-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlin-coroutines" }
+kotlin-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlin-serialization" }
+wire-runtime = { module = "com.squareup.wire:wire-runtime", version.ref = "wire" }
+okio = { module = "com.squareup.okio:okio", version.ref = "okio" }
+okio-assetfilesystem = { module = "com.squareup.okio:okio-assetfilesystem", version.ref = "okio" }
+jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
+filament-android = { module = "ws.tride.filament:filament-android", version.ref = "filament" }
+filament-utils-android = { module = "ws.tride.filament:filament-utils-android", version.ref = "filament" }
+tridekit-multiplatform = { module = "ws.tride:tridekit-multiplatform", version.ref = "tridekit" }
+compose-runtime = { module = "org.jetbrains.compose.runtime:runtime", version.ref = "compose-multiplatform" }
+compose-foundation = { module = "org.jetbrains.compose.foundation:foundation", version.ref = "compose-multiplatform" }
+compose-ui = { module = "org.jetbrains.compose.ui:ui", version.ref = "compose-multiplatform" }
+
+[plugins]
+kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
+kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+android-kmp-library = { id = "com.android.kotlin.multiplatform.library", version.ref = "agp" }
+compose-multiplatform = { id = "org.jetbrains.compose", version.ref = "compose-multiplatform" }
+compose-compiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+wire = { id = "com.squareup.wire", version.ref = "wire" }
