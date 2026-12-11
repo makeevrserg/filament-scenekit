@@ -10,7 +10,7 @@ common=(filament backend utils filabridge filaflat geometry ibl-lite ktxreader i
 
 fetch() {
   local platform=$1
-  if [ ! -d "$work/$platform/filament" ]; then
+  if [[ ! -d "$work/$platform/filament" || ( "$platform" == mac && ! -x "$mac/bin/matc" ) ]]; then
     mkdir -p "$work/$platform"
     curl -fL "https://github.com/google/filament/releases/download/v$version/filament-v$version-$platform.tgz" -o "$work/$platform.tgz"
     tar xzf "$work/$platform.tgz" -C "$work/$platform"

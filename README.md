@@ -409,7 +409,7 @@ core/target/release/sk-matgen "$scene/manifest.json" "$scene/materials-ios" --co
     --matc scenekit-swift/build/filament/mac/filament/bin/matc
 ```
 
-Ship the complete `materials-ios/*.filamat` set alongside the scene. iOS uses this folder if present; macOS keeps using `materials/`. Keep runtime parameter JSONs in their original locations. Regenerate both shader sets when the manifest changes.
+Ship the complete `materials-ios/*.filamat` set alongside the scene. iOS prefers the mobile version of each shader and falls back to `materials/` for missing variants; macOS uses only `materials/`. Keep runtime parameter JSONs in their original locations. Regenerate both shader sets when the manifest changes.
 
 **Playback.** Load on the main actor with `let scene = try await SceneKitScene(folder: url)`, call `scene.play()`, then display `SceneKitSceneView(scene: scene)`. Set `scene.targetFps = 30` to request 30 fps; nil follows the display. Engine work and the display link run on one render thread across scenes.
 

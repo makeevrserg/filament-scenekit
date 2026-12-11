@@ -639,7 +639,10 @@ final class SceneRenderer {
         }
         applyGenerators(isVisibilityPass)
         for mesh in generatedMeshes {
-            if pendingLsystems.contains(mesh.slot) && !isVisible(mesh.node) { continue }
+            guard isVisible(mesh.node) else {
+                mesh.hide()
+                continue
+            }
             let wasPending = pendingLsystems.remove(mesh.slot) != nil
             applyGeneratedMesh(mesh, isVisibilityPass || wasPending)
         }

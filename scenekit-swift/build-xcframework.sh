@@ -6,7 +6,9 @@ core="$here/../core"
 out="$here/build"
 targets=(aarch64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim)
 
-[ -d "$here/Filament.xcframework" ] || "$here/fetch-filament.sh"
+if [[ ! -d "$here/Filament.xcframework" || ! -x "$out/filament/mac/filament/bin/matc" ]]; then
+  "$here/fetch-filament.sh"
+fi
 
 cd "$core"
 for target in "${targets[@]}"; do

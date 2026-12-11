@@ -78,7 +78,6 @@ final class MaterialLibrary {
     private let engine: OpaquePointer
     private let folder: SceneFolder
     private let paramsRoot: String
-    private let shaderRoot: String
     private let textureUris: [String]
     private let bakedTextureUris: [String]
     private let bakedAstcTextureUris: [String]
@@ -96,11 +95,6 @@ final class MaterialLibrary {
         engine = runtime.engine
         self.folder = folder
         self.paramsRoot = paramsRoot
-        #if os(iOS)
-        shaderRoot = folder.exists("materials-ios") ? "materials-ios" : "materials"
-        #else
-        shaderRoot = "materials"
-        #endif
         textureUris = description.textureUris
         bakedTextureUris = description.bakedTextureUris
         bakedAstcTextureUris = description.bakedAstcTextureUris
@@ -247,6 +241,11 @@ final class MaterialLibrary {
 
     private func material(_ params: MaterialParams, file: String, kind: MeshKind, priority: SKFCompilePriority) -> OpaquePointer? {
         if let cached = materials[file] { return cached }
+        #if os(iOS)
+        let shaderRoot = folder.exists("materials-ios/\(file).filamat") ? "materials-ios" : "materials"
+        #else
+        let shaderRoot = "materials"
+        #endif
         let path = "\(shaderRoot)/\(file).filamat"
         let key = params.shaderKeys[file] ?? "\(folder.name)/\(file)"
         let material = runtime.resolveMaterial(key: "\(shaderRoot)/\(key)") { folder.data(path) }
