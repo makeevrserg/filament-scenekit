@@ -1,30 +1,54 @@
 import SwiftUI
 
-#if os(macOS)
-public struct SceneKitSceneView: NSViewRepresentable {
+public struct SceneKitSceneView: View {
+    @Environment(\.scenePhase) private var phase
+    @State private var appeared = false
+    @State private var inViewport = true
     private let scene: SceneKitScene?
+    private let isVisible: Bool
 
-    public init(scene: SceneKitScene?) {
+    public init(scene: SceneKitScene?, isVisible: Bool = true) {
         self.scene = scene
+        self.isVisible = isVisible
     }
 
-    public func makeNSView(context: Context) -> SceneKitMetalView { SceneKitMetalView() }
+    public var body: some View {
+        let surface = SceneSurface(scene: scene, visible: appeared && isVisible && inViewport && phase != .background)
+        Group {
+            if #available(iOS 18, macOS 15, *) {
+                surface.onScrollVisibilityChange(threshold: 0.001) { inViewport = $0 }
+            } else {
+                surface
+            }
+        }
+        .onAppear { appeared = true }
+        .onDisappear { appeared = false }
+    }
+}
 
-    public func updateNSView(_ view: SceneKitMetalView, context: Context) {
+#if os(macOS)
+private struct SceneSurface: NSViewRepresentable {
+    let scene: SceneKitScene?
+
+    let visible: Bool
+
+    func makeNSView(context: Context) -> SceneKitMetalView { SceneKitMetalView() }
+
+    func updateNSView(_ view: SceneKitMetalView, context: Context) {
+        view.isRenderVisible = visible
         view.scene = scene
     }
 }
 #else
-public struct SceneKitSceneView: UIViewRepresentable {
-    private let scene: SceneKitScene?
+private struct SceneSurface: UIViewRepresentable {
+    let scene: SceneKitScene?
 
-    public init(scene: SceneKitScene?) {
-        self.scene = scene
-    }
+    let visible: Bool
 
-    public func makeUIView(context: Context) -> SceneKitMetalView { SceneKitMetalView() }
+    func makeUIView(context: Context) -> SceneKitMetalView { SceneKitMetalView() }
 
-    public func updateUIView(_ view: SceneKitMetalView, context: Context) {
+    func updateUIView(_ view: SceneKitMetalView, context: Context) {
+        view.isRenderVisible = visible
         view.scene = scene
     }
 }

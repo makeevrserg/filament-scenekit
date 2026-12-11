@@ -70,6 +70,7 @@ final class SceneCore {
     var targetFps: Int?
     private var lastStepTime: CFTimeInterval = 0
     private var isClosed = false
+    private var hasPresented = false
 
     init(folder: URL) throws {
         stage = SceneStage(runtime: .shared)
@@ -86,8 +87,14 @@ final class SceneCore {
         lastStepTime = 0
     }
 
-    func advance(to time: CFTimeInterval) {
-        guard !isClosed else { return }
+    func resumeDisplay() {
+        lastStepTime = 0
+        stage.isStale = true
+    }
+
+    @discardableResult
+    func advance(to time: CFTimeInterval) -> Float {
+        guard !isClosed else { return 0 }
         let previous = lastStepTime
         lastStepTime = isPlaying ? time : 0
         let step: Float
@@ -99,13 +106,17 @@ final class SceneCore {
             step = Float(min(max(time - previous, 0), 0.25))
         }
         renderer.step(step)
+        return step
     }
 
     func draw(into swapChain: OpaquePointer, width: Int, height: Int) {
         guard !isClosed else { return }
         stage.setViewport(width: width, height: height)
-        guard stage.isStale else { return }
-        if skf_stage_render(stage.stage, swapChain, 0) { stage.isStale = false }
+        if stage.isStale, skf_stage_render(stage.stage, swapChain, 0) {
+            stage.isStale = false
+            hasPresented = true
+        }
+        if hasPresented { renderer.buildDeferred() }
     }
 
     func capture(width: Int, height: Int) -> CGImage? {
@@ -115,6 +126,7 @@ final class SceneCore {
         let captured = pixels.withUnsafeMutableBufferPointer { skf_stage_capture(stage.stage, UInt32(width), UInt32(height), $0.baseAddress) }
         stage.isStale = true
         guard captured else { return nil }
+        renderer.buildDeferred()
         var flipped = [UInt8](repeating: 0, count: pixels.count)
         let row = width * 4
         for y in 0..<height {

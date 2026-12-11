@@ -1,6 +1,6 @@
 # SceneKit
 
-SceneKit plays animated 3D scenes on Android and desktop. Designers author scenes in Godot. A Rust core evaluates them. A Kotlin library renders them with Filament.
+SceneKit plays animated 3D scenes on Android, iOS and desktop. Designers author scenes in Godot. A Rust core evaluates them. Kotlin and Swift render them with Filament.
 
 This file is the entry point for agents and people who work on this repository. Read it before you change anything. Code facts were checked against the code at commit `af66066`. Measured numbers come from the working notes in `.ignore/` (handoffs and verify reports); they are marked as such. Plans that are not implemented are marked **Plan**.
 
@@ -13,7 +13,7 @@ Repository: `github.com/makeevrserg/filament-scenekit`. Local checkout: `~/Deskt
 3. [Prerequisites and builds](#3-prerequisites-and-builds)
 4. [Godot plugin and scene export](#4-godot-plugin-and-scene-export)
 5. [Using the Kotlin library](#5-using-the-kotlin-library)
-6. [Adding a platform (iOS)](#6-adding-a-platform-ios)
+6. [Swift renderer on iOS and macOS](#6-swift-renderer-on-ios-and-macos)
 7. [Performance rules](#7-performance-rules)
 8. [Verifying on a device](#8-verifying-on-a-device)
 9. [Conventions for agents](#9-conventions-for-agents)
@@ -195,7 +195,7 @@ godot_<scene>/
   manifest.json                 full manifest (source of truth)
   assets/textures/*.png         source images
   materials/<id>.mat            generated Filament material source
-  materials/<id>[.<variant>].filamat   compiled for desktop (Metal) only
+  materials/<id>[.<variant>].filamat   compiled for Metal (both shader families)
   materials/<id>.params.json    uniforms, samplers, variants, paths
   packed/manifest.json          compact manifest with baked URIs
   packed/materials/*.params.json  runtime-only params
@@ -207,20 +207,21 @@ godot_<scene>/
 ### sk-matgen
 
 ```
-sk-matgen <manifest.json> <outDir> [--compile desktop|desktop-mobile|android|validate] [--matc <path>] [--matc-arg <arg>]...
+sk-matgen <manifest.json> <outDir> [--compile desktop|desktop-mobile|ios|android|validate] [--matc <path>] [--matc-arg <arg>]...
 ```
 
 | Preset | matc flags |
 |---|---|
 | `desktop` | `-p all -a metal` |
 | `desktop-mobile` | `-p mobile -a metal -O -V motionVectors` |
+| `ios` | `-p mobile -a metal` |
 | `android` | `-p mobile -a opengl -a vulkan` |
 | `validate` | `-p mobile -a opengl -O --variant-filter stereo,motionVectors` |
 
 - It deletes stale `.mat`, `.filamat`, `.params.json` in `outDir` first.
 - Every `.mat` gets `variantFilter : [ skinning, stereo ]`. Each params variant carries `key`, a hash of the emitted source; the runtime caches materials by this key across scenes.
 - Variants per material (file suffixes): none (generated meshes), `.mesh` (imported meshes), `.instanced` (cloner instances), `.flow` (L-system), `.motion` (cloner motion on the GPU, see section 7).
-- The exporter compiles for desktop only. **For Android, recompile every `.mat` with `-p mobile -a opengl -a vulkan`** (preset `android`). The example consumer does this in its packaging task.
+- The exporter uses the `desktop` Metal preset. **For Android, recompile every `.mat` with `-p mobile -a opengl -a vulkan`** (preset `android`). The example consumer does this in its packaging task.
 
 ### sk-pack
 
@@ -382,45 +383,41 @@ Most lines are `println` (logcat tag `System.out`). `SceneKit` is a separate `Lo
 
 Error lines worth grepping for: `material file missing`, `material params missing`, `material variant missing`, `baked image ... does not fit`, `baked ASTC image ... does not fit`, `baked mesh unreadable`, `image missing`, `has nothing to draw`, `SceneKit capture failed`.
 
-## 6. Adding a platform (iOS)
+## 6. Swift renderer on iOS and macOS
 
-**iOS is not implemented.** Nothing below has been built or run. This section lists what exists, what blocks reuse, and a plan.
+The Swift package targets arm64 iOS 17+, iOS Simulator and macOS 14+. Swift uses the same Rust core through UniFFI; an Objective-C++ bridge calls upstream Filament 1.81 on Metal.
 
-### What exists, per layer
+From an Apple silicon Mac with Xcode, Rust, `protoc` and XcodeGen:
 
-| Layer | State | Reusable for iOS? |
-|---|---|---|
-| `sk-core`, `sk-api` | Pure Rust, no platform code. | Yes. The installed toolchain already has `aarch64-apple-ios` and `aarch64-apple-ios-sim` targets. |
-| `sk-ffi` | UniFFI 0.33. `crate-type = ["cdylib", "lib"]`. Gradle generates Kotlin only. | The UniFFI definitions can generate Swift. iOS needs `staticlib` added to `crate-type` (or an XCFramework of the cdylib). The generated Kotlin uses JNA and runs only on the JVM. |
-| Protobuf | `core/proto`; Wire generates Kotlin into `commonMain` of `:scenekit-ffi`. | Wire's runtime is multiplatform. For Swift, generate with SwiftProtobuf from the same files. |
-| `sk-matgen` | Presets compile for Metal (desktop) and OpenGL/Vulkan (Android). | Materials must be compiled by `matc` with `-a metal` and a mobile profile. `desktop-mobile` (`-p mobile -a metal ...`) is the closest preset; an `ios` preset does not exist yet. |
-| `sk-pack` | ASTC 4x4 KTX2 + RGBA8 fallback. | ASTC is supported on Apple GPUs (A8 and later); the runtime already checks `Texture.isTextureFormatSupported` and falls back. |
-| `scenekit-kotlin/core` commonMain | `RenderSettings`, `SceneRuntimeConfig`, `SceneBackend`, `BindingSpec/Value`, `FrameStats`, `FramePacer`, `FrameStatsCollector`, `LoadTiming`, `RenderBench`, `SceneFolder` (okio). No `java.*` imports. | Yes, as is. |
-| `scenekit-kotlin/core` jvmSharedMain | The whole renderer: `SceneKitRuntime`, `SceneKitScene`, `SceneRenderer`, `MaterialLibrary`, `SceneGeometry`, `GeneratedMesh`, `SceneLook`, `SceneStage`, `SceneCapturer`, `AstcImage`, `RenderLane`. It uses the Filament **Java** API, `java.nio` buffers, `java.util.concurrent` and the JNA UniFFI bindings. | No. Kotlin/Native cannot call the Filament Java classes or JNA. |
-| expect/actual seams (jvmShared, actual per Android/desktop) | `SceneTarget` (surface/offscreen output), `LaneThread` (HandlerThread vs executor), `raiseRenderThreadPriority`, `ensureFilamentNatives`, `applyPlatformBackend` / `formatPipelineCacheStats`; commonMain: `selectPlatformBackend`. | They show what a platform must provide, but they live under `jvmShared`, not `commonMain`. |
-| `scenekit-compose` | No `commonMain` code. `SceneKitSceneView` is in `jvmSharedMain`; expects: `rememberSceneFrameContext`, `rememberDisplayRefreshRates`, `SceneSurface`, `SceneCapture.toImageBitmap`. | The frame-loop logic (draw modes, pacing) is plain Compose and could move to `commonMain`. |
-| Filament | Kotlin uses a 1.81.0 fork from Maven with fork-only calls (pipeline cache, `destroySwapChainKeepingWindow`). | Upstream Filament supports iOS with the Metal backend through its C++ API. Whether the fork publishes an iOS build is unknown. Do not depend on fork-only calls on iOS. |
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+cd scenekit-swift
+./build-xcframework.sh
+swift test
+cd Examples/SceneKitPlayer
+mkdir -p Scenes
+# Copy each exported folder to Scenes/<name>/ before generating the project.
+xcodegen generate
+open SceneKitPlayer.xcodeproj
+```
 
-### Two routes (Plan)
+**iOS materials.** The default export uses Metal with both shader families (`-p all`), so existing exports still work. To produce mobile-only shaders, run this from the repo root against the full export, before stripping source assets:
 
-1. **Native host (SwiftUI or UIKit).** Swift UniFFI bindings for `sk-ffi`, SwiftProtobuf messages, and a renderer port of `jvmSharedMain` to Swift or Objective-C++ over Filament's C++ API. Shortest path if the iOS app is not Compose.
-2. **Compose Multiplatform iOS.** Add an `iosArm64` / `iosSimulatorArm64` target. Needs: a Kotlin/Native binding to the Rust core (official UniFFI has no Kotlin/Native generator; use a C header via cinterop or a third-party generator), a C wrapper over Filament C++ for cinterop, and a Kotlin/Native port of the renderer. Larger, but keeps one Kotlin renderer if the renderer moves to `commonMain` behind interfaces.
+```sh
+cargo build --release --manifest-path core/Cargo.toml -p sk-matgen
+core/target/release/sk-matgen "$scene/manifest.json" "$scene/materials-ios" --compile ios \
+    --matc scenekit-swift/build/filament/mac/filament/bin/matc
+```
 
-Platform pieces for either route (Plan, not verified):
+Ship the complete `materials-ios/*.filamat` set alongside the scene. iOS prefers the mobile version of each shader and falls back to `materials/` for missing variants; macOS uses only `materials/`. Keep runtime parameter JSONs in their original locations. Regenerate both shader sets when the manifest changes.
 
-- Surface: `CAMetalLayer` (or `MTKView`); Filament creates its swap chain from the layer.
-- Render clock: `CADisplayLink` on a dedicated render thread, feeding `advance(frameTimeNanos)` and `computeFrameWait` as Android's lane `Choreographer` does. Respect ProMotion (variable 120 Hz) when choosing `targetFps`.
-- Backend: Metal only. Add a `SceneBackend.Metal` default for iOS.
-- Assets: app bundle files through okio `FileSystem.SYSTEM` and `NSBundle` paths.
+**Playback.** Load on the main actor with `let scene = try await SceneKitScene(folder: url)`, call `scene.play()`, then display `SceneKitSceneView(scene: scene)`. Set `scene.targetFps = 30` to request 30 fps; nil follows the display. Engine work and the display link run on one render thread across scenes.
 
-### Step-by-step plan (Plan)
+The SwiftUI view pauses the display link when removed, in the background, or when its render size is zero. On iOS 18+/macOS 15+ it also observes scroll visibility. For covered pages or scroll containers on older systems, pass `isVisible: false` from the host; native view hosts set `isRenderVisible`. Showing the view requests a fresh frame without advancing through the hidden interval. Explicit stepping and capture are independent of view visibility.
 
-1. Decide the route with the owner (native host or Compose iOS). Do not start before that.
-2. Rust: add `staticlib` to `sk-ffi`, build `aarch64-apple-ios` and `aarch64-apple-ios-sim`, package an XCFramework, generate bindings. Acceptance: a test app loads `packed/manifest.json`, ticks 240 frames, and its `Frame` and data checksums equal `sk-frame-bench` on the same manifest.
-3. Materials: add an `ios` preset to `sk-matgen` (`-p mobile -a metal`), compile all variants, check with `matinfo`.
-4. Renderer: port `SceneRenderer` and its helpers. Keep revisions and changed-only uploads (section 7) from day one.
-5. Host view, render clock and lifecycle (pause when not visible or app in background).
-6. Acceptance: frame comparison against the desktop Metal render of the same scene at fixed times (PSNR, see section 7), a device look check for all scenes, and pacing numbers like the Android table in section 8.
+Hidden meshes, L-systems and cloner modules are prepared after the first successful draw or capture. Each slice has a 2 ms budget checked **between** objects; one expensive mesh can take longer. Objects shown earlier are built on demand. No timer runs just to build hidden content.
+
+For reproducible headless frames on macOS: `swift run scenekit-capture <scene-folder> <output-prefix> 540 1170 30 90` from `scenekit-swift/`. Physical iPhone pacing and thermal performance have not been measured.
 
 ## 7. Performance rules
 

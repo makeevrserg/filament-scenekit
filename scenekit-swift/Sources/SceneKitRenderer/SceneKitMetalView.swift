@@ -18,6 +18,14 @@ public final class SceneKitMetalView: PlatformView {
         }
     }
 
+    public var isRenderVisible = true {
+        didSet {
+            guard oldValue != isRenderVisible else { return }
+            let visible = isRenderVisible
+            onLane { $0.visible = visible }
+        }
+    }
+
     private lazy var target = FrameTarget(layer: metalLayer)
 
     #if os(macOS)
@@ -86,7 +94,18 @@ final class FrameTarget: NSObject {
     private var size = (width: 0, height: 0)
     private var linkFps: Int?
     var scene: SceneCore? {
-        didSet { scene?.stage.isStale = true }
+        didSet { scene?.resumeDisplay(); updatePlayback() }
+    }
+
+    var visible = true {
+        didSet { updatePlayback() }
+    }
+
+    private func updatePlayback() {
+        guard let link else { return }
+        let paused = !visible || scene == nil || size.width <= 0 || size.height <= 0
+        if link.isPaused && !paused { scene?.resumeDisplay() }
+        link.isPaused = paused
     }
 
     init(layer: CAMetalLayer) {
@@ -101,11 +120,14 @@ final class FrameTarget: NSObject {
         link?.invalidate()
         link = newLink
         linkFps = nil
+        scene?.resumeDisplay()
+        updatePlayback()
         newLink?.add(to: .current, forMode: .common)
     }
 
     func resize(width: Int, height: Int) {
         size = (width, height)
+        updatePlayback()
         layer.drawableSize = CGSize(width: width, height: height)
         scene?.stage.isStale = true
     }

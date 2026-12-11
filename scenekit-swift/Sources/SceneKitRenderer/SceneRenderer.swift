@@ -155,6 +155,10 @@ final class SceneRenderer {
     private var lightNodes: [LightNode] = []
     private var moduleSlots: [[ModuleInstances?]] = []
     private var pendingMeshes: [Int: Sceneapi_V1_NodeDesc] = [:]
+    private enum Deferred {
+        case mesh(Int), lsystem(GeneratedMesh), module(Int, Int)
+    }
+    private var deferred: [Deferred] = []
     private var pendingLsystems: Set<Int> = []
     private var generatedMeshes: [GeneratedMesh] = []
     private var routes: [PropertyRoute] = []
@@ -218,7 +222,34 @@ final class SceneRenderer {
         applyAperture(activeCamera?.aperture ?? defaultAperture)
         if let lens = activeCamera { stage.setLens(yfov: lens.yfov, near: lens.near, far: lens.far) }
         applyFrame()
-        geometry.finishPreparing()
+        deferred = pendingMeshes.keys.sorted().map(Deferred.mesh)
+        for mesh in generatedMeshes where pendingLsystems.contains(mesh.slot) { deferred.append(.lsystem(mesh)) }
+        for (generator, slots) in moduleSlots.enumerated() {
+            for (slot, module) in slots.enumerated() where module != nil && module?.chunks == nil {
+                deferred.append(.module(generator, slot))
+            }
+        }
+        deferred.reverse()
+        if deferred.isEmpty { geometry.finishPreparing() }
+    }
+
+    func buildDeferred() {
+        guard !deferred.isEmpty else { return }
+        let deadline = DispatchTime.now().uptimeNanoseconds + 2_000_000
+        repeat {
+            switch deferred.removeLast() {
+            case let .mesh(index):
+                if let node = pendingMeshes.removeValue(forKey: index) { buildMeshNode(index, node) }
+            case let .lsystem(mesh):
+                if pendingLsystems.remove(mesh.slot) != nil { applyGeneratedMesh(mesh, true) }
+            case let .module(index, slot):
+                if let generator = frame.generators[safe: index], generator.hasNode,
+                   let slots = moduleSlots[safe: index], let module = slots[safe: slot] ?? nil, module.chunks == nil {
+                    _ = buildModuleChunks(module, node: Int(generator.node))
+                }
+            }
+        } while !deferred.isEmpty && DispatchTime.now().uptimeNanoseconds < deadline
+        if deferred.isEmpty { geometry.finishPreparing() }
     }
 
     func setBinding(_ name: String, _ value: BindingValue) {
@@ -250,6 +281,7 @@ final class SceneRenderer {
     func step(_ dt: Float) {
         let view = core.tick(dtSeconds: dt)
         if !view.changed && view.revision == seenRevision + 1 {
+            data = UnsafeRawBufferPointer(start: UnsafeRawPointer(bitPattern: UInt(view.dataAddress)), count: Int(view.dataLength))
             seenRevision = view.revision
             return
         }
@@ -607,7 +639,10 @@ final class SceneRenderer {
         }
         applyGenerators(isVisibilityPass)
         for mesh in generatedMeshes {
-            if pendingLsystems.contains(mesh.slot) && !isVisible(mesh.node) { continue }
+            guard isVisible(mesh.node) else {
+                mesh.hide()
+                continue
+            }
             let wasPending = pendingLsystems.remove(mesh.slot) != nil
             applyGeneratedMesh(mesh, isVisibilityPass || wasPending)
         }

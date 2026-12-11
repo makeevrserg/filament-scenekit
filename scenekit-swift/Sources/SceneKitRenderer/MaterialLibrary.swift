@@ -241,8 +241,14 @@ final class MaterialLibrary {
 
     private func material(_ params: MaterialParams, file: String, kind: MeshKind, priority: SKFCompilePriority) -> OpaquePointer? {
         if let cached = materials[file] { return cached }
-        let path = "materials/\(file).filamat"
-        let material = runtime.resolveMaterial(key: params.shaderKeys[file] ?? "\(folder.name)/\(file)") { folder.data(path) }
+        #if os(iOS)
+        let shaderRoot = folder.exists("materials-ios/\(file).filamat") ? "materials-ios" : "materials"
+        #else
+        let shaderRoot = "materials"
+        #endif
+        let path = "\(shaderRoot)/\(file).filamat"
+        let key = params.shaderKeys[file] ?? "\(folder.name)/\(file)"
+        let material = runtime.resolveMaterial(key: "\(shaderRoot)/\(key)") { folder.data(path) }
         if let material { compile(material, kind: kind, priority: priority) } else { print("material file missing: \(path)") }
         materials[file] = material
         return material

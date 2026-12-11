@@ -127,7 +127,7 @@ final class GeneratedMesh {
         }
     }
 
-    private func hide() {
+    func hide() {
         if inScene { skf_stage_remove(stage, entity) }
         inScene = false
     }

@@ -11,7 +11,7 @@ struct Args {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: sk-matgen <manifest.json> <outDir> [--compile desktop|desktop-mobile|android|validate] [--matc <path>] [--matc-arg <arg>]...");
+    eprintln!("usage: sk-matgen <manifest.json> <outDir> [--compile desktop|desktop-mobile|ios|android|validate] [--matc <path>] [--matc-arg <arg>]...");
     std::process::exit(2);
 }
 
@@ -47,6 +47,7 @@ fn preset_flags(name: &str) -> Vec<&'static str> {
     match name {
         "desktop" => vec!["-p", "all", "-a", "metal"],
         "desktop-mobile" => vec!["-p", "mobile", "-a", "metal", "-O", "-V", "motionVectors"],
+        "ios" => vec!["-p", "mobile", "-a", "metal"],
         "android" => vec!["-p", "mobile", "-a", "opengl", "-a", "vulkan"],
         "validate" => vec!["-p", "mobile", "-a", "opengl", "-O", "--variant-filter", "stereo,motionVectors"],
         _ => usage(),

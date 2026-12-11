@@ -6,7 +6,9 @@ core="$here/../core"
 out="$here/build"
 targets=(aarch64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim)
 
-[ -d "$here/Filament.xcframework" ] || "$here/fetch-filament.sh"
+if [[ ! -d "$here/Filament.xcframework" || ! -x "$out/filament/mac/filament/bin/matc" ]]; then
+  "$here/fetch-filament.sh"
+fi
 
 cd "$core"
 for target in "${targets[@]}"; do
@@ -14,7 +16,7 @@ for target in "${targets[@]}"; do
 done
 cargo build --release -p sk-ffi
 
-rm -rf "$out" && mkdir -p "$out/headers"
+rm -rf "$out/bindings" "$out/headers" && mkdir -p "$out/headers"
 "$core/target/release/uniffi-bindgen" generate --library "$core/target/release/libsk_ffi.dylib" \
   --language swift --out-dir "$out/bindings"
 cp "$out/bindings/sk_ffiFFI.h" "$out/headers/"
