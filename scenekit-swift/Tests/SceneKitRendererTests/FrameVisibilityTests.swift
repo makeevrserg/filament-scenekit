@@ -28,12 +28,16 @@ final class FrameVisibilityTests: XCTestCase {
             XCTAssertTrue(link.isPaused)
             target.resize(width: 32, height: 32)
             XCTAssertFalse(link.isPaused)
+            core.isPlaying = true
+            core.advance(to: 10)
             target.visible = false
             XCTAssertTrue(link.isPaused)
             core.stage.isStale = false
             target.visible = true
             XCTAssertFalse(link.isPaused)
             XCTAssertTrue(core.stage.isStale)
+            XCTAssertEqual(core.advance(to: 15), 1.0 / 60, accuracy: 0.00001)
+            XCTAssertEqual(core.advance(to: 15.04), 0.04, accuracy: 0.00001)
             target.close()
         }
         withExtendedLifetime(scene) {}

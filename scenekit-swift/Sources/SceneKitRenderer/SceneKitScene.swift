@@ -92,8 +92,9 @@ final class SceneCore {
         stage.isStale = true
     }
 
-    func advance(to time: CFTimeInterval) {
-        guard !isClosed else { return }
+    @discardableResult
+    func advance(to time: CFTimeInterval) -> Float {
+        guard !isClosed else { return 0 }
         let previous = lastStepTime
         lastStepTime = isPlaying ? time : 0
         let step: Float
@@ -105,6 +106,7 @@ final class SceneCore {
             step = Float(min(max(time - previous, 0), 0.25))
         }
         renderer.step(step)
+        return step
     }
 
     func draw(into swapChain: OpaquePointer, width: Int, height: Int) {
