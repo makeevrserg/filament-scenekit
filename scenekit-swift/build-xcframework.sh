@@ -25,3 +25,9 @@ for target in "${targets[@]}"; do
 done
 rm -rf "$here/SkFFI.xcframework"
 xcodebuild -create-xcframework "${args[@]}" -output "$here/SkFFI.xcframework"
+
+proto_out="$here/Sources/SceneKitRenderer/Proto"
+mkdir -p "$proto_out"
+swift build -c release --package-path "$here" --product protoc-gen-swift
+protoc --plugin=protoc-gen-swift="$here/.build/release/protoc-gen-swift" --swift_out="$proto_out" \
+  -I "$core/proto" "$core/proto/sceneapi/v1/scene_api.proto" "$core/proto/sceneapi/v1/scene_description.proto"
