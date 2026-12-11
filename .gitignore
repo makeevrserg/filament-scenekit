@@ -13,6 +13,7 @@ __pycache__/
 /addon/
 /player/
 *.md
+!/README.md
 /scenekit-kotlin/.gradle/
 /scenekit-kotlin/.kotlin/
 /scenekit-kotlin/build/

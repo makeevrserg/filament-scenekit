@@ -1,0 +1,529 @@
+# SceneKit
+
+SceneKit plays animated 3D scenes on Android and desktop. Designers author scenes in Godot. A Rust core evaluates them. A Kotlin library renders them with Filament.
+
+This file is the entry point for agents and people who work on this repository. Read it before you change anything. Code facts were checked against the code at commit `af66066`. Measured numbers come from the working notes in `.ignore/` (handoffs and verify reports); they are marked as such. Plans that are not implemented are marked **Plan**.
+
+Repository: `github.com/makeevrserg/filament-scenekit`. Local checkout: `~/Desktop/scenekit`.
+
+## Contents
+
+1. [What it is](#1-what-it-is)
+2. [Repository layout](#2-repository-layout)
+3. [Prerequisites and builds](#3-prerequisites-and-builds)
+4. [Godot plugin and scene export](#4-godot-plugin-and-scene-export)
+5. [Using the Kotlin library](#5-using-the-kotlin-library)
+6. [Adding a platform (iOS)](#6-adding-a-platform-ios)
+7. [Performance rules](#7-performance-rules)
+8. [Verifying on a device](#8-verifying-on-a-device)
+9. [Conventions for agents](#9-conventions-for-agents)
+
+## 1. What it is
+
+The pipeline has three stages.
+
+1. **Authoring.** Godot 4.7 with the SceneKit addon. The designer builds the scene from data nodes (`SKScene`, `SKCloner`, `SKEffector`, `SKField`, `SKLSystem`, `SKDeformer`, materials, state layers, bindings). The addon holds no evaluation logic. Its preview runs the Rust core through the `SKCore` GDExtension class.
+2. **Export.** The exporter writes a scene folder: `manifest.json` (a manifest in the Tride v8 schema, `MANIFEST_VERSION := 8` in the exporter), images and meshes. Then it runs `sk-matgen` (Filament materials) and `sk-pack` (compact runtime assets).
+3. **Runtime.** The Kotlin library loads the folder. The Rust core (`sk-core`, through `sk-ffi` and UniFFI) evaluates the scene every frame: timelines, state machine, bindings graph, cloners, effectors, fields, curl and noise, deformers and L-systems. Kotlin only uploads the results to Filament and draws.
+
+```mermaid
+flowchart LR
+  subgraph Godot["Godot 4.7 project"]
+    A[addons/scenekit GDScript nodes] -->|preview| G[SKCore GDExtension<br/>sk-godot]
+    A -->|export| E[sk_exporter.gd]
+  end
+  E --> M[manifest.json + assets]
+  M --> MG[sk-matgen<br/>.mat + .params.json + .filamat]
+  M --> PK[sk-pack<br/>packed/]
+  subgraph App["App process"]
+    F[SceneFolder okio] --> RT[SceneKitRuntime<br/>one Filament Engine, one render lane]
+    RT --> SC[SceneKitScene]
+    SC -->|UniFFI JNA| FFI[sk-ffi SkCore<br/>sk-api Session<br/>sk-core Scene]
+    SC --> R[SceneRenderer<br/>Filament]
+    R --> V[SceneKitSceneView<br/>TextureView / SurfaceView / desktop Canvas]
+  end
+  MG --> F
+  PK --> F
+  G -.same core.- FFI
+```
+
+### Data flow
+
+- **Load once.** `SkCore.loadBytes(manifest, moduleColors)` parses the manifest. `SkCore.description()` returns one protobuf `SceneDescription` (`core/proto/sceneapi/v1/scene_description.proto`): nodes, datablocks, lights, cameras, view, environment, bindings, texture URIs, L-systems, property pointers, baked file URIs. Kotlin decodes it once.
+- **Per frame.** `SkCore.tick(dt)` returns a `FrameView`: the address and length of an encoded `Frame` message and of a data block, plus `revision` and `changed`. Both buffers live in Rust. Kotlin reads them in place (zero copy) after `tick` returns; they stay valid until the next call on that `SkCore`.
+- **Revisions.** `Frame.revision` increases by one per published frame. `Frame.changed_nodes` lists the nodes whose world matrix changed. `ModuleFrame.revision`, `LSystemFrame.pulses_revision`, `DeformerState.revision` and `MotionFrame.table_revision` tell Kotlin which uploads to skip. When `changed` is false and the revision is continuous, Kotlin skips decode and apply for that frame.
+- **Commands.** Bindings, triggers, reset and `SetMotion` go in as encoded `Command` messages (`core/proto/sceneapi/v1/scene_api.proto`).
+- **Threading.** All Filament and core calls of every scene run on one thread, the render lane `scenekit-render` owned by `SceneKitRuntime`. On Android the frame clock also runs on that thread (its own `Choreographer`), so a main-thread stall does not stop rendering.
+
+## 2. Repository layout
+
+Tracked in git:
+
+| Path | What it is |
+|---|---|
+| `core/Cargo.toml` | Rust workspace, edition 2024. Lints deny `unsafe_code`, `unwrap_used`, `expect_used`, `panic`. |
+| `core/rust-toolchain.toml` | Pins Rust 1.99.0. |
+| `core/proto/sceneapi/v1/` | `scene_api.proto` (Command, Frame) and `scene_description.proto` (SceneDescription). Shared by Rust (prost via protox, no protoc) and Kotlin (Wire). |
+| `core/sk-core` | Scene evaluation: manifest model, timelines, state machine, bindings graph, cloners, effectors, fields, curl, noise, deformers, L-system, GPU motion eligibility. Bins `sk-bench`, `sk-probe`. |
+| `core/sk-api` | `Session` (load, tick, commands, reset) and the frame `Publisher` (revisions, changed-only data). Bin `sk-frame-bench`. |
+| `core/sk-ffi` | UniFFI 0.33 API for Kotlin: `SkCore`, `sphere_mesh`, `plane_mesh`. `cdylib` + `lib`. Bin `uniffi-bindgen`. |
+| `core/sk-godot` | gdext 0.5.6 (`api-4-7`) GDExtension, class `SKCore` for the editor preview. |
+| `core/sk-matgen` | Generates Filament `.mat` sources and `.params.json` from the manifest material graphs; optionally compiles them with `matc`. GLSL snippets in `src/glsl/`. |
+| `core/sk-pack` | Packs an exported folder into `packed/`: compact manifest, ASTC and RGBA8 KTX2 textures, baked `.skmesh` meshes, trimmed params. Verifies that the packed scene evaluates identically. |
+| `scenekit-kotlin/` | Kotlin Multiplatform library, targets Android and JVM desktop. Gradle 9.7, Kotlin 2.4.0, AGP 9.2.1, Compose Multiplatform 1.12.1. |
+| `scenekit-kotlin/ffi` | Gradle unit `:scenekit-ffi`: builds `sk-ffi` with cargo (host) and cargo-ndk (Android arm64-v8a), generates the UniFFI Kotlin bindings, generates Wire classes from `core/proto`. |
+| `scenekit-kotlin/core` | Gradle unit `:scenekit-core`: runtime, scene, Filament renderer, render settings, frame statistics. No Compose. |
+| `scenekit-kotlin/compose` | Gradle unit `:scenekit-compose`: `SceneKitSceneView` and `SceneCapture.toImageBitmap()`. |
+| `tools/build_scene.sh` | Legacy path: builds a scene folder from a reference Tride manifest under `.ignore/reference/` with sk-matgen. It does not run sk-pack. Not used for Godot exports. |
+
+Not tracked (see `.gitignore`):
+
+| Path | What it is |
+|---|---|
+| `tools/filament/` | Filament host tools: `bin/matc`, `bin/basisu` (Basis Universal 2.10.0) and others. A fresh clone does not have them. Supply them yourself; sk-matgen and sk-pack look for them at `~/Desktop/scenekit/tools/filament/bin/` unless you pass `--matc` or `--basisu`. Use a `matc` from the same Filament release line as the runtime (1.81). |
+| `build/scenes/` | Exported scene folders (`godot_<scene>` from Godot, `<scene>` from the legacy script). Consumers read from here. |
+| `core/target/` | Cargo output. `core/target/release/libsk_godot.dylib` is loaded by the Godot editor (see section 4). |
+| `.ignore/` | Working notes, handoffs, reports, benchmarks (`.ignore/kbench`), probes. Not part of the product. |
+| `*.md` | Every Markdown file is ignored, including this one. See section 9. |
+
+Outside this repository:
+
+- **The Godot addon** lives in the sample Godot project at `~/Desktop/sample-animation-busy/addons/scenekit`. That project is not a git repository. Back it up before you edit it. (`.ignore/addon/` is an old, unrelated Python addon.)
+- **Filament for Kotlin** comes from Maven: `ws.tride.filament:filament-android` and `filament-utils-android` 1.81.0 on Android, and the Filament Java classes inside `ws.tride:tridekit-multiplatform` 0.23.0 on desktop. This is a fork of Filament with extra API (`Engine.Builder.pipelineCacheFile`, `Engine.getPipelineCacheFileStats`, `Engine.destroySwapChainKeepingWindow`). Do not assume upstream Filament has these calls.
+
+## 3. Prerequisites and builds
+
+### Tools
+
+| Tool | Version | Used for |
+|---|---|---|
+| Rust | 1.99.0 (pinned by `core/rust-toolchain.toml`) | all crates |
+| Rust target `aarch64-linux-android` | - | Android `sk-ffi` |
+| cargo-ndk | 4.x (4.1.2 used) | Android `sk-ffi` |
+| Android NDK | 26.1.10909125 (`scenekit.ndk.version` in `scenekit-kotlin/gradle.properties`) | Android `sk-ffi` |
+| Android SDK | compileSdk 37, minSdk 26 | Kotlin library |
+| JDK | 21 (kbench uses `jvmToolchain(21)`) | Gradle |
+| Godot | 4.7.2 (`compatibility_minimum = 4.7`) | authoring, export |
+| Filament `matc`, `basisu` | see section 2 | materials, ASTC |
+
+`scenekit-kotlin/local.properties` must contain `sdk.dir`. It is gitignored.
+
+### Rust
+
+```sh
+cd ~/Desktop/scenekit/core
+cargo check --workspace --all-targets
+cargo build --release -p sk-matgen -p sk-pack          # exporter tools -> core/target/release/
+cargo build --release -p sk-api --bin sk-frame-bench    # core benchmark
+cargo ndk -t arm64-v8a --platform 26 build --release -p sk-ffi   # what Gradle runs for Android
+```
+
+Do not run `cargo build --release -p sk-godot` (or a workspace-wide release build) while a Godot editor has the extension loaded. See section 4.
+
+### Kotlin library
+
+```sh
+cd ~/Desktop/scenekit/scenekit-kotlin
+./gradlew :scenekit-core:compileKotlinDesktop :scenekit-core:compileAndroidMain           :scenekit-compose:compileKotlinDesktop :scenekit-compose:compileAndroidMain
+./gradlew publishToMavenLocal
+```
+
+What the ffi unit does (`scenekit-kotlin/ffi/build.gradle.kts`):
+
+- `cargoBuildHost`: `cargo build --release -p sk-ffi` in `core/` (from `scenekit.rust.dir`). Output `core/target/release/libsk_ffi.{dylib,so,dll}`. It is packed into the desktop jar under the JNA resource prefix of the build host (for example `darwin-aarch64`). So the desktop artifact carries only the host's native library.
+- `generateUniffiKotlin`: runs `core/target/release/uniffi-bindgen generate --language kotlin` into `ffi/build/generated/uniffi/kotlin`, added to `jvmSharedMain`.
+- `cargoBuildAndroid<Variant>`: `cargo ndk -t arm64-v8a --platform 26 build --release -p sk-ffi`, copied into the variant's `jniLibs/arm64-v8a`. **Android ships arm64-v8a only.**
+- Wire generates the protobuf classes from `core/proto` into `commonMain`.
+
+Published coordinates (group `com.flipperdevices.scenekit`, version `0.1.0` from `scenekit-kotlin/gradle.properties`), in `~/.m2/repository/com/flipperdevices/scenekit/`:
+
+- `scenekit-ffi`, `scenekit-core`, `scenekit-compose` (KMP root) and their `-android` and `-desktop` variants.
+
+A consumer must declare `mavenLocal()` and must republish after every library or Rust change. A stale mavenLocal copy is the most common reason a fix "does not work" in the consumer.
+
+## 4. Godot plugin and scene export
+
+### Install into a Godot project
+
+1. Copy `addons/scenekit/` from `~/Desktop/sample-animation-busy/addons/scenekit` into `<project>/addons/scenekit/`. It contains `data/` (the `SK*` node and resource scripts), `preview/` (`SKPreview`, drives `SKCore`), `export/` (`sk_exporter.gd`, `sk_timelines.gd`), `editor/` (inspector), `export_cli.gd`, `plugin.cfg` and `bin/`.
+2. Build the extension once, with no editor running that project: `cd ~/Desktop/scenekit/core && cargo build --release -p sk-godot`.
+3. Link the library: `addons/scenekit/bin/libsk_godot.dylib` is a symlink to `~/Desktop/scenekit/core/target/release/libsk_godot.dylib`. `addons/scenekit/bin/scenekit.gdextension`:
+
+   ```ini
+   [configuration]
+   entry_symbol = "gdext_rust_init"
+   compatibility_minimum = 4.7
+   reloadable = true
+
+   [libraries]
+   macos.debug = "res://addons/scenekit/bin/libsk_godot.dylib"
+   macos.release = "res://addons/scenekit/bin/libsk_godot.dylib"
+   ```
+
+   Only macOS is listed. For Linux or Windows, build `sk-godot` on that host and add `linux.*` / `windows.*` entries.
+4. Optional: enable "SceneKit" in Project Settings > Plugins. It adds the custom inspector and the menu item Project > Tools > "SceneKit: Export". Without it the node classes, the preview and the CLI export still work (they are `class_name` scripts), but the preview is not marked dirty on undo/redo. The sample project currently has only another plugin enabled.
+5. Restart the editor after the first build. A stale GDExtension placeholder or class cache needs a restart.
+
+A scene is a `.tscn` with one `SKScene` node (`extends Node3D`). Its inspector has a Preview group (`preview_enabled`, `preview_mode`, `playing`, `preview_clip`, `preview_time`, `preview_speed`). The preview instantiates `SKCore` (`load_json`, `tick`, `node_worlds`, `module_transforms`, `set_binding`, `fire`, ...) and draws Godot meshes; it is a preview, not the runtime renderer.
+
+### Pitfalls (read these)
+
+- **Never rebuild `core/target/release/libsk_godot.dylib` in place while an editor uses it.** The extension is `reloadable = true`, so the running editor hot-reloads it mid-session. To check that sk-godot compiles, use `cargo check -p sk-godot` or build into another target dir (`CARGO_TARGET_DIR=/tmp/sk-godot-target cargo build --release -p sk-godot`). Leave the in-place rebuild to the owner.
+- **Never kill the Godot editor.** It may hold unsaved work. Run exports headless against the project instead.
+- **Always pass an explicit output dir to the headless export.** Without it the exporter writes `~/Desktop/scenekit/build/scenes/<id_safe(scene name)>` (for example `busy_6_1` with underscores). Consumers read `godot_<scene>`, so you get a stray folder and a stale scene.
+- Paths are hard-coded in `export/sk_exporter.gd`: `OUT_ROOT`, `MATGEN`, `PACK` all point under `~/Desktop/scenekit`. Build `sk-matgen` and `sk-pack` in release first, or the export reports "not found".
+- Edit scenes through the editor where you can. Text edits of `.tscn` are possible but must be reloaded in the editor.
+
+### Export
+
+```sh
+/Applications/Godot.app/Contents/MacOS/Godot --headless   --path ~/Desktop/sample-animation-busy   --script res://addons/scenekit/export_cli.gd --   res://scenes/busy_6_1.tscn ~/Desktop/scenekit/build/scenes/godot_busy_6.1
+```
+
+Usage from `export_cli.gd`: `-- <scene.tscn> [out_dir] [--no-matgen]`. Exit code 0 only when the export, sk-matgen and sk-pack all succeed. To leave the editor's project untouched, export from a copy of the project in `/tmp`.
+
+The exporter (`SKExporter.write`):
+
+1. Writes images as PNG under `assets/textures/`, mesh data under `assets/`, and `manifest.json`. It deletes `packed/manifest.json` first, so a failed pack never leaves a stale packed manifest.
+2. Runs `sk-matgen <dir>/manifest.json <dir>/materials --compile desktop`.
+3. Runs `sk-pack <dir>` if sk-matgen succeeded.
+
+Resulting folder:
+
+```
+godot_<scene>/
+  manifest.json                 full manifest (source of truth)
+  assets/textures/*.png         source images
+  materials/<id>.mat            generated Filament material source
+  materials/<id>[.<variant>].filamat   compiled for desktop (Metal) only
+  materials/<id>.params.json    uniforms, samplers, variants, paths
+  packed/manifest.json          compact manifest with baked URIs
+  packed/materials/*.params.json  runtime-only params
+  packed/textures/<n>.ktx2      RGBA8 level 0 (fallback)
+  packed/astc/<n>.ktx2          ASTC 4x4 with a full mip chain
+  packed/meshes/*.skmesh        baked vertex/index buffers (only for imported meshes)
+```
+
+### sk-matgen
+
+```
+sk-matgen <manifest.json> <outDir> [--compile desktop|desktop-mobile|android|validate] [--matc <path>] [--matc-arg <arg>]...
+```
+
+| Preset | matc flags |
+|---|---|
+| `desktop` | `-p all -a metal` |
+| `desktop-mobile` | `-p mobile -a metal -O -V motionVectors` |
+| `android` | `-p mobile -a opengl -a vulkan` |
+| `validate` | `-p mobile -a opengl -O --variant-filter stereo,motionVectors` |
+
+- It deletes stale `.mat`, `.filamat`, `.params.json` in `outDir` first.
+- Every `.mat` gets `variantFilter : [ skinning, stereo ]`. Each params variant carries `key`, a hash of the emitted source; the runtime caches materials by this key across scenes.
+- Variants per material (file suffixes): none (generated meshes), `.mesh` (imported meshes), `.instanced` (cloner instances), `.flow` (L-system), `.motion` (cloner motion on the GPU, see section 7).
+- The exporter compiles for desktop only. **For Android, recompile every `.mat` with `-p mobile -a opengl -a vulkan`** (preset `android`). The example consumer does this in its packaging task.
+
+### sk-pack
+
+```
+sk-pack <scene folder> [--basisu <path>]
+```
+
+- Writes into `packed.tmp/` and renames to `packed/` only on success.
+- **Textures.** Bakes only images that a material sampler references. Decodes PNG and JPEG to RGBA8. Writes `packed/textures/<n>.ktx2` (RGBA8 level 0) and `packed/astc/<n>.ktx2` (ASTC 4x4, full mip chain, via `basisu -ldr_4x4 -mipmap -mip_filter box -ktx2 -ktx2_no_zstandard -srgb|-linear -effort 6`). The colour space comes from the sampler's `srgb` flag; an image sampled both ways fails the pack. It unpacks level 0 and reports PSNR per texture, flagging sRGB textures below 40 dB as `BELOW TARGET`.
+- **Meshes.** Bakes imported primitives into `.skmesh` (header `SKM1`): positions, normals, uvs, tangents, ubyte4 colours, u32 indices, bounds.
+- **Manifest.** Compact JSON with `baked` fields on images and primitives (description fields `baked_texture_uris` = 12, `baked_astc_texture_uris` = 13, `PrimitiveDesc.baked` = 9).
+- **Params.** Keeps only `blending`, `variants`, `uniforms`, `samplers` and `paths` that have a uniform.
+- **Frame-equality verify** (`core/sk-pack/src/verify.rs`). Loads the source and the packed manifest into two `Session`s. Requires identical `SceneDescription` with the baked fields cleared. Fires every trigger at tick 60. Requires byte-identical encoded `Frame` and data block for 240 ticks at 1/60 s. Any difference fails the pack.
+
+Example output size (from the handoffs): zen manifest 654 to 376 KB; all scene textures 15.7 MB RGBA8 to 5.2 MB ASTC including mips; worst PSNR 52.4 dB.
+
+## 5. Using the Kotlin library
+
+### Dependencies
+
+```kotlin
+// settings.gradle.kts: repositories { mavenLocal(); google(); mavenCentral() }
+// commonMain / jvmShared source set of your KMP module:
+implementation("com.flipperdevices.scenekit:scenekit-core:0.1.0")
+implementation("com.flipperdevices.scenekit:scenekit-compose:0.1.0")
+```
+
+- `scenekit-core` exposes coroutines and okio as `api`; on Android also `okio-assetfilesystem`.
+- Desktop needs the Filament natives at runtime. `.ignore/kbench` uses `runtimeOnly("ws.tride:tridekit-jvm-runtime-macos-arm64:0.23.0")`. Only macOS on Apple silicon is exercised: the desktop backend is always Metal (`selectPlatformBackend`), the exporter compiles Metal materials only, and the desktop jar carries only the build host's `libsk_ffi`.
+- The ffi unit publishes consumer R8 rules (`scenekit-kotlin/ffi/consumer-rules.pro`): keep JNA and `uniffi.sk_ffi.**`.
+
+### Minimal Compose example
+
+Not compiled; it shows the real call order from the example consumer.
+
+```kotlin
+// One runtime per process: one Filament Engine and one render lane for all scenes.
+val runtime = SceneKitRuntime(SceneRuntimeConfig.DEFAULT)
+
+@Composable
+fun SceneScreen(context: Context) {
+    val scene by produceState<SceneKitScene?>(initialValue = null) {
+        val folder = SceneFolder(context.assets.asFileSystem(), "scenekit".toPath() / "busy_6.1")
+        val opened = runtime.openScene(folder)          // returns at once, the load runs on the lane
+        opened.setRenderSettings(RenderSettings.PERFORMANCE.copy(renderOnlyVisible = true))
+        opened.play()                                   // isPlaying starts false
+        value = opened
+        awaitDispose { opened.close() }
+    }
+    SceneKitSceneView(scene = scene, modifier = Modifier.fillMaxSize())
+}
+```
+
+On desktop use `SceneFolder(FileSystem.RESOURCES, "scenekit".toPath() / name)` or `FileSystem.SYSTEM`.
+
+### Public API (scenekit-core)
+
+- `SceneKitRuntime(config)`: `openScene(folder)` returns a `SceneKitScene` before it is loaded; `loadScene(folder)` waits for the load and throws on failure; `close()`. `SceneRuntimeConfig(concurrentLoads, filamentWorkerThreads, backend)`; `DEFAULT` = 1 load at a time, Filament's default worker count, platform backend.
+- `SceneBackend`: `OpenGl` (Android default), `Metal` (desktop default; the only desktop backend that is exercised), `Vulkan(pipelineCacheFile: okio.Path)` (Android only; desktop throws). Vulkan is opt-in: pass it in the config. The example consumer chooses Vulkan only when the device reports Vulkan 1.1 and a user setting allows it, with the cache at `cacheDir/scenekit/vk-pipeline-cache.bin`.
+- `SceneKitScene`:
+  - state: `isLoaded`, `isPlaying`, `isClosed`, `failure`, `isFrameShown`, `areProgramsCompiled`, `isVisible`, `renderSettings`, `frameStats`, `frameTotals` (all `StateFlow`), `bindings: List<BindingSpec>`.
+  - control: `play()`, `pause()`, `reset()`, `setBinding(name, BindingValue)`, `fire(name)`, `setRenderSettings(settings)`, `setVisible(isVisible)`, `close()`.
+  - frame loop (used by `SceneKitSceneView` or your own host): `advance(frameTimeNanos)`, `computeFrameWait(frameTimeNanos)`, `setDisplayRefreshRate(hz)`.
+  - `suspend fun captureFrame(maxPixels = Int.MAX_VALUE): SceneCapture?`.
+- Android extensions: `SceneKitScene.attach(TextureView | SurfaceView, frameHeight, isVisible): SceneViewBinding`, `renderLooper`.
+- Desktop extensions: `SceneKitScene.frames: StateFlow<SceneFrame?>` (RGBA readback) and `resize(width, height, frameHeight)`.
+- `BindingSpec`: `Number(name, default, min, max)`, `Bool`, `Choice(options)`, `Trigger`. `BindingValue`: `Number`, `Bool`, `Text`.
+
+### SceneKitSceneView (scenekit-compose)
+
+`SceneKitSceneView(scene: SceneKitScene?, modifier, frameHeight: Dp = Dp.Unspecified)`
+
+- It runs the frame loop: `EVERY_FRAME` while playing or until the first frame is shown, `SETTLE` (2 frames) when paused, `IDLE` when hidden with `renderOnlyVisible`.
+- On Android the loop runs on the render lane with a lane `Choreographer` and pauses below lifecycle `STARTED`. It reads the real refresh rate from `Display.getRefreshRate` and sleeps between target frames, so at 30 fps on 120 Hz it wakes about 30 times per second.
+- Visibility comes from `onGloballyPositioned` (empty bounds in window = hidden).
+- `scene = null` keeps the view (and its surface) composed with nothing attached. Use this to create the view before the scene exists.
+- `frameHeight` sets the projection's frame height when the view is taller than the framed area.
+
+### RenderSettings
+
+Defaults mean "as authored". Apply with `scene.setRenderSettings`; the change applies on the next drawn frame.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `preset` | `SCENE` | Label only (`SCENE, LOW, MEDIUM, HIGH, CUSTOM`); `edited()` sets `CUSTOM`. |
+| `renderScale` | 1 | Fraction of the surface size to render at, then upscale. |
+| `targetFps` | null | null = every display frame. Use a divisor of the display rate (30 on 60/90/120 Hz). Allowed list: `TARGET_FPS` = 15, 24, 30, 45, 60, 90, 120. |
+| `dynamicResolution` | null | Filament dynamic resolution (`enabled, minScale, maxScale, sharpness, homogeneousScaling, quality`). |
+| `frameRate` | null | Filament frame-rate options for dynamic resolution. |
+| `quality` | all null | `antiAliasing (NONE/FXAA), msaaSamples (1,2,4,8), taa, ssao, bloom, shadows (OFF/PCF/VSM/PCSS/PCFD), dithering, hdrColorBuffer (LOW/MEDIUM 11-11-10, HIGH/ULTRA 16-bit), postProcessing, bloomOptions(resolution, levels, quality, lensFlare), fog, fogColorFromIbl, vignette`. null keeps the scene value. |
+| `renderOnlyVisible` | false | Draw only while the host reports the scene visible. |
+| `surfaceType` | `TEXTURE_VIEW` | Android surface: `TEXTURE_VIEW` or `SURFACE_VIEW`. |
+| `debugLogs` | false | Prints `SceneKitPacing`, `SceneKitFrameCost`, `SceneKitLaneStall`. |
+
+Ready-made values (companion object):
+
+| Value | Content |
+|---|---|
+| `DEFAULT` | `RenderSettings()`: the scene as authored, full size, every display frame. |
+| `MAX_QUALITY` | Full size, every frame, FXAA, MSAA 1, no TAA/SSAO, dithering, HDR HIGH, post-processing on. |
+| `BALANCED` | Scale 0.8, every frame, FXAA, dithering, HDR MEDIUM, bloom 128 px / 6 levels / MEDIUM, no lens flare. |
+| `PERFORMANCE` | Scale 0.65, 30 fps, no AA, no dithering, shadows OFF, HDR LOW, bloom 128 px / 5 levels / LOW. |
+| `BATTERY_SAVER` | `PERFORMANCE` with scale 0.5, 20 fps, bloom off. |
+
+`forPreset(Preset)` is a separate mechanism: `LOW` (0.5, 30 fps, dynamic resolution, no bloom/shadows), `MEDIUM` (0.75, dynamic resolution, PCF shadows), `HIGH` (MSAA 4, SSAO, PCF), `SCENE`/`CUSTOM` = defaults. Do not mix the two up.
+
+The example consumer picks `DEFAULT` on media performance class S+ devices, `PERFORMANCE` on Vulkan 1.1 devices and `BATTERY_SAVER` otherwise, always with `renderOnlyVisible = true`, and sets `debugLogs` only in debug builds.
+
+### Shared engine and visibility
+
+- One `SceneKitRuntime` per process. All its scenes share one Filament `Engine` and one render lane. Materials are cached by params `key` across scenes, so a second scene with the same material does not load it again. A long load on the lane delays the frames of every visible scene; `concurrentLoads` (default 1) bounds parallel loads.
+- Keep several scenes loaded only as memory allows (the example consumer keeps 1 to 3 by device RAM) and close the rest.
+- Use `renderOnlyVisible = true` for scenes in pagers, lists or behind other screens. A hidden scene gets no draws; on show it restarts its frame clock and draws a fresh frame.
+- Before the first frame only what the first frame draws is built. Hidden meshes, modules, L-systems and their materials are built after the first presented frame in 2 ms steps (`SceneKitDeferred`). A hidden scene that never presents still drains this queue in the background.
+
+### TextureView or SurfaceView (Android)
+
+| | `TEXTURE_VIEW` (default) | `SURFACE_VIEW` |
+|---|---|---|
+| Composition | Drawn by the app's RenderThread into the window, like any view. | Separate SurfaceFlinger layer. |
+| Compose alpha, clip, rounded corners, transforms, crossfades | Work. | Expected not to follow Compose layers; z-order is above or below the window. Not tested here. |
+| Haze or other blur over the scene | Works (the content is part of the view tree). | Expected not to work (content is not in the view tree). Not tested here. |
+| Main-thread stall | A new scene frame shows only after the main thread runs a traversal. The scene freezes for the whole stall. | Buffers can be presented without the main thread. |
+| Cost | Every scene frame invalidates the window (about 30 traversals per second at 30 fps). | No window traversal per scene frame. |
+
+Choose `TEXTURE_VIEW` when the scene sits inside animated Compose UI (fades, pagers, glass effects). Try `SURFACE_VIEW` when the scene is full screen and main-thread stalls are the problem, then check z-order, alpha and clipping on a device.
+
+### captureFrame
+
+`scene.captureFrame(maxPixels)` renders the scene's current state once into an offscreen readable swap chain on the lane, downscaled to at most `maxPixels` with the same aspect and framing. It suspends; the main thread never waits for the GPU. It returns null when the scene is not loaded, closed or failed, or when the readback does not arrive within 2 s. `SceneCapture(width, height, frameHeight, rgba)`; convert with `toImageBitmap()` off the main thread. Use it for held frames (a still image while a new view binds) instead of `GraphicsLayer.toImageBitmap()`, which renders synchronously on the main thread.
+
+### Packaging assets
+
+- Android: ship the scene folder under `assets/` and open it with `context.assets.asFileSystem()` (okio-assetfilesystem).
+- **Store `.filamat` and `.skmesh` uncompressed:** `androidResources.noCompress += listOf("filamat", "skmesh")`. Compressed entries must be inflated on every read. (`.ktx2` ASTC deflates poorly; adding it saves CPU at about +2.6 MB APK.)
+- Compile `.filamat` for Android (`-p mobile -a opengl -a vulkan`). The desktop `.filamat` from the exporter does not work on Android.
+- With `packed/manifest.json` present the runtime reads only `packed/manifest.json`, `packed/materials/*.params.json`, `materials/*.filamat`, the baked textures and meshes. You can drop `manifest.json`, `materials/*.params.json`, `materials/*.mat`, `assets/textures/**`, `assets/datablocks/**`. Keep everything else under `assets/` (for example environment maps).
+- `packed/textures/**` (RGBA8) is the fallback for GPUs without ASTC. The example consumer drops it because it ships arm64 only and its target GPUs support ASTC LDR. If you drop it, a device without ASTC shows no textures (logs "image missing").
+- Example: the consumer's `PackageSceneAssets` task in its `instances/<app>/build.gradle.kts` copies `~/Desktop/scenekit/build/scenes/godot_<name>` to generated assets `scenekit/<name>`, applies the excludes above and runs `matc` for each `.mat`. Its desktop unit syncs the same folders into resources and keeps the desktop `.filamat`.
+
+### Log lines
+
+Most lines are `println` (logcat tag `System.out`). `SceneKit` is a separate `Log.i` tag on Android. Use `adb logcat -s System.out:I SceneKit:I`.
+
+| Line | When | What it tells you |
+|---|---|---|
+| `SceneKitEngine natives= engine= backend= pipelineCacheLoadedBytes= pipelineCacheWritten= pipelineCacheRefused= pipelineCacheUnsaved=` | once per runtime | Native load and Engine build time. `pipelineCacheLoadedBytes > 0` means the Vulkan pipeline cache of the last run was used. Filament writes the cache only on Engine destroy or after about 120 driver GCs without a new pipeline, so a kill right after the first frame leaves none. |
+| `SceneKitLoad scene= engineWait permitWait manifestRead rustLoad description firstFrame look materials imageArrays geometry nodes firstApply finish build` | once per scene, when built | Lane wall-clock per load stage. GPU uploads and pipeline creation are not here; they show in `firstDrawIssued` to `firstPresentedFrame`. |
+| `SceneKitTiming scene= opened build surfaceAvailable swapChainBound firstDrawIssued firstFrameProgramsCompiled allProgramsCompiled firstPresentedFrame` | once per scene | Milliseconds from scene start to each first-frame milestone. |
+| `SceneKitDeferred scene= steps= calls= total= maxStep=` | once, when deferred work is done | Work moved after the first frame. `maxStep` is the longest lane stall it caused. |
+| `SceneKitPacing fps= rendered= capped= missed= dropped= p50= p95= max= vsync=` | every second, `debugLogs` | `rendered` frames drawn, `capped` wasted wakes, `missed` vsyncs missed against the target, `dropped` frames Filament refused. At 30 fps on 120 Hz expect rendered 30, capped 0, missed 0, p95 33.3 ms. A max of 41.7 ms is one late wake. A window that spans a pause prints huge missed/max values; ignore it. |
+| `SceneKitFrameCost scene= frames=300 tick= receive= compare= apply= kotlin= uploads= uploadKb= transforms=` | every 300 drawn frames, `debugLogs` | mean/p95/max in microseconds: Rust tick, frame decode, apply; uploads count and KB; transform calls. |
+| `SceneKitLaneStall scene= step= draw=` | lane task >= 50 ms, `debugLogs` | A frame that blocked the lane: Rust/apply (step) or Filament (draw). |
+| `SceneKitLaneStall bind scene= unbind= create=` | surface bind >= 20 ms, `debugLogs` | Swap chain destroy and create cost on rebind. |
+| `SceneKitLaneStall capture render= accepted=` | capture render >= 20 ms, `debugLogs` | Cost of a `captureFrame`. |
+| `SceneKitReset scene= restart=` | on `reset()` | Reset cost in microseconds. |
+| `SceneKit: render WxH TextureView|SurfaceView, scale ... targetFps= backend=` | on viewport or settings change | What is actually rendered. |
+| `SceneKit: display refresh rate <hz>Hz from Display.getRefreshRate` | on display mode change | Refresh rate the pacer uses. |
+
+Error lines worth grepping for: `material file missing`, `material params missing`, `material variant missing`, `baked image ... does not fit`, `baked ASTC image ... does not fit`, `baked mesh unreadable`, `image missing`, `has nothing to draw`, `SceneKit capture failed`.
+
+## 6. Adding a platform (iOS)
+
+**iOS is not implemented.** Nothing below has been built or run. This section lists what exists, what blocks reuse, and a plan.
+
+### What exists, per layer
+
+| Layer | State | Reusable for iOS? |
+|---|---|---|
+| `sk-core`, `sk-api` | Pure Rust, no platform code. | Yes. The installed toolchain already has `aarch64-apple-ios` and `aarch64-apple-ios-sim` targets. |
+| `sk-ffi` | UniFFI 0.33. `crate-type = ["cdylib", "lib"]`. Gradle generates Kotlin only. | The UniFFI definitions can generate Swift. iOS needs `staticlib` added to `crate-type` (or an XCFramework of the cdylib). The generated Kotlin uses JNA and runs only on the JVM. |
+| Protobuf | `core/proto`; Wire generates Kotlin into `commonMain` of `:scenekit-ffi`. | Wire's runtime is multiplatform. For Swift, generate with SwiftProtobuf from the same files. |
+| `sk-matgen` | Presets compile for Metal (desktop) and OpenGL/Vulkan (Android). | Materials must be compiled by `matc` with `-a metal` and a mobile profile. `desktop-mobile` (`-p mobile -a metal ...`) is the closest preset; an `ios` preset does not exist yet. |
+| `sk-pack` | ASTC 4x4 KTX2 + RGBA8 fallback. | ASTC is supported on Apple GPUs (A8 and later); the runtime already checks `Texture.isTextureFormatSupported` and falls back. |
+| `scenekit-kotlin/core` commonMain | `RenderSettings`, `SceneRuntimeConfig`, `SceneBackend`, `BindingSpec/Value`, `FrameStats`, `FramePacer`, `FrameStatsCollector`, `LoadTiming`, `RenderBench`, `SceneFolder` (okio). No `java.*` imports. | Yes, as is. |
+| `scenekit-kotlin/core` jvmSharedMain | The whole renderer: `SceneKitRuntime`, `SceneKitScene`, `SceneRenderer`, `MaterialLibrary`, `SceneGeometry`, `GeneratedMesh`, `SceneLook`, `SceneStage`, `SceneCapturer`, `AstcImage`, `RenderLane`. It uses the Filament **Java** API, `java.nio` buffers, `java.util.concurrent` and the JNA UniFFI bindings. | No. Kotlin/Native cannot call the Filament Java classes or JNA. |
+| expect/actual seams (jvmShared, actual per Android/desktop) | `SceneTarget` (surface/offscreen output), `LaneThread` (HandlerThread vs executor), `raiseRenderThreadPriority`, `ensureFilamentNatives`, `applyPlatformBackend` / `formatPipelineCacheStats`; commonMain: `selectPlatformBackend`. | They show what a platform must provide, but they live under `jvmShared`, not `commonMain`. |
+| `scenekit-compose` | No `commonMain` code. `SceneKitSceneView` is in `jvmSharedMain`; expects: `rememberSceneFrameContext`, `rememberDisplayRefreshRates`, `SceneSurface`, `SceneCapture.toImageBitmap`. | The frame-loop logic (draw modes, pacing) is plain Compose and could move to `commonMain`. |
+| Filament | Kotlin uses a 1.81.0 fork from Maven with fork-only calls (pipeline cache, `destroySwapChainKeepingWindow`). | Upstream Filament supports iOS with the Metal backend through its C++ API. Whether the fork publishes an iOS build is unknown. Do not depend on fork-only calls on iOS. |
+
+### Two routes (Plan)
+
+1. **Native host (SwiftUI or UIKit).** Swift UniFFI bindings for `sk-ffi`, SwiftProtobuf messages, and a renderer port of `jvmSharedMain` to Swift or Objective-C++ over Filament's C++ API. Shortest path if the iOS app is not Compose.
+2. **Compose Multiplatform iOS.** Add an `iosArm64` / `iosSimulatorArm64` target. Needs: a Kotlin/Native binding to the Rust core (official UniFFI has no Kotlin/Native generator; use a C header via cinterop or a third-party generator), a C wrapper over Filament C++ for cinterop, and a Kotlin/Native port of the renderer. Larger, but keeps one Kotlin renderer if the renderer moves to `commonMain` behind interfaces.
+
+Platform pieces for either route (Plan, not verified):
+
+- Surface: `CAMetalLayer` (or `MTKView`); Filament creates its swap chain from the layer.
+- Render clock: `CADisplayLink` on a dedicated render thread, feeding `advance(frameTimeNanos)` and `computeFrameWait` as Android's lane `Choreographer` does. Respect ProMotion (variable 120 Hz) when choosing `targetFps`.
+- Backend: Metal only. Add a `SceneBackend.Metal` default for iOS.
+- Assets: app bundle files through okio `FileSystem.SYSTEM` and `NSBundle` paths.
+
+### Step-by-step plan (Plan)
+
+1. Decide the route with the owner (native host or Compose iOS). Do not start before that.
+2. Rust: add `staticlib` to `sk-ffi`, build `aarch64-apple-ios` and `aarch64-apple-ios-sim`, package an XCFramework, generate bindings. Acceptance: a test app loads `packed/manifest.json`, ticks 240 frames, and its `Frame` and data checksums equal `sk-frame-bench` on the same manifest.
+3. Materials: add an `ios` preset to `sk-matgen` (`-p mobile -a metal`), compile all variants, check with `matinfo`.
+4. Renderer: port `SceneRenderer` and its helpers. Keep revisions and changed-only uploads (section 7) from day one.
+5. Host view, render clock and lifecycle (pause when not visible or app in background).
+6. Acceptance: frame comparison against the desktop Metal render of the same scene at fixed times (PSNR, see section 7), a device look check for all scenes, and pacing numbers like the Android table in section 8.
+
+## 7. Performance rules
+
+Each rule was learned on a mid-range Android phone (Mali GPU, 120 Hz). Numbers are from `.ignore/handoff-*.md` and `.ignore/verify-integrated-3.md`.
+
+**Look preservation comes first.** Prove every optimization output-identical, or show the difference is below the noise:
+
+- Rust: `sk-frame-bench <manifest> <seconds> [start] [motion]` prints `data_checksum` and `content_checksum`; compare before and after binaries. `frame_checksum` changes only when the proto schema changes.
+- Assets: sk-pack's built-in verify (240 ticks, byte-identical frames) and its PSNR report.
+- Renderer: an offscreen capture per frame with a deterministic frame clock, SHA-256 or PSNR per frame (harness in `.ignore/kbench`). Turn dithering and TAA off for exact comparisons.
+- Then a device look check (section 8). Desktop Metal and phone GPUs differ in precision.
+
+Rules:
+
+1. **No per-frame allocations or copies.** Reuse buffers on both sides. The data block is read in place; uploads go from regions of that buffer. Removing per-frame copies and compares cut Kotlin per-frame time on zen from about 600 to about 270 us on desktop.
+2. **Revisions and changed-only uploads.** Upload a module only when its revision changes, set transforms only for `changed_nodes`, skip decode when `changed` is false. If a cloner's rotation and scale do not change, upload positions only (16 B per row instead of 64 B). Do not upload or draw a generator whose node is hidden or whose world scale is exactly zero.
+3. **Move large animated cloners to the GPU.** Eligible cloners (`build_program` in `core/sk-core/src/motion.rs`: a Grid of at most 20000 clones, effector chain [Attract] Curl [Random] with supported, non-animated parameters) run their motion in the `.motion` vertex shader from a static table plus 19 vec4 uniforms (`UNIFORM_SLOTS`). Kotlin enables it per datablock with `SetMotion` when every material of the datablock has the motion variant. Measured on the hardwork scene (handoff): uploads 192 to 43 MB per 300 frames, Rust tick about 1.8 to 0.6 ms (desktop), 290 of 300 start frames identical to the CPU path, worst 55.4 dB.
+4. **Match shader precision when hoisting.** Fragment code runs under `precision mediump`; vertex code is `highp`. Noise hashed at 32 bits gives a different field than at 16 bits (peak luminance 82-87 against 73). A computation moved from fragment to vertex must keep the fragment's precision (sk-matgen emits a mediump copy of the noise for vertex use). Turbulence applies `abs()` per octave, so the vertex stage stores signed octaves and the fragment applies `abs`.
+5. **Hide fully transparent objects.** An object at alpha 0 still costs full fill rate. Hiding a full-screen sphere after its fade plus the precision-correct hoist took one scene's Start from 12 to 26 fps. `discard` on alpha 0 is not exact when the material writes depth.
+6. **Build hidden things lazily.** Only first-frame materials and nodes are built before the first frame; the rest runs after it in 2 ms steps.
+7. **Render clock on the render thread.** The Android frame loop runs on the lane's own `Choreographer`, not the main thread. Do not resume Compose coroutines on `AndroidUiDispatcher` for per-tick work: each resume requests a vsync and adds an empty main-thread frame (a 50 Hz state write produced about 70 main frames per second against 38).
+8. **Wake only for drawn frames.** The pacer computes the next target vsync and sleeps until shortly before it. At 30 fps on 120 Hz the lane wakes about 30 times per second, not 120.
+9. **Held frames and async capture.** While a new view binds its surface, show a captured still (`captureFrame`) and fade the live scene in after `isFrameShown`. Never capture with a main-thread GPU readback.
+10. **No main-thread work at startup.** Example: three 1206x2622 poster JPEGs decoded on the main thread at cold start (Compose `painterResource` decodes synchronously). Decode off the main thread. Preload the first scene early, off the main thread.
+11. **Blur state per screen.** With one global Haze state, every source in the app reconfigured every effect when a screen started (38 `updateConfiguration` calls in 1.5 s). One state per screen cut it to 10-13.
+12. **Baseline profile.** Ship a baseline profile in the app. Compiled (speed-profile) it cut cold start TotalTime by 10-40 ms. Before the profile was compiled, the first launch after install showed lane stalls of 49-71 ms; with speed-profile they were gone. Measure after `cmd package compile -m speed-profile -f <package>` and record the compile state.
+13. **Parallel Rust work only where it pays.** Curl tracing and large Random effector passes use up to `min(available_parallelism, 4)` scoped threads (`core/sk-core/src/parallel.rs`); results do not depend on the thread count. Small cloners stay serial. The best count on big.LITTLE phones was not measured.
+14. **Measure before you change look-defining state.** Lit shading, blending, culling, depth write and precision change the picture. Ask the owner before changing them.
+
+## 8. Verifying on a device
+
+Desktop numbers do not predict the phone. Assume 5-10x slower CPU work and a different GPU.
+
+### Build and install a release build
+
+```sh
+cd ~/Desktop/scenekit/scenekit-kotlin && ./gradlew publishToMavenLocal
+cd <consumer> && ./gradlew :<app>:assembleRelease
+zipalign -f -p 4 app-release-unsigned.apk aligned.apk
+apksigner sign --ks ~/.android/debug.keystore --ks-pass pass:android --ks-key-alias androiddebugkey --out signed.apk aligned.apk
+adb install -r -d --user 0 signed.apk
+adb shell cmd package compile -m speed-profile -f <package>
+adb shell dumpsys package <package> | grep -A3 dexopt   # record the compile state
+```
+
+- Measure release builds only. Debug builds run Kotlin interpreted and inflate the JVM side.
+- Signing with the debug key works for local tests when the installed app has the same signature. A store-installed app has a different signature; installing over it needs an uninstall (data loss). Ask first.
+- Multi-user devices (work profile): the app may live in another user. Use `adb install --user <id>`, `am start --user <id>`, `pm list users`.
+- Use a fresh process per measured run (`am force-stop`, then launch) and record whether anyone touched the phone.
+
+### Perfetto
+
+- Record with `gfx`, `view`, `dalvik`, `am` atrace categories and frame timeline; start it before the action.
+- **Scene frames:** present calls of the scene surface (`QueuePresentKHR` on the thread that presents the scene's swap chain). Count gaps over 50 and 100 ms and the worst gap in a fixed window after the action.
+- **UI frames:** presents of the app window (RenderThread `DrawFrames`, SurfaceFlinger frame timeline). With `TEXTURE_VIEW` the user sees a scene frame only after a UI frame latches it.
+- Main thread: `Choreographer#doFrame` slices over 16.7 ms and their count per second.
+- Do not use `dumpsys gfxinfo` janky percentages. They depend on the vsync deadline (60 Hz halves "jank" without changing any gap) and do not see the scene surface.
+
+### Screen recordings
+
+```sh
+adb shell screenrecord --size 540x1200 --time-limit 8 /sdcard/rec.mp4
+adb pull /sdcard/rec.mp4
+ffmpeg -i rec.mp4 -vf "fps=10,scale=270:-1,tile=6x4" -frames:v 1 grid.png
+```
+
+- Use `--size 540x1200` so every recording has the same geometry and crops line up.
+- Align frames on the action (tap) time, not on the file start.
+- Do not use the `drawtext` filter; the local ffmpeg (8.0.1) is built without it. Label frames outside ffmpeg.
+- For look checks compare against a library of recordings of the known-good build; two recordings of the same build already differ.
+
+### simpleperf
+
+simpleperf `--app` needs a debuggable or profileable build. A plain release build cannot be profiled that way; use perfetto there, and remember that debug-build JVM costs are inflated.
+
+### What good looks like
+
+Example consumer, 120 Hz phone, release + speed-profile, 30 fps target, Vulkan backend, the consumer's own quality settings (`.ignore/verify-integrated-3.md`):
+
+| Metric | Value |
+|---|---|
+| Steady scene fps, gaps > 50 ms (two scenes) | 30.0, 0 (worst gap 42 ms) |
+| Steady scene fps, gaps > 50 ms (zen) | 30.1, 4 (worst gap 58 ms; cause not isolated) |
+| `SceneKitPacing` steady | rendered 30-31, capped 0-1, missed 0, dropped 0, p95 33.3 ms |
+| Main `doFrame` > 16.7 ms while a scene plays | 0 |
+| Start (heaviest scene), first 3 s | 27.7-28.0 fps, gaps > 100 ms: 0 |
+| `SceneKitFrameCost` tick mean | 3.9-5.1 ms; zen apply mean 9.6 ms (12132 transforms) |
+| Cold start `am start -W` TotalTime | 443-495 ms |
+| Process start to first scene present | 606-676 ms |
+| `SceneKitLoad` build (busy) | 111-148 ms |
+| Pause / resume | 0 presents while stopped, first present 41 ms after resume |
+
+Known remaining drops: GPU back-pressure during a full-screen blended effect at Start, and 480-520 ms waits when a card view creates its surface after navigation.
+
+## 9. Conventions for agents
+
+- **Notes and handoffs go in `.ignore/`** (gitignored): `.ignore/handoff-<topic>.md`, reports in `.ignore/reports/`, logs in `.ignore/logs/`. Write what changed, what was measured (with commands and numbers), what was not run, and the device checks still to do. Treat older handoffs as history: the code may have moved on; check the code.
+- **Commits:** `[FEAT] Imperative title` or `[CHORE] ...` (see `git log`), one change per commit. Commit only when asked.
+- **Do not commit build outputs:** `core/target/`, `build/`, `scenekit-kotlin/**/build/`, `.gradle`, `.kotlin`, `local.properties`, `tools/filament/`.
+- **Markdown is ignored.** `.gitignore` line 15 is `*.md`, so this README is ignored too. To track it, add `!/README.md` to `.gitignore` or run `git add -f README.md`; both need the owner's go-ahead.
+- **Proto compatibility:** keep field numbers stable. When you remove a field, add `reserved <n>;` (as `Frame` does with 7 and 9). Add new fields with new numbers only. Rust and Kotlin read the same files.
+- **Kotlin style in the library:** `explicitApi()`; okio for files (`SceneFolder`), not `java.io`; no `Any` in APIs; no callbacks where a `suspend` function or `Flow` fits; periodic diagnostics behind `debugLogs`.
+- **Rust style:** the workspace lints deny `unsafe_code`, `unwrap`, `expect` and `panic`. Return errors.
+- **Searching:** read files by path and use the codebase-memory graph (index `scenekit-kotlin`). Recursive shell searches may be denied by the permission check; when a call is denied, stop that line and report it.
+- **Shared state:** the Godot editor, the phone and the mavenLocal artifacts are shared with the owner and other agents. Do not kill the editor, do not rebuild the loaded GDExtension in place, do not wipe app data or other apps' caches, and leave the device as you found it.
+- **Look changes need the owner.** Anything that changes pixels (precision, blending, presets, scene edits) needs a frame comparison and the owner's decision.
