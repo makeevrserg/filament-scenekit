@@ -17,7 +17,7 @@ public final class SceneKitScene {
 
     public init(folder: URL) async throws {
         core = try await RenderLane.shared.run { Result { try SceneCore(folder: folder) } }.get()
-        bindings = core.bindings
+        bindings = core.renderer.bindingSpecs
     }
 
     public func play() {
@@ -66,7 +66,6 @@ public final class SceneKitScene {
 final class SceneCore {
     let stage: SceneStage
     let renderer: SceneRenderer
-    let bindings: [BindingSpec]
     var isPlaying = false
     var targetFps: Int?
     private var lastStepTime: CFTimeInterval = 0
@@ -80,7 +79,6 @@ final class SceneCore {
             stage.close()
             throw error
         }
-        bindings = renderer.bindingSpecs
     }
 
     func reset() {
