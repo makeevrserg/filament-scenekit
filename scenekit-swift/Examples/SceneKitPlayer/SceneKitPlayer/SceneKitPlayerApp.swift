@@ -15,6 +15,7 @@ struct PlayerView: View {
     @State private var selected: URL?
     @State private var scene: SceneKitScene?
     @State private var failure: String?
+    @State private var targetFps: Int?
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -25,21 +26,30 @@ struct PlayerView: View {
                 }
                 .pickerStyle(.menu)
                 .fixedSize()
+                Picker("FPS", selection: $targetFps) {
+                    Text("Display rate").tag(Int?.none)
+                    ForEach([60, 30, 15], id: \.self) { Text("\($0) fps").tag(Optional($0)) }
+                }
+                .pickerStyle(.menu)
+                .fixedSize()
                 if let failure { Text(failure).foregroundStyle(.red) }
                 if folders.isEmpty { Text("No scenes: set SCENEKIT_SCENES or add Scenes/").foregroundStyle(.white) }
             }
             .padding()
         }
-        .onChange(of: selected) { _, folder in load(folder) }
+        .task(id: selected) { await load(selected) }
+        .onChange(of: targetFps) { _, fps in scene?.targetFps = fps }
         .onAppear { selected = folders.first }
     }
 
-    private func load(_ folder: URL?) {
+    private func load(_ folder: URL?) async {
         scene = nil
         failure = nil
         guard let folder else { return }
         do {
-            let loaded = try SceneKitScene(folder: folder)
+            let loaded = try await SceneKitScene(folder: folder)
+            guard !Task.isCancelled else { return }
+            loaded.targetFps = targetFps
             loaded.play()
             scene = loaded
         } catch {

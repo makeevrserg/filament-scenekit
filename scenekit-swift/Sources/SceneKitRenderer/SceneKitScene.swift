@@ -7,11 +7,72 @@ import SceneKitFilament
 public final class SceneKitScene {
     public let bindings: [BindingSpec]
     public private(set) var isPlaying = false
-    let stage: SceneStage
-    private let renderer: SceneRenderer
-    private var lastStepTime: CFTimeInterval = 0
+    public var targetFps: Int? {
+        didSet {
+            let fps = targetFps.flatMap { $0 > 0 ? $0 : nil }
+            post { $0.targetFps = fps }
+        }
+    }
+    let core: SceneCore
 
-    public init(folder: URL) throws {
+    public init(folder: URL) async throws {
+        core = try await RenderLane.shared.run { Result { try SceneCore(folder: folder) } }.get()
+        bindings = core.bindings
+    }
+
+    public func play() {
+        isPlaying = true
+        post { $0.isPlaying = true }
+    }
+
+    public func pause() {
+        isPlaying = false
+        post { $0.isPlaying = false }
+    }
+
+    public func reset() {
+        post { $0.reset() }
+    }
+
+    public func setBinding(_ name: String, _ value: BindingValue) {
+        post { $0.renderer.setBinding(name, value) }
+    }
+
+    public func fire(_ name: String) {
+        post { $0.renderer.fire(name) }
+    }
+
+    public func step(seconds: Float) async {
+        let core = core
+        await RenderLane.shared.run { core.renderer.step(seconds) }
+    }
+
+    public func captureFrame(width: Int, height: Int) async -> CGImage? {
+        let core = core
+        return await RenderLane.shared.run { core.capture(width: width, height: height) }
+    }
+
+    private func post(_ block: @escaping (SceneCore) -> Void) {
+        let core = core
+        RenderLane.shared.post { block(core) }
+    }
+
+    deinit {
+        let core = core
+        RenderLane.shared.post { core.close() }
+    }
+}
+
+final class SceneCore {
+    let stage: SceneStage
+    let renderer: SceneRenderer
+    let bindings: [BindingSpec]
+    var isPlaying = false
+    var targetFps: Int?
+    private var lastStepTime: CFTimeInterval = 0
+    private var isClosed = false
+
+    init(folder: URL) throws {
         stage = SceneStage(runtime: .shared)
         do {
             renderer = try SceneRenderer(stage: stage, folder: SceneFolder(url: folder))
@@ -22,28 +83,13 @@ public final class SceneKitScene {
         bindings = renderer.bindingSpecs
     }
 
-    public func play() {
-        isPlaying = true
-    }
-
-    public func pause() {
-        isPlaying = false
-    }
-
-    public func reset() {
+    func reset() {
         renderer.restart()
         lastStepTime = 0
     }
 
-    public func setBinding(_ name: String, _ value: BindingValue) {
-        renderer.setBinding(name, value)
-    }
-
-    public func fire(_ name: String) {
-        renderer.fire(name)
-    }
-
     func advance(to time: CFTimeInterval) {
+        guard !isClosed else { return }
         let previous = lastStepTime
         lastStepTime = isPlaying ? time : 0
         let step: Float
@@ -58,32 +104,14 @@ public final class SceneKitScene {
     }
 
     func draw(into swapChain: OpaquePointer, width: Int, height: Int) {
+        guard !isClosed else { return }
         stage.setViewport(width: width, height: height)
         guard stage.isStale else { return }
         if skf_stage_render(stage.stage, swapChain, 0) { stage.isStale = false }
     }
 
-    deinit {
-        let renderer = renderer
-        let stage = stage
-        if Thread.isMainThread {
-            renderer.close()
-            stage.close()
-        } else {
-            DispatchQueue.main.async {
-                renderer.close()
-                stage.close()
-            }
-        }
-    }
-}
-
-extension SceneKitScene {
-    public func step(seconds: Float) {
-        renderer.step(seconds)
-    }
-
-    public func captureFrame(width: Int, height: Int) -> CGImage? {
+    func capture(width: Int, height: Int) -> CGImage? {
+        guard !isClosed else { return nil }
         stage.setViewport(width: width, height: height)
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
         let captured = pixels.withUnsafeMutableBufferPointer { skf_stage_capture(stage.stage, UInt32(width), UInt32(height), $0.baseAddress) }
@@ -98,5 +126,12 @@ extension SceneKitScene {
         return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: row,
                        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
                        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+    }
+
+    func close() {
+        guard !isClosed else { return }
+        isClosed = true
+        renderer.close()
+        stage.close()
     }
 }

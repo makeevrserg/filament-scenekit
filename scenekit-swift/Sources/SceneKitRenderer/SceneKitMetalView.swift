@@ -12,14 +12,13 @@ public typealias PlatformView = UIView
 public final class SceneKitMetalView: PlatformView {
     public var scene: SceneKitScene? {
         didSet {
-            if scene !== oldValue { scene?.stage.isStale = true }
+            guard scene !== oldValue else { return }
+            let core = scene?.core
+            onLane { $0.scene = core }
         }
     }
 
-    private let runtime = SceneKitRuntime.shared
-    private var swapChain: OpaquePointer?
-    private var displayLink: CADisplayLink?
-    private var drawableSize = (width: 0, height: 0)
+    private lazy var target = FrameTarget(layer: metalLayer)
 
     #if os(macOS)
     private var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
@@ -35,23 +34,20 @@ public final class SceneKitMetalView: PlatformView {
         wantsLayer = true
         #endif
         metalLayer.isOpaque = true
-        swapChain = skf_swapchain_create(runtime.engine, Unmanaged.passUnretained(metalLayer).toOpaque())
+        onLane { $0.createSwapChain() }
     }
 
     required init?(coder: NSCoder) { nil }
 
     deinit {
-        displayLink?.invalidate()
-        if let swapChain {
-            skf_engine_flush_and_wait(runtime.engine)
-            skf_swapchain_destroy(runtime.engine, swapChain)
-        }
+        onLane { $0.close() }
     }
 
     #if os(macOS)
     override public func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        updateDisplayLink(isAttached: window != nil)
+        let link = window.map { _ in displayLink(target: target, selector: #selector(FrameTarget.step)) }
+        onLane { $0.attach(link) }
     }
 
     override public func layout() {
@@ -61,7 +57,8 @@ public final class SceneKitMetalView: PlatformView {
     #else
     override public func didMoveToWindow() {
         super.didMoveToWindow()
-        updateDisplayLink(isAttached: window != nil)
+        let link = window.map { _ in CADisplayLink(target: target, selector: #selector(FrameTarget.step)) }
+        onLane { $0.attach(link) }
     }
 
     override public func layoutSubviews() {
@@ -70,29 +67,66 @@ public final class SceneKitMetalView: PlatformView {
     }
     #endif
 
-    private func updateDisplayLink(isAttached: Bool) {
-        displayLink?.invalidate()
-        displayLink = nil
-        guard isAttached else { return }
-        #if os(macOS)
-        let link = displayLink(target: self, selector: #selector(step))
-        #else
-        let link = CADisplayLink(target: self, selector: #selector(step))
-        #endif
-        link.add(to: .main, forMode: .common)
-        displayLink = link
+    private func resizeDrawable(scale: CGFloat) {
+        metalLayer.contentsScale = scale
+        let size = (width: Int(bounds.width * scale), height: Int(bounds.height * scale))
+        onLane { $0.resize(width: size.width, height: size.height) }
     }
 
-    private func resizeDrawable(scale: CGFloat) {
-        drawableSize = (Int(bounds.width * scale), Int(bounds.height * scale))
-        metalLayer.contentsScale = scale
-        metalLayer.drawableSize = CGSize(width: drawableSize.width, height: drawableSize.height)
+    private func onLane(_ block: @escaping (FrameTarget) -> Void) {
+        let target = target
+        RenderLane.shared.post { block(target) }
+    }
+}
+
+final class FrameTarget: NSObject {
+    private let layer: CAMetalLayer
+    private var swapChain: OpaquePointer?
+    private var link: CADisplayLink?
+    private var size = (width: 0, height: 0)
+    private var linkFps: Int?
+    var scene: SceneCore? {
+        didSet { scene?.stage.isStale = true }
+    }
+
+    init(layer: CAMetalLayer) {
+        self.layer = layer
+    }
+
+    func createSwapChain() {
+        swapChain = skf_swapchain_create(SceneKitRuntime.shared.engine, Unmanaged.passUnretained(layer).toOpaque())
+    }
+
+    func attach(_ newLink: CADisplayLink?) {
+        link?.invalidate()
+        link = newLink
+        linkFps = nil
+        newLink?.add(to: .current, forMode: .common)
+    }
+
+    func resize(width: Int, height: Int) {
+        size = (width, height)
+        layer.drawableSize = CGSize(width: width, height: height)
         scene?.stage.isStale = true
     }
 
-    @objc private func step(_ link: CADisplayLink) {
-        guard let scene, let swapChain, drawableSize.width > 0, drawableSize.height > 0 else { return }
+    func close() {
+        attach(nil)
+        scene = nil
+        guard let swapChain else { return }
+        let engine = SceneKitRuntime.shared.engine
+        skf_engine_flush_and_wait(engine)
+        skf_swapchain_destroy(engine, swapChain)
+        self.swapChain = nil
+    }
+
+    @objc func step(_ link: CADisplayLink) {
+        guard let scene, let swapChain, size.width > 0, size.height > 0 else { return }
+        if scene.targetFps != linkFps {
+            linkFps = scene.targetFps
+            link.preferredFrameRateRange = linkFps.map { CAFrameRateRange(minimum: Float($0), maximum: Float($0), preferred: Float($0)) } ?? .default
+        }
         scene.advance(to: link.targetTimestamp)
-        scene.draw(into: swapChain, width: drawableSize.width, height: drawableSize.height)
+        scene.draw(into: swapChain, width: size.width, height: size.height)
     }
 }
