@@ -47,7 +47,10 @@ private struct PreparedPart {
 
 func orientation(count: Int, positions: [Float], normals: [Float]?, uvs: [Float]?, tangents: [Float]?, indices: [UInt32]) -> Data {
     var quats = [Int16](repeating: 0, count: count * 4)
+    guard positions.count >= count * 3 else { return Data(count: count * 8) }
     let usableUvs = uvs.flatMap { $0.count >= count * 2 ? $0 : nil }
+    let normals = normals.flatMap { $0.count >= count * 3 ? $0 : nil }
+    let tangents = tangents.flatMap { $0.count >= count * 4 ? $0 : nil }
     positions.withUnsafeBufferPointer { p in
         indices.withUnsafeBufferPointer { i in
             optionalPointer(normals) { n in
@@ -199,6 +202,10 @@ final class GeometryFactory {
         let positions = positionBytes.floats()
         let normals = section(1)?.floats()
         let uvs = uvBytes.floats()
+        guard positions.count == count * 3, uvs.count >= count * 2, colors.count >= count * 4 else {
+            print("baked mesh \(slice.uri) sections do not match \(count) vertices")
+            return nil
+        }
         let indices = indexBytes.uint32s()
         let orientUvs = blob.int32(at: 12) & 1 != 0 ? uvs : nil
         let quats = orientation(count: count, positions: positions, normals: normals, uvs: orientUvs, tangents: section(3)?.floats(), indices: indices)

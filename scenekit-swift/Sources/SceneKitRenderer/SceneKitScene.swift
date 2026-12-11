@@ -3,6 +3,7 @@ import CoreGraphics
 import QuartzCore
 import SceneKitFilament
 
+@MainActor
 public final class SceneKitScene {
     public let bindings: [BindingSpec]
     public private(set) var isPlaying = false
@@ -10,8 +11,8 @@ public final class SceneKitScene {
     private let renderer: SceneRenderer
     private var lastStepTime: CFTimeInterval = 0
 
-    public init(folder: URL, runtime: SceneKitRuntime = .shared) throws {
-        stage = SceneStage(runtime: runtime)
+    public init(folder: URL) throws {
+        stage = SceneStage(runtime: .shared)
         do {
             renderer = try SceneRenderer(stage: stage, folder: SceneFolder(url: folder))
         } catch {
@@ -63,8 +64,17 @@ public final class SceneKitScene {
     }
 
     deinit {
-        renderer.close()
-        stage.close()
+        let renderer = renderer
+        let stage = stage
+        if Thread.isMainThread {
+            renderer.close()
+            stage.close()
+        } else {
+            DispatchQueue.main.async {
+                renderer.close()
+                stage.close()
+            }
+        }
     }
 }
 

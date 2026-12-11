@@ -1,15 +1,15 @@
 import Foundation
 import SceneKitFilament
 
-public final class SceneKitRuntime {
-    public static let shared = SceneKitRuntime()
+final class SceneKitRuntime {
+    static let shared = SceneKitRuntime()
 
     let engine: OpaquePointer
     private var materials: [String: OpaquePointer] = [:]
     lazy var isAstcSupported: Bool = skf_engine_astc_supported(engine)
     lazy var maxTextureSize: Int = Int(skf_engine_max_texture_size(engine))
 
-    public init() {
+    private init() {
         engine = skf_engine_create()
     }
 

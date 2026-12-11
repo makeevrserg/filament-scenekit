@@ -19,6 +19,7 @@ final class GeneratedMesh {
     private var entity: UInt32 = 0
     private var groupMaterials: [String?] = []
     private var inScene = false
+    private var isEmpty = true
     private var flowInstance: OpaquePointer?
     private var flowMaterial: String?
     private var pulseTexture: OpaquePointer?
@@ -38,6 +39,7 @@ final class GeneratedMesh {
 
     func update(_ geometry: GeometryView) {
         epoch = geometry.epoch
+        isEmpty = true
         guard let base = UnsafeRawPointer(bitPattern: UInt(geometry.address)) else { return hide() }
         func region(_ range: ByteRange) -> UnsafeRawBufferPointer {
             UnsafeRawBufferPointer(start: base.advanced(by: Int(range.offset)), count: Int(range.length))
@@ -54,6 +56,7 @@ final class GeneratedMesh {
         if count > vertexCapacity || indexCount > indexCapacity { allocate(count, indexCount) }
         if entity == 0 || wanted != groupMaterials { buildRenderable(wanted) }
         guard let vb = vertices, let ib = indices else { return }
+        isEmpty = false
         let positionValues = Array(positions.bindMemory(to: Float.self))
         let normalValues = Array(normals.bindMemory(to: Float.self))
         let uvValues = uvs.count >= count * 8 ? Array(uvs.bindMemory(to: Float.self)) : nil
@@ -117,6 +120,7 @@ final class GeneratedMesh {
     func place(_ transform: UnsafePointer<Float>, show: Bool) {
         guard entity != 0 else { return }
         skf_transform_set(engine, entity, transform)
+        let show = show && !isEmpty
         if show != inScene {
             if show { skf_stage_add(stage, entity) } else { skf_stage_remove(stage, entity) }
             inScene = show

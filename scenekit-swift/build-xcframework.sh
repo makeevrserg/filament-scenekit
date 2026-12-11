@@ -6,6 +6,8 @@ core="$here/../core"
 out="$here/build"
 targets=(aarch64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim)
 
+[ -d "$here/Filament.xcframework" ] || "$here/fetch-filament.sh"
+
 cd "$core"
 for target in "${targets[@]}"; do
   cargo rustc --release -p sk-ffi --lib --crate-type staticlib --target "$target"
@@ -17,6 +19,7 @@ rm -rf "$out" && mkdir -p "$out/headers"
   --language swift --out-dir "$out/bindings"
 cp "$out/bindings/sk_ffiFFI.h" "$out/headers/"
 cp "$out/bindings/sk_ffiFFI.modulemap" "$out/headers/module.modulemap"
+mkdir -p "$here/Sources/SceneKitCore"
 cp "$out/bindings/sk_ffi.swift" "$here/Sources/SceneKitCore/sk_ffi.swift"
 
 args=()

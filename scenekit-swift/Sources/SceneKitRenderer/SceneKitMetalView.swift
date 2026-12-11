@@ -16,7 +16,7 @@ public final class SceneKitMetalView: PlatformView {
         }
     }
 
-    private let runtime: SceneKitRuntime
+    private let runtime = SceneKitRuntime.shared
     private var swapChain: OpaquePointer?
     private var displayLink: CADisplayLink?
     private var drawableSize = (width: 0, height: 0)
@@ -29,8 +29,7 @@ public final class SceneKitMetalView: PlatformView {
     private var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
     #endif
 
-    public init(runtime: SceneKitRuntime = .shared) {
-        self.runtime = runtime
+    public init() {
         super.init(frame: .zero)
         #if os(macOS)
         wantsLayer = true

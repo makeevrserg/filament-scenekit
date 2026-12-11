@@ -38,6 +38,7 @@ let package = Package(
         ),
         .executableTarget(name: "scenekit-capture", dependencies: ["SceneKitRenderer"]),
         .testTarget(name: "SceneKitCoreTests", dependencies: ["SceneKitCore"]),
+        .testTarget(name: "SceneKitRendererTests", dependencies: ["SceneKitRenderer"]),
     ],
     cxxLanguageStandard: .cxx20
 )
