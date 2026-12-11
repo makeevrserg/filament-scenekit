@@ -6,6 +6,8 @@ core="$here/../core"
 out="$here/build"
 targets=(aarch64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim)
 
+[ -d "$here/Filament.xcframework" ] || "$here/fetch-filament.sh"
+
 cd "$core"
 for target in "${targets[@]}"; do
   cargo rustc --release -p sk-ffi --lib --crate-type staticlib --target "$target"
@@ -17,6 +19,7 @@ rm -rf "$out" && mkdir -p "$out/headers"
   --language swift --out-dir "$out/bindings"
 cp "$out/bindings/sk_ffiFFI.h" "$out/headers/"
 cp "$out/bindings/sk_ffiFFI.modulemap" "$out/headers/module.modulemap"
+mkdir -p "$here/Sources/SceneKitCore"
 cp "$out/bindings/sk_ffi.swift" "$here/Sources/SceneKitCore/sk_ffi.swift"
 
 args=()
@@ -25,3 +28,9 @@ for target in "${targets[@]}"; do
 done
 rm -rf "$here/SkFFI.xcframework"
 xcodebuild -create-xcframework "${args[@]}" -output "$here/SkFFI.xcframework"
+
+proto_out="$here/Sources/SceneKitRenderer/Proto"
+mkdir -p "$proto_out"
+swift build -c release --package-path "$here" --product protoc-gen-swift
+protoc --plugin=protoc-gen-swift="$here/.build/release/protoc-gen-swift" --swift_out="$proto_out" \
+  -I "$core/proto" "$core/proto/sceneapi/v1/scene_api.proto" "$core/proto/sceneapi/v1/scene_description.proto"
