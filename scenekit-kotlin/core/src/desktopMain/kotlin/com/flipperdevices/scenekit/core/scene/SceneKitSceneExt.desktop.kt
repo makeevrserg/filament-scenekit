@@ -5,9 +5,9 @@ import kotlinx.coroutines.flow.StateFlow
 
 public val SceneKitScene.frames: StateFlow<SceneFrame?> get() = target.offscreen.frames
 
-public fun SceneKitScene.resize(width: Int, height: Int) {
+public fun SceneKitScene.resize(width: Int, height: Int, frameHeight: Int = 0) {
     runOnLane {
         target.offscreen.resize(width, height)
-        if (height > 0) target.renderer.setAspect(width.toDouble() / height)
+        target.stage.setFrameHeight(frameHeight)
     }
 }

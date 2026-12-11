@@ -1,6 +1,7 @@
 package com.flipperdevices.scenekit.compose.scene.composable
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -26,7 +27,16 @@ import kotlin.math.roundToInt
 private const val BYTES_PER_PIXEL = 4
 
 @Composable
-internal actual fun SceneSurface(scene: SceneKitScene, modifier: Modifier) {
+internal actual fun SceneSurface(scene: SceneKitScene?, frameHeightPixels: Int, isVisible: Boolean, modifier: Modifier) {
+    if (scene == null) {
+        Spacer(modifier)
+    } else {
+        SceneCanvas(scene, frameHeightPixels, isVisible, modifier)
+    }
+}
+
+@Composable
+private fun SceneCanvas(scene: SceneKitScene, frameHeightPixels: Int, isVisible: Boolean, modifier: Modifier) {
     val settings by scene.renderSettings.collectAsState()
     val frame by scene.frames.collectAsState()
     var size by remember(scene) { mutableStateOf(IntSize.Zero) }
@@ -34,8 +44,16 @@ internal actual fun SceneSurface(scene: SceneKitScene, modifier: Modifier) {
     DisposableEffect(bitmap) {
         onDispose { bitmap.close() }
     }
-    LaunchedEffect(scene, size, settings.renderScale) {
-        scene.resize((size.width * settings.renderScale).roundToInt(), (size.height * settings.renderScale).roundToInt())
+    DisposableEffect(scene, isVisible) {
+        scene.setVisible(isVisible)
+        onDispose { scene.setVisible(true) }
+    }
+    LaunchedEffect(scene, size, frameHeightPixels, settings.renderScale) {
+        scene.resize(
+            width = (size.width * settings.renderScale).roundToInt(),
+            height = (size.height * settings.renderScale).roundToInt(),
+            frameHeight = (frameHeightPixels * settings.renderScale).roundToInt(),
+        )
     }
     Canvas(modifier.onSizeChanged { changed -> size = changed }) {
         val shown = frame ?: return@Canvas

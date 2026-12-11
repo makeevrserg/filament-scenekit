@@ -1,6 +1,7 @@
 package com.flipperdevices.scenekit.core.stats
 
 import com.flipperdevices.scenekit.core.model.FrameStats
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
 import com.flipperdevices.scenekit.core.model.FrameTotals
@@ -18,15 +19,12 @@ internal class FrameStatsCollector(private val capacity: Int = MAX_SAMPLES) {
     var gpuFrameMillis: () -> Float? = { null }
 
     var vsyncNanos: Long = DEFAULT_VSYNC_NANOS
-        private set
+    var debugLogs: Boolean = false
 
     private val intervals = LongArray(capacity)
     private val sorted = LongArray(capacity)
-    private val vsyncDeltas = LongArray(capacity)
     private var count = 0
-    private var vsyncCount = 0
     private var windowStart = 0L
-    private var lastVsync = 0L
     private var lastDrawn = 0L
     private var drawn = 0
     private var dropped = 0
@@ -41,17 +39,17 @@ internal class FrameStatsCollector(private val capacity: Int = MAX_SAMPLES) {
         dropped++
     }
 
-    fun observeVsync(now: Long) {
-        if (lastVsync != 0L && vsyncCount < capacity) vsyncDeltas[vsyncCount++] = now - lastVsync
-        lastVsync = now
-    }
-
-    fun capped(now: Long) {
-        capped++
+    fun unchanged(now: Long) {
+        lastDrawn = 0L
         closeWindow(now)
     }
 
-    fun frame(now: Long, renderThreadNanos: Long, expectedNanos: Long) {
+    fun capped(count: Int) {
+        capped += count
+    }
+
+    fun frame(now: Long, renderThreadNanos: Long, targetFps: Int?) {
+        val expectedNanos = computeExpectedInterval(targetFps)
         drawn++
         renderSum += renderThreadNanos
         renderMax = max(renderMax, renderThreadNanos)
@@ -67,20 +65,19 @@ internal class FrameStatsCollector(private val capacity: Int = MAX_SAMPLES) {
         closeWindow(now)
     }
 
-    private fun closeWindow(now: Long) {
+    fun closeWindow(now: Long) {
         if (windowStart == 0L) windowStart = now
         val elapsed = now - windowStart
         if (elapsed < windowNanos) return
-        val rendered = max(drawn - dropped, 0)
         intervals.copyInto(sorted, 0, 0, count)
         sorted.sort(0, count)
         val stats = FrameStats(
             windowMillis = elapsed / NANOS_PER_MILLI,
-            framesRendered = rendered,
+            framesRendered = drawn,
             framesDropped = dropped,
             framesCapped = capped,
             missedVsyncs = missed,
-            averageFps = rendered * NANOS_PER_SECOND / elapsed,
+            averageFps = drawn * NANOS_PER_SECOND / elapsed,
             frameTimeP50Millis = percentile(0.5f),
             frameTimeP95Millis = percentile(0.95f),
             frameTimeMaxMillis = percentile(1f),
@@ -89,7 +86,11 @@ internal class FrameStatsCollector(private val capacity: Int = MAX_SAMPLES) {
             resolutionScale = resolutionScale(),
             gpuFrameMillis = gpuFrameMillis(),
         )
-        estimateVsync()
+        if (debugLogs) println(
+            "SceneKitPacing fps=${stats.averageFps} rendered=$drawn capped=$capped missed=$missed dropped=$dropped " +
+                "p50=${stats.frameTimeP50Millis} p95=${stats.frameTimeP95Millis} max=${stats.frameTimeMaxMillis} " +
+                "vsync=${vsyncNanos / NANOS_PER_MICRO}us",
+        )
         windowStart = now
         count = 0
         drawn = 0
@@ -101,13 +102,10 @@ internal class FrameStatsCollector(private val capacity: Int = MAX_SAMPLES) {
         latest.value = stats
     }
 
-    private fun estimateVsync() {
-        if (vsyncCount > 0) {
-            vsyncDeltas.copyInto(sorted, 0, 0, vsyncCount)
-            sorted.sort(0, vsyncCount)
-            vsyncNanos = max(sorted[vsyncCount / 2], MIN_VSYNC_NANOS)
-        }
-        vsyncCount = 0
+    private fun computeExpectedInterval(targetFps: Int?): Long {
+        val fps = targetFps ?: return vsyncNanos
+        val vsyncsPerFrame = ceil(NANOS_PER_SECOND / fps / vsyncNanos - VSYNC_ROUNDING).toInt()
+        return vsyncNanos * max(1, vsyncsPerFrame)
     }
 
     private fun percentile(fraction: Float): Float =
@@ -117,7 +115,8 @@ internal class FrameStatsCollector(private val capacity: Int = MAX_SAMPLES) {
         const val MAX_SAMPLES = 2048
         const val DEFAULT_WINDOW_NANOS = 1_000_000_000L
         const val DEFAULT_VSYNC_NANOS = 16_666_667L
-        const val MIN_VSYNC_NANOS = 4_000_000L
+        const val NANOS_PER_MICRO = 1_000L
+        const val VSYNC_ROUNDING = 0.1
         const val NANOS_PER_MILLI = 1_000_000f
         const val NANOS_PER_SECOND = 1_000_000_000f
     }

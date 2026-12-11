@@ -1,6 +1,5 @@
 package com.flipperdevices.scenekit.core.filament
 
-import com.flipperdevices.scenekit.core.util.littleEndianFloats
 import com.flipperdevices.scenekit.core.util.region
 import com.google.android.filament.Box
 import com.google.android.filament.Engine
@@ -29,14 +28,17 @@ private const val FLOW_BYTES = 4 * Float.SIZE_BYTES
 private const val PULSE_COLUMNS = 2
 private const val PULSE_ROW_BYTES = 2 * 4 * Float.SIZE_BYTES
 private const val PULSE_CAPACITY_MAX = 256
+private const val UNSET_PULSES = -1L
 
 internal class GeneratedMesh(
     private val engine: Engine,
     private val scene: Scene,
     private val materials: MaterialLibrary,
     private val skipped: Set<String>,
+    private val receivesShadows: Boolean,
     val id: String,
     val node: Int,
+    val slot: Int,
 ) : AutoCloseable {
     private var vertices: VertexBuffer? = null
     private var indices: IndexBuffer? = null
@@ -49,6 +51,7 @@ internal class GeneratedMesh(
     private var flowMaterial: String? = null
     private var pulseTexture: Texture? = null
     private var pulseCapacity = 0
+    private var appliedPulses = UNSET_PULSES
     private val pulseSampler = TextureSampler(TextureSampler.MinFilter.NEAREST, TextureSampler.MagFilter.NEAREST, TextureSampler.WrapMode.CLAMP_TO_EDGE)
     var epoch = 0uL
         private set
@@ -86,10 +89,13 @@ internal class GeneratedMesh(
 
     fun invalidate() {
         epoch = 0uL
+        appliedPulses = UNSET_PULSES
     }
 
-    fun pulses(table: Pulses?, data: ByteBuffer) {
+    fun pulses(table: Pulses?, revision: Long, data: ByteBuffer) {
         val instance = flowInstance ?: return
+        if (revision == appliedPulses) return
+        appliedPulses = revision
         val capacity = (table?.capacity ?: pulseCapacity).coerceIn(1, PULSE_CAPACITY_MAX)
         if (pulseTexture == null || capacity != pulseCapacity) {
             val previous = pulseTexture
@@ -98,9 +104,9 @@ internal class GeneratedMesh(
             previous?.let(materials::releaseTexture)
         }
         val count = minOf(table?.count ?: 0, capacity, (table?.rows?.length ?: 0) / PULSE_ROW_BYTES)
-        val rows = ByteArray(capacity * PULSE_ROW_BYTES)
-        table?.rows?.let { span -> data.region(span.offset, count * PULSE_ROW_BYTES).get(rows, 0, count * PULSE_ROW_BYTES) }
-        pulseTexture?.let { materials.uploadInstances(it, rows.littleEndianFloats()) }
+        val filled = count * PULSE_ROW_BYTES
+        val rows = table?.rows?.let { span -> data.region(span.offset, filled) } ?: ByteBuffer.allocate(0)
+        pulseTexture?.let { texture -> materials.uploadInstances(texture, rows, capacity * PULSE_ROW_BYTES) }
         instance.setParameter("pulseCount", count.toFloat())
         instance.setParameter("pulseLength", table?.length ?: 0f)
         instance.setParameter("pulseTail", table?.tail ?: 0f)
@@ -151,7 +157,7 @@ internal class GeneratedMesh(
         val ib = indices ?: return
         entity = EntityManager.get().create()
         engine.transformManager.create(entity)
-        val builder = RenderableManager.Builder(wanted.size).boundingBox(Box(0f, 0f, 0f, 1f, 1f, 1f)).culling(false)
+        val builder = RenderableManager.Builder(wanted.size).boundingBox(Box(0f, 0f, 0f, 1f, 1f, 1f)).culling(false).receiveShadows(receivesShadows)
         wanted.forEachIndexed { i, id ->
             builder.geometry(i, RenderableManager.PrimitiveType.TRIANGLES, vb, ib, 0, 0)
             val instance = id?.let { if (i == 0 && materials.hasFlow(it)) createFlow(it) else materials.shared(it, MeshKind.GENERATED) }

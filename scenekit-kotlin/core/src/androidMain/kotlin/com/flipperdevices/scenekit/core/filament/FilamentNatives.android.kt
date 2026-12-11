@@ -1,3 +1,7 @@
 package com.flipperdevices.scenekit.core.filament
 
-internal actual fun ensureFilamentNatives() = Unit
+import com.google.android.filament.Filament
+
+internal actual fun ensureFilamentNatives() {
+    Filament.init()
+}

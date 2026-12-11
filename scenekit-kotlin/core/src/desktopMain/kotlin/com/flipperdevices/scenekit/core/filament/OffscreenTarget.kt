@@ -1,13 +1,11 @@
 package com.flipperdevices.scenekit.core.filament
 
 import com.flipperdevices.scenekit.core.model.SceneFrame
-import com.flipperdevices.scenekit.core.model.SceneRuntimeConfig
 import com.flipperdevices.scenekit.core.runtime.RenderLane
 import com.google.android.filament.Engine
 import com.google.android.filament.SwapChain
 import com.google.android.filament.SwapChainFlags
 import com.google.android.filament.Texture
-import com.google.android.filament.Viewport
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.Executor
@@ -18,9 +16,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 
-internal class OffscreenTarget(config: SceneRuntimeConfig, private val lane: RenderLane) : AutoCloseable {
-    val engine: Engine = SceneStage.createEngine(Engine.Backend.METAL, config.filamentWorkerThreads)
-    val stage = SceneStage(engine, scalesInView = false)
+internal class OffscreenTarget(sceneEngine: SceneEngine, private val lane: RenderLane) : AutoCloseable {
+    val engine: Engine = sceneEngine.engine
+    val stage = SceneStage(sceneEngine, scalesInView = false)
     private var swapChain: SwapChain? = null
     private var width = 0
     private var height = 0
@@ -31,6 +29,9 @@ internal class OffscreenTarget(config: SceneRuntimeConfig, private val lane: Ren
     private var front = ByteArray(0)
     private val latest = MutableStateFlow<SceneFrame?>(null)
     val frames: StateFlow<SceneFrame?> = latest.asStateFlow()
+    private val frameShown = MutableStateFlow(false)
+    val isFrameShown: StateFlow<Boolean> = frameShown.asStateFlow()
+    private var sizeGeneration = 0
 
     fun resize(w: Int, h: Int) {
         if (w <= 0 || h <= 0 || (w == width && h == height)) return
@@ -38,8 +39,10 @@ internal class OffscreenTarget(config: SceneRuntimeConfig, private val lane: Ren
         swapChain = engine.createSwapChain(w, h, SwapChainFlags.CONFIG_READABLE)
         width = w
         height = h
-        stage.view.viewport = Viewport(0, 0, w, h)
+        stage.setViewport(w, h)
         slots.fill(null)
+        sizeGeneration++
+        frameShown.value = false
     }
 
     fun frame(force: Boolean = false): Long? {
@@ -59,11 +62,15 @@ internal class OffscreenTarget(config: SceneRuntimeConfig, private val lane: Ren
         buffer.clear()
         busy[slot] = true
         val index = ++drawn
+        val generation = sizeGeneration
         renderer.readPixels(
             0, 0, w, h,
             Texture.PixelBufferDescriptor(buffer, Texture.Format.RGBA, Texture.Type.UBYTE, 1, 0, 0, w, toMain, Runnable {
                 publish(index, w, h, buffer)
-                lane.laneScope.launch { busy[slot] = false }
+                lane.laneScope.launch {
+                    busy[slot] = false
+                    if (generation == sizeGeneration) frameShown.value = true
+                }
             }),
         )
         renderer.endFrame()
@@ -82,7 +89,6 @@ internal class OffscreenTarget(config: SceneRuntimeConfig, private val lane: Ren
         engine.flushAndWait()
         swapChain?.let { engine.destroySwapChain(it) }
         stage.close()
-        engine.destroy()
     }
 
     private companion object {

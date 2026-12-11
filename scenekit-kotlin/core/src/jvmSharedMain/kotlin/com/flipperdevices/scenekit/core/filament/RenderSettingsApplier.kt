@@ -35,7 +35,12 @@ internal class RenderSettingsApplier(
         }
         view.temporalAntiAliasingOptions = view.temporalAntiAliasingOptions.apply { enabled = quality.taa ?: base.taa }
         view.ambientOcclusionOptions = view.ambientOcclusionOptions.apply { enabled = quality.ssao ?: base.ssao }
-        view.bloomOptions = view.bloomOptions.apply { enabled = quality.bloom ?: base.bloom }
+        applyBloom(quality, base)
+        view.fogOptions = view.fogOptions.apply {
+            enabled = quality.fog ?: base.fog
+            fogColorFromIbl = quality.fogColorFromIbl ?: base.fogColorFromIbl
+        }
+        view.vignetteOptions = view.vignetteOptions.apply { enabled = quality.vignette ?: base.vignette }
         view.isShadowingEnabled = quality.shadows?.let { it != RenderSettings.Shadows.OFF } ?: base.shadowing
         view.shadowType = when (quality.shadows) {
             null, RenderSettings.Shadows.OFF -> base.shadowType
@@ -49,6 +54,19 @@ internal class RenderSettingsApplier(
             hdrColorBuffer = quality.hdrColorBuffer?.let { View.QualityLevel.valueOf(it.name) } ?: base.hdrColorBuffer
         }
         view.isPostProcessingEnabled = quality.postProcessing ?: base.postProcessing
+    }
+
+    private fun applyBloom(settings: RenderSettings.Quality, base: Baseline) {
+        val tuning = settings.bloomOptions
+        val bloomLevels = (tuning?.levels ?: base.bloomLevels).coerceIn(MIN_BLOOM_LEVELS, MAX_BLOOM_LEVELS)
+        val bloomResolution = (tuning?.resolution ?: base.bloomResolution).coerceIn(1 shl bloomLevels, MAX_BLOOM_RESOLUTION)
+        view.bloomOptions = view.bloomOptions.apply {
+            enabled = settings.bloom ?: base.bloom
+            levels = bloomLevels
+            resolution = bloomResolution
+            quality = tuning?.quality?.let { View.QualityLevel.valueOf(it.name) } ?: base.bloomQuality
+            lensFlare = tuning?.lensFlare ?: base.bloomLensFlare
+        }
     }
 
     private fun scaled(resolution: RenderSettings.DynamicResolution?, renderScale: Float): RenderSettings.DynamicResolution? {
@@ -95,6 +113,13 @@ internal class RenderSettingsApplier(
         val taa = view.temporalAntiAliasingOptions.enabled
         val ssao = view.ambientOcclusionOptions.enabled
         val bloom = view.bloomOptions.enabled
+        val bloomLevels = view.bloomOptions.levels
+        val bloomResolution = view.bloomOptions.resolution
+        val bloomQuality: View.QualityLevel = view.bloomOptions.quality
+        val bloomLensFlare = view.bloomOptions.lensFlare
+        val fog = view.fogOptions.enabled
+        val fogColorFromIbl = view.fogOptions.fogColorFromIbl
+        val vignette = view.vignetteOptions.enabled
         val shadowing = view.isShadowingEnabled
         val shadowType: View.ShadowType = view.shadowType
         val dithering: View.Dithering = view.dithering
@@ -115,5 +140,8 @@ internal class RenderSettingsApplier(
     private companion object {
         const val NANOS_PER_SECOND = 1_000_000_000f
         const val VSYNC_RESEND_RATIO = 20
+        const val MIN_BLOOM_LEVELS = 1
+        const val MAX_BLOOM_LEVELS = 11
+        const val MAX_BLOOM_RESOLUTION = 2048
     }
 }

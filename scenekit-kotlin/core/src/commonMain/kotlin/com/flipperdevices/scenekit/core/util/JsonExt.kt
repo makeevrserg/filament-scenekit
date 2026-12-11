@@ -18,7 +18,3 @@ internal fun JsonElement?.asDouble(): Double? = (this as? JsonPrimitive)?.takeIf
 internal fun JsonElement?.asBoolean(): Boolean? = (this as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
 
 internal fun JsonElement?.asFloats(): FloatArray? = (this as? JsonArray)?.mapNotNull { it.asDouble()?.toFloat() }?.toFloatArray()
-
-internal fun JsonObject.float(key: String, default: Float): Float = this[key].asDouble()?.toFloat() ?: default
-
-internal fun JsonObject.bool(key: String, default: Boolean): Boolean = this[key].asBoolean() ?: default
