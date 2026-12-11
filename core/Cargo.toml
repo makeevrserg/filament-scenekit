@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["sk-core", "sk-api", "sk-godot", "sk-ffi", "sk-matgen"]
+members = ["sk-core", "sk-api", "sk-godot", "sk-ffi", "sk-matgen", "sk-pack"]
 
 [workspace.package]
 version = "0.1.0"
