@@ -75,7 +75,7 @@ internal final class FrameTarget: NSObject {
             return
         }
         let paused: Bool = !visible || scene == nil || size.width <= 0 || size.height <= 0
-        if link.isPaused && !paused {
+        if link.isPaused, !paused {
             scene?.resumeDisplay()
         }
         link.isPaused = paused

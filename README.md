@@ -143,7 +143,9 @@ A consumer must declare `mavenLocal()` and must republish after every library or
 
 ### Swift lint
 
-Once the Swift package's build dependencies are available, run `./scenekit-swift/lint.sh` from the repository root with SwiftLint 0.65.1 installed. The script lints sources, tests, and the player example in strict mode, then analyzes the Swift package using a fresh macOS build that includes its test targets.
+Pull requests targeting `master` run strict linting with SwiftLint 0.65.1. To run the same check locally, use `cd scenekit-swift && swiftlint lint`.
+
+Once the Swift package's build dependencies are available, run `./scenekit-swift/lint.sh` from the repository root to also run compiler-based analysis on a clean macOS build that includes the test targets.
 
 ## 4. Godot plugin and scene export
 

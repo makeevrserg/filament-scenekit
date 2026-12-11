@@ -4,7 +4,7 @@ internal final class ModuleChunk {
     internal let texture: OpaquePointer
     internal let drawables: [Drawable]
     internal var inScene: Bool = false
-    internal var basis: [UInt64]?
+    internal var basis: [UInt64] = []
     internal var basisRetryIn: Int = 0
 
     internal init(entity: UInt32, rows: Int, texture: OpaquePointer, drawables: [Drawable]) {
