@@ -30,7 +30,7 @@ struct Sample {
     route: [f32; 2],
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Scratch {
     samples: Vec<Sample>,
     axes: Vec<Vec3>,

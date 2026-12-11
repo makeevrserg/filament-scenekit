@@ -67,6 +67,34 @@ impl Default for Bend {
     }
 }
 
+pub struct BendStack {
+    pub(crate) steps: Vec<BendStep>,
+}
+
+pub(crate) struct BendStep {
+    pub(crate) frame: Frame,
+    pub(crate) bend: Bend,
+}
+
+impl BendStack {
+    pub fn apply(&self, positions: &mut [f32], normals: &mut [f32]) {
+        for step in &self.steps {
+            for (i, p) in positions.chunks_exact_mut(3).enumerate() {
+                let mut v = [p[0], p[1], p[2]];
+                match normals.get_mut(3 * i..3 * i + 3) {
+                    Some(n) => {
+                        let mut nv = [n[0], n[1], n[2]];
+                        step.bend.apply(&step.frame, &mut v, Some(&mut nv));
+                        n.copy_from_slice(&nv);
+                    }
+                    None => step.bend.apply(&step.frame, &mut v, None),
+                }
+                p.copy_from_slice(&v);
+            }
+        }
+    }
+}
+
 pub(crate) struct Frame {
     translation: Vec3,
     rotation: Quat,

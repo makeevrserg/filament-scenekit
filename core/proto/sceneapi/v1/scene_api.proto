@@ -9,6 +9,7 @@ message Command {
     SetText set_text = 3;
     Fire fire = 4;
     Reset reset = 5;
+    SetMotion set_motion = 6;
   }
 }
 
@@ -33,6 +34,12 @@ message Fire {
 
 message Reset {}
 
+// Datablocks whose materials have the motion variant; their cloners may move on the GPU.
+message SetMotion {
+  // Positions in SceneDescription.datablocks.
+  repeated uint32 datablocks = 1;
+}
+
 // Byte range in the data block that travels beside the encoded Frame.
 message Span {
   uint32 offset = 1;
@@ -48,29 +55,52 @@ message Frame {
   repeated GeneratorFrame generators = 4;
   repeated Property properties = 5;
   repeated Event events = 6;
-  repeated LayerState layer_states = 7;
+  reserved 7, 9;
   repeated LSystemFrame lsystems = 8;
-  repeated DeformerSignature deformers = 9;
+  // Increases by one with every frame the session publishes.
+  uint64 revision = 10;
+  // Nodes whose node_worlds row differs from the previous published frame; every node in the first frame.
+  repeated uint32 changed_nodes = 11;
+  repeated DeformerState deformers = 12;
 }
 
 message GeneratorFrame {
-  string id = 1;
-  string node = 2;
+  reserved 1, 2;
   repeated ModuleFrame modules = 3;
+  // Position in SceneDescription.nodes.
+  optional uint32 node = 4;
 }
 
 message ModuleFrame {
-  string symbol = 1;
-  string datablock = 2;
+  reserved 1, 2;
   uint32 count = 3;
   // Little-endian f32, 16 per clone.
   Span transforms = 4;
   // Little-endian f32, 4 per clone; empty unless the core was loaded with module colors.
   Span colors = 5;
+  // Position in SceneDescription.datablocks.
+  optional uint32 datablock = 6;
+  // Frame.revision of the last frame whose transforms, colors or motion differ from the frame before it.
+  uint64 revision = 7;
+  // Present when the clones move on the GPU; transforms is then empty.
+  optional MotionFrame motion = 8;
 }
 
+message MotionFrame {
+  // Little-endian f32, count rows of width RGBA texels.
+  Span table = 1;
+  uint32 width = 2;
+  // Changes only when the table bytes change.
+  uint64 table_revision = 3;
+  // Little-endian f32, 4 per uniform slot.
+  Span uniforms = 4;
+}
+
+// A property whose value changed since the previous tick; the first frame carries every property.
 message Property {
-  string pointer = 1;
+  reserved 1;
+  // Position in SceneDescription.property_pointers.
+  uint32 index = 6;
   oneof value {
     double number = 2;
     bool flag = 3;
@@ -87,16 +117,16 @@ message Event {
   string name = 1;
 }
 
-message LayerState {
-  string layer = 1;
-  string state = 2;
-}
-
 message LSystemFrame {
-  string id = 1;
-  string node = 2;
+  reserved 1, 2;
   uint64 epoch = 3;
   Pulses pulses = 4;
+  // Position in SceneDescription.lsystems.
+  optional uint32 lsystem = 5;
+  // Position in SceneDescription.nodes.
+  optional uint32 node = 6;
+  // Frame.revision of the last frame whose pulses differ from the frame before it.
+  uint64 pulses_revision = 7;
 }
 
 message Pulses {
@@ -109,7 +139,9 @@ message Pulses {
   float spread = 6;
 }
 
-message DeformerSignature {
-  string node = 1;
-  repeated float signature = 2;
+message DeformerState {
+  // Position in SceneDescription.nodes of the deformed mesh.
+  uint32 node = 1;
+  // Frame.revision of the last frame whose deformer parameters differ from the frame before it.
+  uint64 revision = 2;
 }

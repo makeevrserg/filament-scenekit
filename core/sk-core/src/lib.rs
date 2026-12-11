@@ -10,7 +10,9 @@ mod graph;
 pub mod lsystem;
 pub mod manifest;
 pub mod math;
+pub mod motion;
 mod noise;
+mod parallel;
 pub mod procedural;
 mod scene;
 mod statemachine;
@@ -18,6 +20,6 @@ mod timeline;
 mod value;
 
 pub use noise::{Noise, Perlin};
-pub use scene::{GeneratorOutput, ModuleOutput, Scene};
-pub use statemachine::SceneEvent;
+pub use scene::{GeneratorOutput, ModuleOutput, Prepared, PropertyRef, PropertyUpdate, PropertyValue, Scene};
+pub use statemachine::{CurrentLayerState, SceneEvent};
 pub use value::Value;

@@ -99,7 +99,7 @@ pub(crate) struct Path {
     pub points: Vec<PathPoint>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Drawing {
     pub frames: Vec<Frame>,
     pub paths: Vec<Path>,
@@ -108,7 +108,7 @@ pub(crate) struct Drawing {
     routes: Routes,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 struct Routes {
     low: Vec<f32>,
     first: Vec<u32>,

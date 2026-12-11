@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use crate::manifest::{BindingDef, TypedValue};
 use crate::value::Value;
 
+#[derive(Clone)]
 pub(crate) struct Bindings {
     order: Vec<String>,
     kinds: HashMap<String, String>,

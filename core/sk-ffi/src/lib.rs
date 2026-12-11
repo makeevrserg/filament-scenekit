@@ -32,10 +32,13 @@ pub struct DeformedMesh {
 
 #[derive(uniffi::Record)]
 pub struct MeshData {
+    pub vertex_count: u32,
     pub positions: Vec<u8>,
     pub normals: Vec<u8>,
     pub uvs: Vec<u8>,
+    pub colors: Vec<u8>,
     pub indices: Vec<u8>,
+    pub bounds: Vec<f32>,
 }
 
 #[derive(uniffi::Record)]
@@ -71,25 +74,29 @@ pub struct FrameView {
     pub message_length: u32,
     pub data_address: u64,
     pub data_length: u32,
+    pub revision: u64,
+    pub changed: bool,
 }
 
 struct Exchange {
     session: Session,
     message: Vec<u8>,
-    data: Vec<u8>,
     geometry: Vec<u8>,
 }
 
 impl Exchange {
     fn publish(&mut self, module_colors: bool) -> FrameView {
-        let frame = self.session.frame(module_colors, &mut self.data);
-        self.message.clear();
-        frame.encode_raw(&mut self.message);
+        let Exchange { session, message, .. } = self;
+        let published = session.update_frame(module_colors);
+        message.clear();
+        published.frame.encode_raw(message);
         FrameView {
-            message_address: self.message.as_ptr().expose_provenance() as u64,
-            message_length: self.message.len() as u32,
-            data_address: self.data.as_ptr().expose_provenance() as u64,
-            data_length: self.data.len() as u32,
+            message_address: message.as_ptr().expose_provenance() as u64,
+            message_length: message.len() as u32,
+            data_address: published.data.as_ptr().expose_provenance() as u64,
+            data_length: published.data.len() as u32,
+            revision: published.frame.revision,
+            changed: published.changed,
         }
     }
 }
@@ -109,9 +116,14 @@ impl SkCore {
 #[uniffi::export]
 impl SkCore {
     #[uniffi::constructor]
-    pub fn load(manifest_json: String, module_colors: bool) -> Result<Arc<Self>, SkError> {
+    pub fn load_bytes(manifest_json: Vec<u8>, module_colors: bool) -> Result<Arc<Self>, SkError> {
+        let manifest_json = std::str::from_utf8(&manifest_json).map_err(|error| SkError::InvalidJson { reason: error.to_string() })?;
         let session = Session::load(manifest_json).map_err(|error| SkError::InvalidJson { reason: error.to_string() })?;
-        Ok(Arc::new(Self { exchange: Mutex::new(Exchange { session, message: Vec::new(), data: Vec::new(), geometry: Vec::new() }), module_colors }))
+        Ok(Arc::new(Self { exchange: Mutex::new(Exchange { session, message: Vec::new(), geometry: Vec::new() }), module_colors }))
+    }
+
+    pub fn description(&self) -> Vec<u8> {
+        self.exchange().session.build_description().encode_to_vec()
     }
 
     pub fn command(&self, command: Vec<u8>) -> Result<(), SkError> {
@@ -131,7 +143,8 @@ impl SkCore {
     pub fn deform_mesh(&self, node_uid: String, positions: Vec<u8>, normals: Vec<u8>) -> DeformedMesh {
         let mut points = bytes_to_floats(&positions);
         let mut directions = bytes_to_floats(&normals);
-        self.exchange().session.scene().deform_mesh(&node_uid, &mut points, &mut directions);
+        let stack = self.exchange().session.scene().build_deform_stack(&node_uid);
+        stack.apply(&mut points, &mut directions);
         DeformedMesh { positions: floats_to_bytes(points), normals: floats_to_bytes(directions) }
     }
 
@@ -166,20 +179,27 @@ impl SkCore {
 }
 
 #[uniffi::export]
-pub fn sphere_mesh(radius: f32, longitude_segments: u32, latitude_segments: u32) -> MeshData {
-    mesh_data(procedural::sphere(radius, longitude_segments, latitude_segments))
+pub fn sphere_mesh(radius: f32, longitude_segments: u32, latitude_segments: u32, flip_v: bool) -> MeshData {
+    mesh_data(procedural::sphere(radius, longitude_segments, latitude_segments), flip_v)
 }
 
 #[uniffi::export]
-pub fn plane_mesh(width: f32, depth: f32, segments_x: u32, segments_y: u32, orientation: String) -> MeshData {
-    mesh_data(procedural::plane([width, depth], [segments_x, segments_y], &orientation))
+pub fn plane_mesh(width: f32, depth: f32, segments_x: u32, segments_y: u32, orientation: String, flip_v: bool) -> MeshData {
+    mesh_data(procedural::plane([width, depth], [segments_x, segments_y], &orientation), flip_v)
 }
 
-fn mesh_data(mesh: procedural::MeshBuffers) -> MeshData {
+fn mesh_data(mut mesh: procedural::MeshBuffers, flip_v: bool) -> MeshData {
+    if flip_v {
+        mesh.flip_v();
+    }
+    let vertex_count = mesh.positions.len() / 3;
     MeshData {
+        vertex_count: vertex_count as u32,
+        bounds: mesh.compute_bounds().to_vec(),
         positions: floats_to_bytes(mesh.positions),
         normals: floats_to_bytes(mesh.normals),
         uvs: floats_to_bytes(mesh.uvs),
+        colors: vec![u8::MAX; vertex_count * 4],
         indices: mesh.indices.iter().flat_map(|i| i.to_le_bytes()).collect(),
     }
 }

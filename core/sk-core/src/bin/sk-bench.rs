@@ -105,9 +105,9 @@ fn run_pass(scene: &mut Scene, ticks: usize, scenario: &str, seconds: f64, recor
         let properties = scene.properties();
         let mut property_bytes = 0usize;
         let mut sink = 0usize;
-        for (pointer, value) in &properties {
-            let components = value.components();
-            property_bytes += pointer.len() + 8 * components.len();
+        for entry in &properties {
+            let components = entry.value.components();
+            property_bytes += entry.pointer.len() + 8 * components.len();
             sink += components.len();
         }
         let properties_ms = ms(start);
@@ -125,7 +125,7 @@ fn run_pass(scene: &mut Scene, ticks: usize, scenario: &str, seconds: f64, recor
             for module in &generator.modules {
                 let packed = floats_to_bytes(module.transforms.iter().flatten().copied());
                 transform_bytes += packed.len();
-                color_bytes += module.colors.len() * 16;
+                color_bytes += module.select_colors().len() * 16;
                 sink += packed.len() & 1;
                 modules += 1;
             }

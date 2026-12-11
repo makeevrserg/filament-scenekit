@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::bindings::{Bindings, typed};
 use crate::expr::{self, Expr};
@@ -11,12 +12,19 @@ pub struct SceneEvent {
     pub name: String,
 }
 
+pub struct CurrentLayerState<'a> {
+    pub layer: &'a str,
+    pub state: &'a str,
+}
+
+#[derive(Clone)]
 pub(crate) struct Machine {
-    clips: Vec<Clip>,
+    clips: Arc<[Clip]>,
     layers: Vec<LayerRt>,
     resets: Vec<(usize, Value)>,
 }
 
+#[derive(Clone)]
 struct StateRt {
     id: String,
     clip: Option<usize>,
@@ -26,6 +34,7 @@ struct StateRt {
     on_enter: Vec<Action>,
 }
 
+#[derive(Clone)]
 enum Cond {
     Fired(String),
     Compare(String, String, Option<Value>),
@@ -39,12 +48,14 @@ enum Curve {
     Hold,
 }
 
+#[derive(Clone)]
 enum Exit {
     Seconds(f64),
     Fraction(f64),
     End,
 }
 
+#[derive(Clone)]
 struct TransRt {
     from: usize,
     to: usize,
@@ -56,11 +67,13 @@ struct TransRt {
     actions: Vec<Action>,
 }
 
+#[derive(Clone)]
 enum Source {
     Live { state: usize, time: f64, pause: bool },
     Snapshot(HashMap<usize, Value>),
 }
 
+#[derive(Clone)]
 struct Fade {
     source: Source,
     elapsed: f64,
@@ -68,6 +81,7 @@ struct Fade {
     curve: Curve,
 }
 
+#[derive(Clone)]
 struct LayerRt {
     id: String,
     states: Vec<StateRt>,
@@ -128,7 +142,7 @@ impl Machine {
                 fade: None,
             });
         }
-        Self { clips, layers, resets: Vec::new() }
+        Self { clips: clips.into(), layers, resets: Vec::new() }
     }
 
     pub(crate) fn step(&mut self, dt: f64, bindings: &mut Bindings, events: &mut Vec<SceneEvent>) {
@@ -226,8 +240,12 @@ impl Machine {
         std::mem::take(&mut self.resets)
     }
 
+    pub(crate) fn current_states(&self) -> impl Iterator<Item = CurrentLayerState<'_>> {
+        self.layers.iter().filter_map(|layer| Some(CurrentLayerState { layer: &layer.id, state: &layer.states.get(layer.current)?.id }))
+    }
+
     pub(crate) fn states(&self) -> Vec<(String, String)> {
-        self.layers.iter().filter_map(|l| Some((l.id.clone(), l.states.get(l.current)?.id.clone()))).collect()
+        self.current_states().map(|entry| (entry.layer.to_string(), entry.state.to_string())).collect()
     }
 }
 

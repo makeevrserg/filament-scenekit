@@ -16,10 +16,11 @@ use std::collections::HashMap;
 use derive::{DeriveInput, Derived};
 use grammar::Grammar;
 
+use crate::manifest::Generator;
 use crate::math::{Mat4, Quat, Vec3};
-use crate::scene::{GeneratorOutput, ModuleOutput};
+use crate::scene::{GeneratorOutput, ModuleOutput, replace_text};
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct LSystem {
     source: (String, String, Vec<String>),
     grammar: Option<Result<Grammar, String>>,
@@ -154,45 +155,35 @@ fn recipe_key(recipe: &Recipe) -> Vec<u64> {
     key
 }
 
-pub(crate) fn evaluate_all(manifest: &crate::manifest::Manifest, systems: &mut HashMap<String, LSystem>, time: f64) -> Vec<GeneratorOutput> {
-    let mut outputs = Vec::new();
-    for def in manifest.generators.iter().filter(|g| g.kind == "lsystem") {
-        let Some(node) = manifest.nodes.iter().find(|n| n.generator.as_deref() == Some(def.id.as_str())) else { continue };
-        let system = systems.entry(def.id.clone()).or_default();
-        system.update(&def.lsystem);
-        let reach = system.drawing.length;
-        system.emitter.advance(def.lsystem.pulse.as_ref(), time, reach);
-        let modules = def
-            .lsystem
-            .modules
-            .iter()
-            .map(|(symbol, binding)| {
-                let c = symbol.chars().next().unwrap_or(' ');
-                let transforms: Vec<[f32; 16]> = system
-                    .drawing
-                    .frames
-                    .iter()
-                    .filter(|f| f.symbol == c)
-                    .map(|f| {
-                        let rotation = if binding.align == "world" { Quat::IDENTITY } else { frame_rotation(f) };
-                        Mat4::from_trs(f.position, rotation, f.scale).0
-                    })
-                    .collect();
-                let colors = vec![[1.0; 4]; transforms.len()];
-                ModuleOutput { symbol: symbol.clone(), datablock: binding.datablock.clone(), transforms, colors }
-            })
-            .collect();
-        outputs.push(GeneratorOutput { id: def.id.clone(), node: node.uid.clone(), modules });
+pub(crate) fn update_system_output(def: &Generator, node: &str, systems: &mut HashMap<String, LSystem>, time: f64, output: &mut GeneratorOutput) {
+    let system = systems.entry(def.id.clone()).or_default();
+    system.update(&def.lsystem);
+    let reach = system.drawing.length;
+    system.emitter.advance(def.lsystem.pulse.as_ref(), time, reach);
+    output.modules.resize_with(def.lsystem.modules.len(), ModuleOutput::default);
+    for (module, (symbol, binding)) in output.modules.iter_mut().zip(&def.lsystem.modules) {
+        let c = symbol.chars().next().unwrap_or(' ');
+        let frames = system.drawing.frames.iter().filter(|f| f.symbol == c);
+        module.transforms.clear();
+        module.transforms.extend(frames.map(|f| {
+            let rotation = if binding.align == "world" { Quat::IDENTITY } else { frame_rotation(f) };
+            Mat4::from_trs(f.position, rotation, f.scale).0
+        }));
+        replace_text(&mut module.symbol, symbol);
+        replace_text(&mut module.datablock, &binding.datablock);
+        module.scale_slot = None;
     }
-    outputs
+    replace_text(&mut output.id, &def.id);
+    replace_text(&mut output.node, node);
 }
 
-pub(crate) fn module_layout(
+pub(crate) fn write_module_layout(
     distribution: &crate::manifest::ModulesDistribution,
     systems: &HashMap<String, LSystem>,
     to_cloner: &Mat4,
-) -> Vec<(Vec3, Quat, Vec3)> {
-    let Some(system) = systems.get(&distribution.generator) else { return Vec::new() };
+    out: &mut Vec<(Vec3, Quat, Vec3)>,
+) {
+    let Some(system) = systems.get(&distribution.generator) else { return };
     let mut candidates: Vec<(usize, &Frame)> = system
         .drawing
         .frames
@@ -215,13 +206,10 @@ pub(crate) fn module_layout(
     let scale = columns.map(crate::math::length);
     let basis = columns.map(|c| crate::math::normalize(c).unwrap_or([0.0; 3]));
     let rotation = quat_from_basis(basis[0], basis[1], basis[2]);
-    candidates
-        .iter()
-        .map(|(_, f)| {
-            let s = [f.scale[0] * scale[0], f.scale[1] * scale[1], f.scale[2] * scale[2]];
-            (to_cloner.transform_point(f.position), rotation.mul(frame_rotation(f)), s)
-        })
-        .collect()
+    out.extend(candidates.iter().map(|(_, f)| {
+        let s = [f.scale[0] * scale[0], f.scale[1] * scale[1], f.scale[2] * scale[2]];
+        (to_cloner.transform_point(f.position), rotation.mul(frame_rotation(f)), s)
+    }));
 }
 
 fn frame_rotation(frame: &Frame) -> Quat {

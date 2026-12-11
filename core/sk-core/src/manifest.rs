@@ -1,6 +1,13 @@
+use std::collections::HashMap;
+
 use serde::Deserialize;
+use serde::de::value::MapAccessDeserializer;
+use serde::de::{DeserializeSeed, Deserializer, Error as _, IntoDeserializer, MapAccess, Visitor};
+use serde_json::value::RawValue;
 
 use crate::math::Vec3;
+
+const STREAMED_SECTIONS: [&str; 5] = ["nodes", "timelines", "scene", "bindingsGraph", "renderSettings"];
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -16,6 +23,89 @@ pub struct Manifest {
     pub bindings: Vec<BindingDef>,
     pub events: Vec<EventDef>,
     pub bindings_graph: Option<serde_json::Value>,
+    pub lights: Vec<Light>,
+    pub cameras: Vec<Camera>,
+    pub active_camera: Option<String>,
+    pub render_settings: serde_json::Value,
+    pub textures: Vec<Texture>,
+    pub images: Vec<Image>,
+}
+
+impl Manifest {
+    pub(crate) fn parse(json: &str) -> Result<ParsedManifest<'_>, serde_json::Error> {
+        ManifestSeed.deserialize(&mut serde_json::Deserializer::from_str(json))
+    }
+}
+
+pub(crate) struct ParsedManifest<'de> {
+    pub(crate) manifest: Manifest,
+    pub(crate) sections: Sections<'de>,
+}
+
+pub(crate) struct Sections<'de> {
+    spans: HashMap<String, &'de RawValue>,
+}
+
+impl<'de> Sections<'de> {
+    pub(crate) fn span(&self, name: &str) -> Option<&'de RawValue> {
+        self.spans.get(name).copied()
+    }
+}
+
+struct ManifestSeed;
+
+impl<'de> DeserializeSeed<'de> for ManifestSeed {
+    type Value = ParsedManifest<'de>;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_map(self)
+    }
+}
+
+impl<'de> Visitor<'de> for ManifestSeed {
+    type Value = ParsedManifest<'de>;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        formatter.write_str("a scene manifest object")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        let mut spans = HashMap::new();
+        let manifest = Manifest::deserialize(MapAccessDeserializer::new(CaptureMap { inner: map, key: None, spans: &mut spans }))?;
+        Ok(ParsedManifest { manifest, sections: Sections { spans } })
+    }
+}
+
+struct CaptureMap<'a, 'de, A> {
+    inner: A,
+    key: Option<String>,
+    spans: &'a mut HashMap<String, &'de RawValue>,
+}
+
+impl<'de, A: MapAccess<'de>> MapAccess<'de> for CaptureMap<'_, 'de, A> {
+    type Error = A::Error;
+
+    fn next_key_seed<K: DeserializeSeed<'de>>(&mut self, seed: K) -> Result<Option<K::Value>, A::Error> {
+        let Some(key) = self.inner.next_key::<String>()? else { return Ok(None) };
+        let value = seed.deserialize(key.as_str().into_deserializer())?;
+        self.key = Some(key);
+        Ok(Some(value))
+    }
+
+    fn next_value_seed<V: DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value, A::Error> {
+        let key = self.key.take().ok_or_else(|| A::Error::custom("manifest value without a key"))?;
+        if STREAMED_SECTIONS.contains(&key.as_str()) {
+            return self.inner.next_value_seed(seed);
+        }
+        let span: &'de RawValue = self.inner.next_value()?;
+        let value = seed.deserialize(&mut serde_json::Deserializer::from_str(span.get())).map_err(A::Error::custom)?;
+        self.spans.insert(key, span);
+        Ok(value)
+    }
+
+    fn size_hint(&self) -> Option<usize> {
+        self.inner.size_hint()
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -32,6 +122,8 @@ pub struct Node {
     pub children: Vec<usize>,
     pub visible: bool,
     pub datablock: Option<String>,
+    pub light: Option<String>,
+    pub camera: Option<String>,
     pub generator: Option<String>,
     pub effector: Option<String>,
     pub field: Option<String>,
@@ -52,12 +144,51 @@ impl Default for Node {
             children: Vec::new(),
             visible: true,
             datablock: None,
+            light: None,
+            camera: None,
             generator: None,
             effector: None,
             field: None,
             deformer: None,
         }
     }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Light {
+    pub id: String,
+    pub light_type: Option<String>,
+    pub color: Vec<f32>,
+    pub intensity: f32,
+    pub range: f32,
+    pub inner_cone_angle: f32,
+    pub outer_cone_angle: Option<f32>,
+    pub cast_shadows: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Camera {
+    pub id: String,
+    pub yfov: Option<f32>,
+    pub znear: Option<f32>,
+    pub zfar: Option<f32>,
+    pub aperture: Option<f32>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Texture {
+    pub source: Option<usize>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Image {
+    pub uri: Option<String>,
+    pub baked: Option<String>,
+    pub baked_astc: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -121,6 +252,7 @@ pub struct Primitive {
     pub material: Option<String>,
     pub attributes: Vec<Attribute>,
     pub indices: Option<Accessor>,
+    pub baked: Option<DataRef>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -135,6 +267,7 @@ pub struct Attribute {
 #[serde(default, rename_all = "camelCase")]
 pub struct Semantic {
     pub kind: String,
+    pub set: u32,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -150,6 +283,8 @@ pub struct Accessor {
 #[serde(default, rename_all = "camelCase")]
 pub struct DataRef {
     pub uri: String,
+    pub byte_offset: u32,
+    pub byte_length: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -611,6 +746,7 @@ pub struct CurvePoint {
 #[serde(default, rename_all = "camelCase")]
 pub struct SceneDef {
     pub state_machines: Vec<StateMachine>,
+    pub environments: Vec<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -723,6 +859,8 @@ pub struct BindingDef {
     pub kind: String,
     pub default: TypedValue,
     pub options: Vec<String>,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

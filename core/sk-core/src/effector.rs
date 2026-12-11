@@ -2,7 +2,8 @@ use crate::curl::{self, CurlCache};
 use crate::field::FieldStack;
 use crate::manifest::{Attract, Effector, EffectorParams, Plain, PushApart, Random, RandomNoise};
 use crate::math::{Mat4, Vec3, add, mul, mul_each, normalize, sub};
-use crate::noise::{Noise, fbm, hash01};
+use crate::noise::{fbm, hash01};
+use crate::parallel;
 use crate::scene::{Context, Instance};
 
 pub(crate) fn apply(
@@ -14,55 +15,130 @@ pub(crate) fn apply(
     lane: usize,
 ) {
     let fields = FieldStack::new(ctx, effector);
-    let weights: Vec<f32> = instances
-        .iter()
-        .map(|it| fields.weight(ctx.noise, ctx.time, cloner_world.transform_point(it.position), it.index))
-        .collect();
+    let EffectorCache { curl, random_key: cached_key, random: samples, weights } = cache;
+    weights.clear();
+    weights.extend(instances.iter().map(|it| fields.weight(ctx.noise, ctx.time, cloner_world.transform_point(it.position), it.index)));
     let to_cloner = cloner_world.inverse_affine();
     match &effector.params {
         EffectorParams::Plain(plain) => {
-            for (it, w) in instances.iter_mut().zip(weights) {
+            for (it, &w) in instances.iter_mut().zip(weights.iter()) {
                 transform(it, plain, w, [1.0; 3], [1.0; 3], 1.0);
             }
         }
         EffectorParams::Random(random) => {
             let mask = channel_mask(&random.plain);
             let key = random_key(&random.noise, mask);
-            let samples = &mut cache.random;
-            if cache.random_key != Some(key) || samples.len() != instances.len() {
+            if *cached_key != Some(key) || samples.len() != instances.len() {
                 samples.clear();
                 samples.resize(instances.len(), None);
-                cache.random_key = Some(key);
+                *cached_key = Some(key);
             }
-            for ((it, w), slot) in instances.iter_mut().zip(weights).zip(samples.iter_mut()) {
-                if random.plain.strength * w == 0.0 {
-                    continue;
-                }
-                let n = match *slot {
-                    Some((at, n)) if at == it.position => n,
-                    _ => {
-                        let n = RandomSample::at(ctx.noise, random, it.position, mask, lane);
-                        *slot = Some((it.position, n));
-                        n
-                    }
-                };
-                transform(it, &random.plain, w, n.position, n.rotation, n.scale);
+            let pass = RandomPass::new(ctx, random, mask, lane);
+            let evaluations = pass.count_misses(instances, weights, samples) * mask.count_ones() as usize * random.noise.octaves.max(1) as usize;
+            let workers = parallel::count_workers();
+            if workers < 2 || evaluations < PARALLEL_NOISE_EVALUATIONS {
+                pass.apply(instances, weights, samples);
+            } else {
+                let size = instances.len().div_ceil(workers * CHUNKS_PER_WORKER).max(1);
+                let chunks = instances.chunks_mut(size).zip(weights.chunks(size)).zip(samples.chunks_mut(size));
+                parallel::drain(workers, chunks, |((chunk, chunk_weights), chunk_samples)| pass.apply(chunk, chunk_weights, chunk_samples));
             }
         }
         EffectorParams::Attract(attract) => {
             let target = target_point(ctx, attract.target.as_deref(), attract.point, &to_cloner);
-            for (it, w) in instances.iter_mut().zip(weights) {
+            for (it, &w) in instances.iter_mut().zip(weights.iter()) {
                 attract_one(it, attract, target, w);
             }
         }
         EffectorParams::PushApart(push) => {
             let target = target_point(ctx, push.target.as_deref(), push.point, &to_cloner);
-            for (it, w) in instances.iter_mut().zip(weights) {
+            for (it, &w) in instances.iter_mut().zip(weights.iter()) {
                 push_one(it, push, target, w);
             }
         }
-        EffectorParams::Curl(params) => curl::apply(ctx, params, instances, &weights, &mut cache.curl),
+        EffectorParams::Curl(params) => curl::apply(ctx, params, instances, weights, curl),
         EffectorParams::Unsupported => {}
+    }
+}
+
+const PARALLEL_NOISE_EVALUATIONS: usize = 10_000;
+const CHUNKS_PER_WORKER: usize = 4;
+
+type RandomSlot = Option<(Vec3, RandomSample)>;
+
+struct RandomPass<'a, 'b> {
+    ctx: &'a Context<'b>,
+    random: &'a Random,
+    mask: u32,
+    inverse_scale: f32,
+    lane_shift: Vec3,
+    offsets: [Vec3; 7],
+}
+
+impl<'a, 'b> RandomPass<'a, 'b> {
+    fn new(ctx: &'a Context<'b>, random: &'a Random, mask: u32, lane: usize) -> Self {
+        let RandomFrame { inverse_scale, lane_shift, offsets } = compute_random_frame(random, lane);
+        Self { ctx, random, mask, inverse_scale, lane_shift, offsets }
+    }
+
+    fn count_misses(&self, instances: &[Instance], weights: &[f32], samples: &[RandomSlot]) -> usize {
+        let strength = self.random.plain.strength;
+        instances
+            .iter()
+            .zip(weights)
+            .zip(samples)
+            .filter(|((it, w), slot)| strength * **w != 0.0 && !matches!(slot, Some((at, _)) if *at == it.position))
+            .count()
+    }
+
+    fn sample(&self, position: Vec3) -> RandomSample {
+        let octaves = self.random.noise.octaves;
+        let base = add(mul(position, self.inverse_scale), self.lane_shift);
+        let channel = |k: usize| {
+            if self.mask & (1 << k) == 0 {
+                return 0.0;
+            }
+            fbm(self.ctx.noise, add(base, self.offsets[k]), octaves, 2.0, 0.5)
+        };
+        RandomSample {
+            position: [channel(0), channel(1), channel(2)],
+            rotation: [channel(3), channel(4), channel(5)],
+            scale: channel(6),
+        }
+    }
+
+    fn apply(&self, instances: &mut [Instance], weights: &[f32], samples: &mut [RandomSlot]) {
+        for ((it, &w), slot) in instances.iter_mut().zip(weights).zip(samples.iter_mut()) {
+            if self.random.plain.strength * w == 0.0 {
+                continue;
+            }
+            let n = match *slot {
+                Some((at, n)) if at == it.position => n,
+                _ => {
+                    let n = self.sample(it.position);
+                    *slot = Some((it.position, n));
+                    n
+                }
+            };
+            transform(it, &self.random.plain, w, n.position, n.rotation, n.scale);
+        }
+    }
+}
+
+pub(crate) struct RandomFrame {
+    pub inverse_scale: f32,
+    pub lane_shift: Vec3,
+    pub offsets: [Vec3; 7],
+}
+
+pub(crate) fn compute_random_frame(random: &Random, lane: usize) -> RandomFrame {
+    let cfg = &random.noise;
+    let (s, c) = (std::f32::consts::TAU * 2.0 * cfg.evolution).sin_cos();
+    let evolution = [0.0, EVOLUTION_RADIUS * (c - 1.0), EVOLUTION_RADIUS * s];
+    RandomFrame {
+        inverse_scale: 1.0 / cfg.scale.max(1e-6),
+        lane_shift: mul(LANE_OFFSET, lane as f32),
+        offsets: CHANNEL_OFFSETS.map(|offset| add(offset, evolution)),
     }
 }
 
@@ -73,11 +149,12 @@ fn transform(it: &mut Instance, plain: &Plain, w: f32, np: Vec3, nr: Vec3, ns: f
     it.scale = mul(it.scale, (1.0 + plain.scale * ns * k).max(0.0));
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct EffectorCache {
-    curl: Option<CurlCache>,
+    pub curl: Option<CurlCache>,
     random_key: Option<[u32; 4]>,
-    random: Vec<Option<(Vec3, RandomSample)>>,
+    random: Vec<RandomSlot>,
+    weights: Vec<f32>,
 }
 
 fn channel_mask(plain: &Plain) -> u32 {
@@ -114,28 +191,7 @@ const CHANNEL_OFFSETS: [Vec3; 7] = [
     [102.0, 186.0, 0.5],
 ];
 
-impl RandomSample {
-    fn at(noise: &dyn Noise, random: &Random, position: Vec3, mask: u32, lane: usize) -> Self {
-        let cfg = &random.noise;
-        let base = add(mul(position, 1.0 / cfg.scale.max(1e-6)), mul(LANE_OFFSET, lane as f32));
-        let (s, c) = (std::f32::consts::TAU * 2.0 * cfg.evolution).sin_cos();
-        let evolution = [0.0, EVOLUTION_RADIUS * (c - 1.0), EVOLUTION_RADIUS * s];
-        let channel = |k: usize| {
-            if mask & (1 << k) == 0 {
-                return 0.0;
-            }
-            let o = add(CHANNEL_OFFSETS[k], evolution);
-            fbm(noise, add(base, o), cfg.octaves, 2.0, 0.5)
-        };
-        Self {
-            position: [channel(0), channel(1), channel(2)],
-            rotation: [channel(3), channel(4), channel(5)],
-            scale: channel(6),
-        }
-    }
-}
-
-fn target_point(ctx: &Context, target: Option<&str>, point: Vec3, to_cloner: &Mat4) -> Vec3 {
+pub(crate) fn target_point(ctx: &Context, target: Option<&str>, point: Vec3, to_cloner: &Mat4) -> Vec3 {
     target
         .and_then(|uid| ctx.node_index(uid))
         .map(|node| to_cloner.transform_point(ctx.worlds[node].translation()))

@@ -156,7 +156,7 @@ fn probe(manifest: &Path, spec: &str, out: &Path) -> Result<(), String> {
                     let mut modules = Map::new();
                     for m in &g.modules {
                         let transforms: Vec<f32> = m.transforms.iter().flatten().copied().collect();
-                        let colors: Vec<f32> = m.colors.iter().flatten().copied().collect();
+                        let colors: Vec<f32> = m.select_colors().flatten().collect();
                         modules.insert(m.symbol.clone(), json!({"m": transforms, "c": colors}));
                     }
                     instances.insert(g.id.clone(), Json::Object(modules));
@@ -164,7 +164,7 @@ fn probe(manifest: &Path, spec: &str, out: &Path) -> Result<(), String> {
             }
             let bindings: Map<String, Json> = scene.bindings().iter().map(|(k, v)| (k.clone(), value_json(v))).collect();
             let states: Vec<String> = scene.layer_states().into_iter().map(|(_, s)| s).collect();
-            let props: Map<String, Json> = scene.properties().iter().map(|(k, v)| (k.clone(), value_json(v))).collect();
+            let props: Map<String, Json> = scene.properties().iter().map(|entry| (entry.pointer.clone(), value_json(&entry.value))).collect();
             let mut sample = json!({"t": at, "tick": rec.tick_index - 1, "worlds": worlds, "instances": instances, "bindings": bindings,
                 "states": states, "props": props});
             if lsys_level > 0 {

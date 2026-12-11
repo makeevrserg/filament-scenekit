@@ -8,6 +8,23 @@ pub struct MeshBuffers {
     pub indices: Vec<u32>,
 }
 
+impl MeshBuffers {
+    pub fn flip_v(&mut self) {
+        let (pairs, _) = self.uvs.as_chunks_mut::<2>();
+        for [_, v] in pairs {
+            *v = 1.0 - *v;
+        }
+    }
+
+    pub fn compute_bounds(&self) -> [f32; 6] {
+        let initial = [f32::MAX, f32::MAX, f32::MAX, -f32::MAX, -f32::MAX, -f32::MAX];
+        let (points, _) = self.positions.as_chunks::<3>();
+        points.iter().fold(initial, |[min_x, min_y, min_z, max_x, max_y, max_z], [x, y, z]| {
+            [min_x.min(*x), min_y.min(*y), min_z.min(*z), max_x.max(*x), max_y.max(*y), max_z.max(*z)]
+        })
+    }
+}
+
 pub fn sphere(radius: f32, longitude_segments: u32, latitude_segments: u32) -> MeshBuffers {
     let lon = longitude_segments.max(3);
     let lat = latitude_segments.max(2);
@@ -77,6 +94,16 @@ pub fn plane(size: [f32; 2], segments: [u32; 2], orientation: &str) -> MeshBuffe
         }
     }
     mesh
+}
+
+pub(crate) fn find_plane_size_axis(orientation: &str, index: usize) -> Option<usize> {
+    let (u_axis, v_axis, _) = basis(orientation);
+    let direction = match index {
+        0 => u_axis,
+        1 => v_axis,
+        _ => return None,
+    };
+    direction.iter().position(|component| *component != 0.0)
 }
 
 fn basis(orientation: &str) -> ([f32; 3], [f32; 3], [f32; 3]) {

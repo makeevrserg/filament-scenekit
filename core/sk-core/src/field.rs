@@ -38,7 +38,7 @@ impl<'a> FieldStack<'a> {
         Self { layers, clamp: effector.clamp_fields }
     }
 
-    pub(crate) fn weight(&self, noise: &dyn Noise, time: f64, world: Vec3, index: usize) -> f32 {
+    pub(crate) fn weight(&self, noise: &impl Noise, time: f64, world: Vec3, index: usize) -> f32 {
         if self.layers.is_empty() {
             return 1.0;
         }
@@ -62,7 +62,7 @@ impl<'a> FieldStack<'a> {
     }
 }
 
-fn value(field: &Field, noise: &dyn Noise, time: f64, p: Vec3, index: usize) -> Option<f32> {
+fn value(field: &Field, noise: &impl Noise, time: f64, p: Vec3, index: usize) -> Option<f32> {
     let raw = match &field.shape {
         Shape::Sphere(sphere) => {
             let d = length(p) / sphere.radius.max(1e-6);
@@ -105,7 +105,7 @@ fn remap(remap: &Remap, v: f32) -> f32 {
     out * remap.multiplier
 }
 
-fn random_value(random: &RandomShape, noise: &dyn Noise, time: f64, p: Vec3, index: usize) -> f32 {
+fn random_value(random: &RandomShape, noise: &impl Noise, time: f64, p: Vec3, index: usize) -> f32 {
     let t = match random.drive {
         Drive::Auto => {
             let t = time as f32 * random.animation_speed * random.time_scale;
@@ -126,7 +126,7 @@ fn random_value(random: &RandomShape, noise: &dyn Noise, time: f64, p: Vec3, ind
     }
 }
 
-fn layered(noise: &dyn Noise, p: Vec3, octaves: u32, lacunarity: f32, gain: f32) -> f32 {
+fn layered(noise: &impl Noise, p: Vec3, octaves: u32, lacunarity: f32, gain: f32) -> f32 {
     let (mut sum, mut norm, mut amplitude, mut frequency) = (0.0, 0.0, 1.0, 1.0);
     for octave in 0..octaves.max(1) {
         let shift = octave as f32 * 0.37;

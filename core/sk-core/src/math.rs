@@ -63,6 +63,9 @@ impl Quat {
     }
 
     pub fn from_euler_xyz_degrees(degrees: Vec3) -> Self {
+        if degrees.map(f32::to_bits) == [0; 3] {
+            return Self::IDENTITY;
+        }
         let x = Self::from_axis_angle([1.0, 0.0, 0.0], degrees[0].to_radians());
         let y = Self::from_axis_angle([0.0, 1.0, 0.0], degrees[1].to_radians());
         let z = Self::from_axis_angle([0.0, 0.0, 1.0], degrees[2].to_radians());
@@ -139,8 +142,8 @@ impl Mat4 {
     pub fn mul(&self, o: &Mat4) -> Mat4 {
         let (a, b) = (&self.0, &o.0);
         Mat4(std::array::from_fn(|i| {
-            let (col, row) = (i / 4, i % 4);
-            (0..4).map(|k| a[k * 4 + row] * b[col * 4 + k]).sum()
+            let (col, row) = (i / 4 * 4, i % 4);
+            a[row] * b[col] + a[4 + row] * b[col + 1] + a[8 + row] * b[col + 2] + a[12 + row] * b[col + 3]
         }))
     }
 

@@ -1,0 +1,335 @@
+syntax = "proto3";
+
+package sceneapi.v1;
+
+message SceneDescription {
+  repeated NodeDesc nodes = 1;
+  repeated DatablockDesc datablocks = 2;
+  repeated LightDesc lights = 3;
+  repeated CameraDesc cameras = 4;
+  optional uint32 camera_node = 5;
+  ViewDesc view = 6;
+  EnvironmentDesc environment = 7;
+  repeated BindingDesc bindings = 8;
+  repeated string texture_uris = 9;
+  repeated LSystemDesc lsystems = 10;
+  // Pointer of each animated property; Property.index in a Frame is a position in this list.
+  repeated string property_pointers = 11;
+  // Pre-decoded KTX2 file of each entry in texture_uris; empty when the scene ships only the encoded image.
+  repeated string baked_texture_uris = 12;
+  // ASTC 4x4 KTX2 file with a full mip chain of each entry in texture_uris; empty when the scene ships no ASTC variant.
+  repeated string baked_astc_texture_uris = 13;
+}
+
+enum NodeKind {
+  NODE_KIND_OTHER = 0;
+  NODE_KIND_MESH = 1;
+  NODE_KIND_LIGHT = 2;
+  NODE_KIND_CAMERA = 3;
+}
+
+message NodeDesc {
+  string uid = 1;
+  NodeKind kind = 2;
+  string name = 3;
+  optional uint32 datablock = 4;
+  optional uint32 light = 5;
+  optional uint32 camera = 6;
+  bool cloner_source = 7;
+}
+
+message DatablockDesc {
+  string uid = 1;
+  string name = 2;
+  oneof source {
+    ProceduralDesc procedural = 3;
+    PrimitivesDesc primitives = 4;
+  }
+}
+
+message ProceduralDesc {
+  oneof shape {
+    SphereDesc sphere = 1;
+    PlaneDesc plane = 2;
+  }
+  optional string material = 3;
+}
+
+message SphereDesc {
+  float radius = 1;
+  uint32 segments = 2;
+}
+
+message PlaneDesc {
+  float width = 1;
+  float depth = 2;
+  uint32 segments_x = 3;
+  uint32 segments_y = 4;
+  string orientation = 5;
+}
+
+message PrimitivesDesc {
+  repeated PrimitiveDesc primitives = 1;
+}
+
+enum IndexType {
+  INDEX_TYPE_U32 = 0;
+  INDEX_TYPE_U16 = 1;
+}
+
+message PrimitiveDesc {
+  optional string material = 1;
+  Slice positions = 2;
+  Slice normals = 3;
+  Slice uvs = 4;
+  Slice colors = 5;
+  Slice tangents = 6;
+  Slice indices = 7;
+  IndexType index_type = 8;
+  // GPU-ready vertex and index buffers written by sk-pack; when set, the other slices are not read.
+  Slice baked = 9;
+}
+
+message Slice {
+  string uri = 1;
+  uint32 offset = 2;
+  uint32 length = 3;
+}
+
+enum LightType {
+  LIGHT_TYPE_POINT = 0;
+  LIGHT_TYPE_SPOT = 1;
+  LIGHT_TYPE_DIRECTIONAL = 2;
+}
+
+message Rgb {
+  float r = 1;
+  float g = 2;
+  float b = 3;
+}
+
+message LightDesc {
+  string id = 1;
+  LightType light_type = 2;
+  Rgb color = 3;
+  float intensity = 4;
+  float range = 5;
+  float inner_cone = 6;
+  float outer_cone = 7;
+  bool cast_shadows = 8;
+}
+
+message CameraDesc {
+  float yfov = 1;
+  float near = 2;
+  float far = 3;
+  float aperture = 4;
+  string id = 5;
+}
+
+message EnvironmentDesc {
+  Rgb clear_color = 1;
+  repeated IblDesc ibl = 2;
+}
+
+message IblDesc {
+  string uid = 1;
+  bool lights = 2;
+  bool visible = 3;
+  float intensity = 4;
+}
+
+message BindingDesc {
+  string name = 1;
+  oneof kind {
+    NumberBinding number = 2;
+    FlagBinding flag = 3;
+    TriggerBinding trigger = 4;
+    ChoiceBinding choice = 5;
+  }
+}
+
+message NumberBinding {
+  double initial = 1;
+  double min = 2;
+  double max = 3;
+}
+
+message FlagBinding {
+  bool initial = 1;
+}
+
+message TriggerBinding {}
+
+message ChoiceBinding {
+  string initial = 1;
+  repeated string options = 2;
+}
+
+message LSystemDesc {
+  string id = 1;
+  optional string trunk_material = 2;
+  repeated string pen_materials = 3;
+}
+
+enum QualityLevel {
+  QUALITY_LEVEL_LOW = 0;
+  QUALITY_LEVEL_MEDIUM = 1;
+  QUALITY_LEVEL_HIGH = 2;
+  QUALITY_LEVEL_ULTRA = 3;
+}
+
+enum DepthOfFieldFilter {
+  DEPTH_OF_FIELD_FILTER_MEDIAN = 0;
+  DEPTH_OF_FIELD_FILTER_NONE = 1;
+}
+
+enum AntiAliasing {
+  ANTI_ALIASING_FXAA = 0;
+  ANTI_ALIASING_NONE = 1;
+}
+
+enum Dithering {
+  DITHERING_TEMPORAL = 0;
+  DITHERING_NONE = 1;
+}
+
+enum ShadowType {
+  SHADOW_TYPE_PCF = 0;
+  SHADOW_TYPE_VSM = 1;
+  SHADOW_TYPE_DPCF = 2;
+  SHADOW_TYPE_PCSS = 3;
+  SHADOW_TYPE_PCFD = 4;
+}
+
+enum ToneMapperOperator {
+  TONE_MAPPER_OPERATOR_ACES = 0;
+  TONE_MAPPER_OPERATOR_ACES_LEGACY = 1;
+  TONE_MAPPER_OPERATOR_FILMIC = 2;
+  TONE_MAPPER_OPERATOR_LINEAR = 3;
+  TONE_MAPPER_OPERATOR_PBR_NEUTRAL = 4;
+  TONE_MAPPER_OPERATOR_AGX = 5;
+  TONE_MAPPER_OPERATOR_GENERIC = 6;
+}
+
+message ViewDesc {
+  BloomDesc bloom = 1;
+  FogDesc fog = 2;
+  VignetteDesc vignette = 3;
+  SsaoDesc ssao = 4;
+  DepthOfFieldDesc depth_of_field = 5;
+  ScreenSpaceReflectionsDesc screen_space_reflections = 6;
+  DynamicResolutionDesc dynamic_resolution = 7;
+  VsmShadowDesc vsm_shadow = 8;
+  SoftShadowDesc soft_shadow = 9;
+  MsaaDesc msaa = 10;
+  TaaDesc taa = 11;
+  AntiAliasing anti_aliasing = 12;
+  Dithering dithering = 13;
+  bool post_processing = 14;
+  bool shadowing_enabled = 15;
+  ShadowType shadow_type = 16;
+  ToneMappingDesc tone_mapping = 17;
+}
+
+message BloomDesc {
+  bool enabled = 1;
+  optional float strength = 2;
+  optional int32 resolution = 3;
+  optional int32 levels = 4;
+  optional bool threshold = 5;
+  optional float highlight = 6;
+  QualityLevel quality = 7;
+  bool lens_flare = 8;
+}
+
+message FogDesc {
+  bool enabled = 1;
+  optional float distance = 2;
+  optional float maximum_opacity = 3;
+  optional float height = 4;
+  optional float height_falloff = 5;
+  optional float density = 6;
+  Rgb color = 7;
+  bool fog_color_from_ibl = 8;
+}
+
+message VignetteDesc {
+  bool enabled = 1;
+  optional float mid_point = 2;
+  optional float roundness = 3;
+  optional float feather = 4;
+  Rgb color = 5;
+}
+
+message SsaoDesc {
+  bool enabled = 1;
+  optional float radius = 2;
+  optional float power = 3;
+  optional float bias = 4;
+  optional float intensity = 5;
+  optional float resolution = 6;
+  QualityLevel quality = 7;
+}
+
+message DepthOfFieldDesc {
+  bool enabled = 1;
+  optional float coc_scale = 2;
+  optional float coc_aspect_ratio = 3;
+  optional float max_aperture_diameter = 4;
+  optional bool native_resolution = 5;
+  DepthOfFieldFilter filter = 6;
+  int32 max_foreground_coc = 7;
+  int32 max_background_coc = 8;
+  int32 foreground_ring_count = 9;
+  int32 background_ring_count = 10;
+  int32 fast_gather_ring_count = 11;
+}
+
+message ScreenSpaceReflectionsDesc {
+  bool enabled = 1;
+  optional float thickness = 2;
+  optional float bias = 3;
+  optional float max_distance = 4;
+  optional float stride = 5;
+}
+
+message DynamicResolutionDesc {
+  bool enabled = 1;
+  optional float min_scale = 2;
+  optional float max_scale = 3;
+  QualityLevel quality = 4;
+}
+
+message VsmShadowDesc {
+  optional int32 anisotropy = 1;
+  optional bool mipmapping = 2;
+  optional int32 msaa_samples = 3;
+  optional bool high_precision = 4;
+  optional float min_variance_scale = 5;
+  optional float light_bleed_reduction = 6;
+}
+
+message SoftShadowDesc {
+  optional float penumbra_scale = 1;
+  optional float penumbra_ratio_scale = 2;
+}
+
+message MsaaDesc {
+  bool enabled = 1;
+  optional int32 sample_count = 2;
+}
+
+message TaaDesc {
+  bool enabled = 1;
+  optional float feedback = 2;
+  optional float filter_width = 3;
+  optional float sharpness = 4;
+}
+
+message ToneMappingDesc {
+  ToneMapperOperator tone_mapper = 1;
+  float exposure = 2;
+  bool luminance_scaling = 3;
+  bool gamut_mapping = 4;
+}

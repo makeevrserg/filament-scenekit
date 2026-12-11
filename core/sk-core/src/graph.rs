@@ -7,6 +7,7 @@ use crate::expr::{self, Expr};
 use crate::timeline::Channels;
 use crate::value::Value;
 
+#[derive(Clone)]
 pub(crate) struct Graph {
     nodes: Vec<GNode>,
     state: Vec<NodeState>,
@@ -14,6 +15,7 @@ pub(crate) struct Graph {
     visiting: Vec<bool>,
 }
 
+#[derive(Clone)]
 struct GNode {
     kind: String,
     consts: Map<String, Json>,

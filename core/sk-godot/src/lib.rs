@@ -1,7 +1,8 @@
 use godot::prelude::*;
 use sk_api::Session;
 use sk_api::v1::command::Action;
-use sk_api::v1::{Command, Fire, Frame, ModuleFrame, Reset, SetBool, SetNumber, SetText, Span, property};
+use sk_api::v1::{Command, Fire, Frame, ModuleFrame, Reset, SetBool, SetNumber, SetText, Span};
+use sk_core::GeneratorOutput;
 use sk_core::{Value, procedural};
 
 #[allow(unsafe_code, reason = "gdext requires the entry point trait to be implemented as unsafe; there is no safe form")]
@@ -19,7 +20,6 @@ mod entry {
 struct SkCore {
     session: Option<Session>,
     frame: Option<Frame>,
-    data: Vec<u8>,
     events: Vec<String>,
 }
 
@@ -33,15 +33,6 @@ fn value_variant(value: &Value) -> Variant {
         Value::Bool(b) => b.to_variant(),
         Value::Text(s) => GString::from(s.as_str()).to_variant(),
         Value::Vector(v) => PackedFloat32Array::from(v.iter().map(|x| *x as f32).collect::<Vec<f32>>()).to_variant(),
-    }
-}
-
-fn property_variant(value: &property::Value) -> Variant {
-    match value {
-        property::Value::Number(n) => n.to_variant(),
-        property::Value::Flag(b) => b.to_variant(),
-        property::Value::Text(s) => GString::from(s.as_str()).to_variant(),
-        property::Value::Vector(v) => PackedFloat32Array::from(v.components.iter().map(|x| *x as f32).collect::<Vec<f32>>()).to_variant(),
     }
 }
 
@@ -79,18 +70,20 @@ fn mesh_dict(mesh: procedural::MeshBuffers) -> VarDictionary {
 impl SkCore {
     fn current(&mut self) -> Option<(&Frame, &[u8])> {
         if self.frame.is_none() {
-            let mut frame = self.session.as_mut()?.frame(true, &mut self.data);
+            let mut frame = self.session.as_mut()?.update_frame(true).frame.clone();
             self.events.extend(frame.events.drain(..).map(|event| event.name));
             self.frame = Some(frame);
         }
-        Some((self.frame.as_ref()?, self.data.as_slice()))
+        Some((self.frame.as_ref()?, self.session.as_ref()?.frame_data()))
     }
 
     fn module(&mut self, generator_id: &GString, symbol: &GString) -> Option<(&ModuleFrame, &[u8])> {
         let (generator_id, symbol) = (generator_id.to_string(), symbol.to_string());
+        let generators = self.session.as_ref()?.scene().generators();
+        let generator = generators.iter().position(|g| g.id == generator_id)?;
+        let module = generators[generator].modules.iter().position(|m| m.symbol == symbol)?;
         let (frame, data) = self.current()?;
-        let module = frame.generators.iter().find(|g| g.id == generator_id)?.modules.iter().find(|m| m.symbol == symbol)?;
-        Some((module, data))
+        Some((frame.generators.get(generator)?.modules.get(module)?, data))
     }
 
     fn apply(&mut self, action: Action, method: &str) -> bool {
@@ -181,14 +174,15 @@ impl SkCore {
     #[func]
     fn generators(&mut self) -> VarArray {
         let mut out = VarArray::new();
-        let Some((frame, _)) = self.current() else { return out };
-        for g in &frame.generators {
+        let Some(session) = self.session.as_ref() else { return out };
+        let generators: &[GeneratorOutput] = session.scene().generators();
+        for g in generators {
             let mut modules = VarArray::new();
             for m in &g.modules {
                 let mut entry = VarDictionary::new();
                 put(&mut entry, "symbol", GString::from(m.symbol.as_str()));
                 put(&mut entry, "datablock", GString::from(m.datablock.as_str()));
-                put(&mut entry, "count", i64::from(m.count));
+                put(&mut entry, "count", m.transforms.len() as i64);
                 modules.push(&entry.to_variant());
             }
             let mut entry = VarDictionary::new();
@@ -286,22 +280,20 @@ impl SkCore {
     #[func]
     fn layer_states(&mut self) -> VarDictionary {
         let mut out = VarDictionary::new();
-        if let Some((frame, _)) = self.current() {
-            for state in &frame.layer_states {
-                put(&mut out, &state.layer, GString::from(state.state.as_str()));
+        if let Some(session) = self.session.as_ref() {
+            for state in session.scene().current_layer_states() {
+                put(&mut out, state.layer, GString::from(state.state));
             }
         }
         out
     }
 
     #[func]
-    fn properties(&mut self) -> VarDictionary {
+    fn properties(&self) -> VarDictionary {
         let mut out = VarDictionary::new();
-        if let Some((frame, _)) = self.current() {
-            for p in &frame.properties {
-                if let Some(value) = p.value.as_ref() {
-                    put(&mut out, &p.pointer, property_variant(value));
-                }
+        if let Some(session) = self.session.as_ref() {
+            for property in session.scene().property_refs() {
+                put(&mut out, property.pointer, value_variant(property.value));
             }
         }
         out

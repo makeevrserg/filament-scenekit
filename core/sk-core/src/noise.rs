@@ -4,6 +4,7 @@ pub trait Noise: Send + Sync {
     fn noise3(&self, p: Vec3) -> f32;
 }
 
+#[derive(Clone)]
 pub struct Perlin {
     perm: [u8; 512],
 }
@@ -34,6 +35,12 @@ impl Perlin {
             }
         }
         Self { perm: std::array::from_fn(|i| table[i & 255]) }
+    }
+}
+
+impl Perlin {
+    pub fn permutation(&self) -> &[u8; 512] {
+        &self.perm
     }
 }
 
@@ -77,7 +84,7 @@ impl Noise for Perlin {
     }
 }
 
-pub fn fbm(noise: &dyn Noise, p: Vec3, octaves: u32, lacunarity: f32, gain: f32) -> f32 {
+pub fn fbm(noise: &(impl Noise + ?Sized), p: Vec3, octaves: u32, lacunarity: f32, gain: f32) -> f32 {
     let (mut sum, mut norm, mut amplitude, mut frequency) = (0.0, 0.0, 1.0, 1.0);
     for _ in 0..octaves.max(1) {
         sum += amplitude * noise.noise3([p[0] * frequency, p[1] * frequency, p[2] * frequency]);

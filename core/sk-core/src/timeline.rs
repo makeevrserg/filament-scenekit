@@ -1,8 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::Value as Json;
 
-use crate::manifest::{Distribution, EffectorParams, Keyframe, Manifest, Shape, Timeline};
+use crate::manifest::{Distribution, EffectorParams, Keyframe, Manifest, Sections, Shape, Timeline};
 use crate::math::{Quat, Vec3};
 use crate::value::Value;
 
@@ -73,45 +73,57 @@ impl Curve {
         }
         let u = (t - a.time) / span;
         if a.interp == Interp::Linear {
-            return vector(&a.value.iter().zip(&b.value).map(|(x, y)| x + (y - x) * u).collect::<Vec<_>>());
+            return match (a.value.as_slice(), b.value.as_slice()) {
+                ([x], [y, ..]) => Value::Number(x + (y - x) * u),
+                _ => vector(&a.value.iter().zip(&b.value).map(|(x, y)| x + (y - x) * u).collect::<Vec<_>>()),
+            };
         }
-        let (out_dt, out_dv) = self.handle(at - 1, true, span);
-        let (in_dt, in_dv) = self.handle(at, false, span);
+        let out_dt = self.compute_handle_dt(at - 1, true, span);
+        let in_dt = self.compute_handle_dt(at, false, span);
         let x1 = out_dt / span;
         let x2 = 1.0 + in_dt / span;
         let s = solve_bezier_x(x1, x2, u);
         let w = [(1.0 - s).powi(3), 3.0 * (1.0 - s).powi(2) * s, 3.0 * (1.0 - s) * s * s, s.powi(3)];
-        let out: Vec<f64> = (0..a.value.len())
-            .map(|c| {
-                let (p0, p3) = (a.value[c], b.value.get(c).copied().unwrap_or(a.value[c]));
-                let p1 = p0 + out_dv.get(c).copied().unwrap_or(0.0);
-                let p2 = p3 + in_dv.get(c).copied().unwrap_or(0.0);
-                w[0] * p0 + w[1] * p1 + w[2] * p2 + w[3] * p3
-            })
-            .collect();
-        vector(&out)
+        let component = |c: usize| {
+            let (p0, p3) = (a.value[c], b.value.get(c).copied().unwrap_or(a.value[c]));
+            let p1 = p0 + self.compute_handle_dv(at - 1, true, out_dt, c);
+            let p2 = p3 + self.compute_handle_dv(at, false, in_dt, c);
+            w[0] * p0 + w[1] * p1 + w[2] * p2 + w[3] * p3
+        };
+        if a.value.len() == 1 {
+            return Value::Number(component(0));
+        }
+        vector(&(0..a.value.len()).map(component).collect::<Vec<f64>>())
     }
 
-    fn handle(&self, i: usize, outgoing: bool, span: f64) -> (f64, Vec<f64>) {
+    fn compute_handle_dt(&self, i: usize, outgoing: bool, span: f64) -> f64 {
         let key = &self.keys[i];
-        let picked = if outgoing { key.tangent_out.clone() } else { key.tangent_in.clone() };
+        let picked = if outgoing { &key.tangent_out } else { &key.tangent_in };
         let sign = if outgoing { 1.0 } else { -1.0 };
-        let (dt, dv) = picked.unwrap_or_else(|| {
-            let slope = self.auto_slope(i);
-            let dt = sign * span / 3.0;
-            (dt, slope.iter().map(|s| s * dt).collect())
-        });
-        (dt.clamp(-span, span), dv)
+        let dt = picked.as_ref().map_or(sign * span / 3.0, |(dt, _)| *dt);
+        dt.clamp(-span, span)
     }
 
-    fn auto_slope(&self, i: usize) -> Vec<f64> {
+    fn compute_handle_dv(&self, i: usize, outgoing: bool, dt: f64, component: usize) -> f64 {
+        let key = &self.keys[i];
+        let picked = if outgoing { &key.tangent_out } else { &key.tangent_in };
+        match picked {
+            Some((_, dv)) => dv.get(component).copied().unwrap_or(0.0),
+            None => self.compute_auto_slope(i, component) * dt,
+        }
+    }
+
+    fn compute_auto_slope(&self, i: usize, component: usize) -> f64 {
         let keys = &self.keys;
         if i == 0 || i + 1 >= keys.len() {
-            return vec![0.0; keys[i].value.len()];
+            return 0.0;
         }
         let (p, n) = (&keys[i - 1], &keys[i + 1]);
         let span = n.time - p.time;
-        p.value.iter().zip(&n.value).map(|(a, b)| if span > 0.0 { (b - a) / span } else { 0.0 }).collect()
+        match (p.value.get(component), n.value.get(component)) {
+            (Some(a), Some(b)) if span > 0.0 => (b - a) / span,
+            _ => 0.0,
+        }
     }
 }
 
@@ -222,7 +234,29 @@ fn normalize(target: &str, property: &str) -> String {
     }
 }
 
-pub(crate) fn base_value(manifest: &Manifest, raw: &Json, target: &str, path: &str) -> Option<Value> {
+#[derive(Default)]
+pub(crate) struct RawSections {
+    sections: HashMap<String, Json>,
+}
+
+impl RawSections {
+    pub(crate) fn from_spans(spans: &Sections, channels: &Channels) -> Result<Self, serde_json::Error> {
+        let wanted: HashSet<&str> = channels.keys.iter().filter_map(|(target, _)| target.trim_start_matches('/').split('/').next()).collect();
+        let mut sections = HashMap::new();
+        for name in wanted {
+            if let Some(span) = spans.span(name) {
+                sections.insert(name.to_string(), serde_json::from_str(span.get())?);
+            }
+        }
+        Ok(Self { sections })
+    }
+
+    fn find_section(&self, key: &str) -> Option<&Json> {
+        self.sections.get(key)
+    }
+}
+
+pub(crate) fn base_value(manifest: &Manifest, raw: &RawSections, target: &str, path: &str) -> Option<Value> {
     let mut segments = target.trim_start_matches('/').splitn(2, '/');
     let kind = segments.next()?;
     let id = segments.next().unwrap_or("");
@@ -245,7 +279,7 @@ pub(crate) fn base_value(manifest: &Manifest, raw: &Json, target: &str, path: &s
         });
     }
     if kind == "render_settings" {
-        let mut node = raw.get("renderSettings")?;
+        let mut node = &manifest.render_settings;
         let joined = if id.is_empty() { path.to_string() } else { format!("{id}/{path}") };
         for part in joined.split('/').filter(|p| !p.is_empty()) {
             node = node.get(camel(part).as_str()).or_else(|| node.get(part))?;
@@ -253,7 +287,7 @@ pub(crate) fn base_value(manifest: &Manifest, raw: &Json, target: &str, path: &s
         return Value::from_json(node);
     }
     let key = if kind == "datablocks" { "uid" } else { "id" };
-    let entry = raw.get(kind)?.as_array()?.iter().find(|e| e.get(key).and_then(Json::as_str) == Some(id))?;
+    let entry = raw.find_section(kind)?.as_array()?.iter().find(|e| e.get(key).and_then(Json::as_str) == Some(id))?;
     let mut node = entry;
     for part in path.split('/').filter(|p| !p.is_empty()) {
         node = match node {
