@@ -1,22 +1,22 @@
 import SwiftUI
 
+/// A SwiftUI view that renders a ``SceneKitScene`` with Filament.
 public struct SceneKitSceneView: View {
-    @Environment(\.scenePhase) private var phase
-    @State private var appeared = false
-    @State private var inViewport = true
+    private static let visibilityThreshold: Double = 0.001
+
+    @Environment(\.scenePhase)
+    private var phase: ScenePhase
+    @State private var appeared: Bool = false
+    @State private var inViewport: Bool = true
     private let scene: SceneKitScene?
     private let isVisible: Bool
 
-    public init(scene: SceneKitScene?, isVisible: Bool = true) {
-        self.scene = scene
-        self.isVisible = isVisible
-    }
-
     public var body: some View {
-        let surface = SceneSurface(scene: scene, visible: appeared && isVisible && inViewport && phase != .background)
+        let visible: Bool = appeared && isVisible && inViewport && phase != .background
+        let surface: SceneSurface = .init(scene: scene, visible: visible)
         Group {
             if #available(iOS 18, macOS 15, *) {
-                surface.onScrollVisibilityChange(threshold: 0.001) { inViewport = $0 }
+                surface.onScrollVisibilityChange(threshold: Self.visibilityThreshold) { inViewport = $0 }
             } else {
                 surface
             }
@@ -24,32 +24,10 @@ public struct SceneKitSceneView: View {
         .onAppear { appeared = true }
         .onDisappear { appeared = false }
     }
-}
 
-#if os(macOS)
-private struct SceneSurface: NSViewRepresentable {
-    let scene: SceneKitScene?
-
-    let visible: Bool
-
-    func makeNSView(context: Context) -> SceneKitMetalView { SceneKitMetalView() }
-
-    func updateNSView(_ view: SceneKitMetalView, context: Context) {
-        view.isRenderVisible = visible
-        view.scene = scene
+    /// Creates a view that shows `scene`, or an empty surface when it is `nil`.
+    public init(scene: SceneKitScene?, isVisible: Bool = true) {
+        self.scene = scene
+        self.isVisible = isVisible
     }
 }
-#else
-private struct SceneSurface: UIViewRepresentable {
-    let scene: SceneKitScene?
-
-    let visible: Bool
-
-    func makeUIView(context: Context) -> SceneKitMetalView { SceneKitMetalView() }
-
-    func updateUIView(_ view: SceneKitMetalView, context: Context) {
-        view.isRenderVisible = visible
-        view.scene = scene
-    }
-}
-#endif

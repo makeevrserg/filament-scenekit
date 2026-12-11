@@ -1,26 +1,26 @@
 import QuartzCore
-import XCTest
 @testable import SceneKitRenderer
+import XCTest
 
 #if os(macOS)
 import AppKit
 #endif
 
-final class FrameVisibilityTests: XCTestCase {
+internal final class FrameVisibilityTests: XCTestCase {
     @MainActor
-    func testHiddenTargetPausesAndCanResume() async throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    internal func testHiddenTargetPausesAndCanResume() async throws {
+        let folder: URL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: folder) }
         try Data("{}".utf8).write(to: folder.appendingPathComponent("manifest.json"))
-        let scene = try await SceneKitScene(folder: folder)
-        let core = scene.core
-        let target = FrameTarget(layer: CAMetalLayer())
+        let scene: SceneKitScene = try await .init(folder: folder)
+        let core: SceneCore = scene.core
+        let target: FrameTarget = .init(layer: CAMetalLayer())
         #if os(macOS)
         guard let screen = NSScreen.main else { throw XCTSkip("No screen for a display link") }
-        let link = screen.displayLink(target: target, selector: #selector(FrameTarget.step))
+        let link: CADisplayLink = screen.displayLink(target: target, selector: #selector(FrameTarget.step))
         #else
-        let link = CADisplayLink(target: target, selector: #selector(FrameTarget.step))
+        let link: CADisplayLink = .init(target: target, selector: #selector(FrameTarget.step))
         #endif
         await RenderLane.shared.run {
             target.scene = core
@@ -40,6 +40,8 @@ final class FrameVisibilityTests: XCTestCase {
             XCTAssertEqual(core.advance(to: 15.04), 0.04, accuracy: 0.00001)
             target.close()
         }
-        withExtendedLifetime(scene) {}
+        withExtendedLifetime(scene) { _ = $0 }
     }
+
+    deinit {}
 }

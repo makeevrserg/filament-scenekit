@@ -141,6 +141,12 @@ Published coordinates (group `com.flipperdevices.scenekit`, version `0.1.0` from
 
 A consumer must declare `mavenLocal()` and must republish after every library or Rust change. A stale mavenLocal copy is the most common reason a fix "does not work" in the consumer.
 
+### Swift lint
+
+Pull requests targeting `master` run strict linting with SwiftLint 0.65.1. To run the same check locally, use `cd scenekit-swift && swiftlint lint`.
+
+Once the Swift package's build dependencies are available, run `./scenekit-swift/lint.sh` from the repository root to also run compiler-based analysis on a clean macOS build that includes the test targets.
+
 ## 4. Godot plugin and scene export
 
 ### Install into a Godot project
