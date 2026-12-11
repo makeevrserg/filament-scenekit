@@ -1,25 +1,29 @@
-import XCTest
 @testable import SceneKitRenderer
+import XCTest
 
-final class RenderLaneTests: XCTestCase {
-    func testRunsBlocksInOrderOnTheLaneThread() async {
-        let lane = RenderLane.shared
+internal final class RenderLaneTests: XCTestCase {
+    internal func testRunsBlocksInOrderOnTheLaneThread() async {
+        let lane: RenderLane = .shared
         var order: [Int] = []
-        for value in 0..<100 { lane.post { order.append(value) } }
-        let name = await lane.run { Thread.current.name }
-        let seen = await lane.run { order }
+        for value in 0..<100 {
+            lane.post { order.append(value) }
+        }
+        let name: String? = await lane.run { Thread.current.name }
+        let seen: [Int] = await lane.run { order }
         XCTAssertEqual(name, "scenekit-render")
         XCTAssertEqual(seen, Array(0..<100))
     }
 
-    func testDrainsAutoreleasedObjectsAfterEachBlock() async {
+    internal func testDrainsAutoreleasedObjectsAfterEachBlock() async {
         weak var probe: NSObject?
         await RenderLane.shared.run {
-            let object = NSObject()
+            let object: NSObject = .init()
             probe = object
             _ = Unmanaged.passUnretained(object).retain().autorelease()
         }
-        await RenderLane.shared.run {}
-        XCTAssertNil(probe)
+        let survivor: NSObject? = await RenderLane.shared.run { probe }
+        XCTAssertNil(survivor)
     }
+
+    deinit {}
 }

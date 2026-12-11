@@ -1,33 +1,46 @@
-import Foundation
 import SceneKitCore
 import SceneKitFilament
 
-final class GeneratedMesh {
-    private static let pulseRowBytes = 32
+internal final class GeneratedMesh {
+    private static let pulseRowBytes: Int = 32
+    private static let pulseColumns: Int = 2
+    private static let maxPulses: Int = 256
+    private static let minimumCapacity: Int = 1_024
+    private static let capacityGrowth: Double = 1.5
+    private static let opaqueWhite: UInt8 = 255
+
+    internal let id: String
+    internal let node: Int
+    internal let slot: Int
+    internal private(set) var epoch: UInt64 = 0
 
     private let engine: OpaquePointer
     private let stage: OpaquePointer
     private let materials: MaterialLibrary
     private let receivesShadows: Bool
-    let id: String
-    let node: Int
-    let slot: Int
     private var vertices: OpaquePointer?
     private var indices: OpaquePointer?
-    private var vertexCapacity = 0
-    private var indexCapacity = 0
+    private var vertexCapacity: Int = 0
+    private var indexCapacity: Int = 0
     private var entity: UInt32 = 0
     private var groupMaterials: [String?] = []
-    private var inScene = false
-    private var isEmpty = true
+    private var inScene: Bool = false
+    private var isEmpty: Bool = true
     private var flowInstance: OpaquePointer?
     private var flowMaterial: String?
     private var pulseTexture: OpaquePointer?
-    private var pulseCapacity = 0
+    private var pulseCapacity: Int = 0
     private var appliedPulses: UInt64?
-    private(set) var epoch: UInt64 = 0
 
-    init(engine: OpaquePointer, stage: OpaquePointer, materials: MaterialLibrary, receivesShadows: Bool, id: String, node: Int, slot: Int) {
+    internal init(
+        engine: OpaquePointer,
+        stage: OpaquePointer,
+        materials: MaterialLibrary,
+        receivesShadows: Bool,
+        id: String,
+        node: Int,
+        slot: Int
+    ) {
         self.engine = engine
         self.stage = stage
         self.materials = materials
@@ -37,152 +50,217 @@ final class GeneratedMesh {
         self.slot = slot
     }
 
-    func update(_ geometry: GeometryView) {
+    internal func update(_ geometry: GeometryView) {
         epoch = geometry.epoch
         isEmpty = true
-        guard let base = UnsafeRawPointer(bitPattern: UInt(geometry.address)) else { return hide() }
+        guard let base = UnsafeRawPointer(bitPattern: UInt(geometry.address)) else {
+            hide()
+            return
+        }
         func region(_ range: ByteRange) -> UnsafeRawBufferPointer {
             UnsafeRawBufferPointer(start: base.advanced(by: Int(range.offset)), count: Int(range.length))
         }
-        let positions = region(geometry.positions)
-        let normals = region(geometry.normals)
-        let uvs = region(geometry.uvs)
-        let triangles = region(geometry.indices)
-        let count = positions.count / 12
-        let indexCount = triangles.count / 4
-        let trunk = geometry.groups.first?.material
+        let positions: UnsafeRawBufferPointer = region(geometry.positions)
+        let normals: UnsafeRawBufferPointer = region(geometry.normals)
+        let triangles: UnsafeRawBufferPointer = region(geometry.indices)
+        let count: Int = positions.count / VertexLayout.positionBytes
+        let indexCount: Int = triangles.count / MemoryLayout<UInt32>.size
+        let trunk: String? = geometry.groups.first?.material
         let wanted: [String?] = geometry.groups.map { $0.material ?? trunk }
-        if geometry.lines || count == 0 || indexCount == 0 || normals.count != positions.count { return hide() }
-        if count > vertexCapacity || indexCount > indexCapacity { allocate(count, indexCount) }
-        if entity == 0 || wanted != groupMaterials { buildRenderable(wanted) }
-        guard let vb = vertices, let ib = indices else { return }
+        if geometry.lines || count == 0 || indexCount == 0 || normals.count != positions.count {
+            hide()
+            return
+        }
+        if count > vertexCapacity || indexCount > indexCapacity {
+            allocate(count, indexCount)
+        }
+        if entity == 0 || wanted != groupMaterials {
+            buildRenderable(wanted)
+        }
+        guard let vertexBuffer = vertices, let indexBuffer = indices else {
+            return
+        }
         isEmpty = false
-        let positionValues = Array(positions.bindMemory(to: Float.self))
-        let normalValues = Array(normals.bindMemory(to: Float.self))
-        let uvValues = uvs.count >= count * 8 ? Array(uvs.bindMemory(to: Float.self)) : nil
-        let indexValues = Array(triangles.bindMemory(to: UInt32.self))
-        let quats = orientation(count: count, positions: positionValues, normals: normalValues, uvs: uvValues, tangents: nil, indices: indexValues)
-        skf_vertex_buffer_set(engine, vb, 0, positions.baseAddress, positions.count)
-        quats.withUnsafeBytes { skf_vertex_buffer_set(engine, vb, 1, $0.baseAddress, $0.count) }
-        if uvValues != nil {
-            skf_vertex_buffer_set(engine, vb, 3, uvs.baseAddress, uvs.count)
-        } else {
-            [Float](repeating: 0, count: count * 2).withUnsafeBytes { skf_vertex_buffer_set(engine, vb, 3, $0.baseAddress, $0.count) }
-        }
-        let flow = region(geometry.flow)
-        if flow.count == count * 16 {
-            skf_vertex_buffer_set(engine, vb, 4, flow.baseAddress, flow.count)
-        } else {
-            [Float](repeating: 0, count: count * 4).withUnsafeBytes { skf_vertex_buffer_set(engine, vb, 4, $0.baseAddress, $0.count) }
-        }
-        indexValues.withUnsafeBufferPointer { skf_index_buffer_set(engine, ib, $0.baseAddress, $0.count) }
+        let streams: MeshStreams = .init(
+            positions: Array(positions.bindMemory(to: Float.self)),
+            normals: Array(normals.bindMemory(to: Float.self)),
+            uvs: Array(region(geometry.uvs).bindMemory(to: Float.self)),
+            indices: Array(triangles.bindMemory(to: UInt32.self))
+        )
+        streams.uploadVertices(
+            engine: engine,
+            buffer: vertexBuffer,
+            positions: positions,
+            uvBytes: region(geometry.uvs),
+            flow: region(geometry.flow)
+        )
+        streams.indices.withUnsafeBufferPointer { skf_index_buffer_set(engine, indexBuffer, $0.baseAddress, $0.count) }
         for (index, group) in geometry.groups.enumerated() {
-            let drawn = wanted[index] != nil ? Int(group.indexCount) : 0
-            skf_renderable_set_geometry(engine, entity, index, vb, ib, Int(group.indexStart), drawn)
+            let drawn: Int = wanted[index] != nil ? Int(group.indexCount) : 0
+            skf_renderable_set_geometry(engine, entity, index, vertexBuffer, indexBuffer, Int(group.indexStart), drawn)
         }
-        let bounds = positionValues.withUnsafeBufferPointer(boundingBox)
-        let box = SKFBox(cx: (bounds[0] + bounds[3]) / 2, cy: (bounds[1] + bounds[4]) / 2, cz: (bounds[2] + bounds[5]) / 2,
-                         hx: (bounds[3] - bounds[0]) / 2, hy: (bounds[4] - bounds[1]) / 2, hz: (bounds[5] - bounds[2]) / 2)
-        skf_renderable_set_box(engine, entity, box)
+        updateBounds(streams.positions)
     }
 
-    func invalidate() {
+    internal func invalidate() {
         epoch = 0
         appliedPulses = nil
     }
 
-    func pulses(_ table: Sceneapi_V1_Pulses?, revision: UInt64, data: UnsafeRawBufferPointer) {
-        guard let instance = flowInstance, revision != appliedPulses else { return }
+    private func updateBounds(_ positions: [Float]) {
+        let bounds: [Float] = positions.withUnsafeBufferPointer(MeshMath.boundingBox)
+        let box: SKFBox = MeshMath.box(
+            lower: SIMD3(bounds.prefix(VertexLayout.positionComponents)),
+            upper: SIMD3(bounds.suffix(VertexLayout.positionComponents)),
+            minimumHalfExtent: 0
+        )
+        skf_renderable_set_box(engine, entity, box)
+    }
+
+    internal func pulses(_ table: Sceneapi_V1_Pulses?, revision: UInt64, data: UnsafeRawBufferPointer) {
+        guard let instance = flowInstance, revision != appliedPulses else {
+            return
+        }
         appliedPulses = revision
-        let capacity = min(max(Int(table?.capacity ?? UInt32(pulseCapacity)), 1), 256)
+        let capacity: Int = min(max(Int(table?.capacity ?? UInt32(pulseCapacity)), 1), Self.maxPulses)
         if pulseTexture == nil || capacity != pulseCapacity {
-            let previous = pulseTexture
-            let texture = materials.createInstanceTexture(rows: capacity, columns: 2)
+            let previous: OpaquePointer? = pulseTexture
+            let texture: OpaquePointer = materials.createInstanceTexture(rows: capacity, columns: Self.pulseColumns)
             skf_instance_set_texture(instance, "pulses", texture, SKFSamplerNearestClamp)
             pulseTexture = texture
             pulseCapacity = capacity
-            if let previous { materials.releaseTexture(previous) }
+            if let previous {
+                materials.releaseTexture(previous)
+            }
         }
-        let rowsLength = Int(table?.rows.length ?? 0)
-        let count = min(Int(table?.count ?? 0), capacity, rowsLength / Self.pulseRowBytes)
-        let filled = count * Self.pulseRowBytes
-        var rows = UnsafeRawBufferPointer(start: nil, count: 0)
+        let rowsLength: Int = .init(table?.rows.length ?? 0)
+        let count: Int = min(Int(table?.count ?? 0), capacity, rowsLength / Self.pulseRowBytes)
+        let filled: Int = count * Self.pulseRowBytes
+        var rows: UnsafeRawBufferPointer = .init(start: nil, count: 0)
         if let table, filled > 0, let base = data.baseAddress, Int(table.rows.offset) + filled <= data.count {
             rows = UnsafeRawBufferPointer(start: base.advanced(by: Int(table.rows.offset)), count: filled)
         }
-        if let pulseTexture { materials.uploadInstances(pulseTexture, rows: rows, columns: 2, height: capacity) }
+        if let pulseTexture {
+            materials.uploadInstances(pulseTexture, rows: rows, columns: Self.pulseColumns, height: capacity)
+        }
         skf_instance_set_float(instance, "pulseCount", Float(count))
         skf_instance_set_float(instance, "pulseLength", table?.length ?? 0)
         skf_instance_set_float(instance, "pulseTail", table?.tail ?? 0)
         skf_instance_set_float(instance, "pulseSpread", table?.spread ?? 0)
     }
 
-    func place(_ transform: UnsafePointer<Float>, show: Bool) {
-        guard entity != 0 else { return }
+    internal func place(_ transform: UnsafePointer<Float>, show: Bool) {
+        guard entity != 0 else {
+            return
+        }
         skf_transform_set(engine, entity, transform)
-        let show = show && !isEmpty
-        if show != inScene {
-            if show { skf_stage_add(stage, entity) } else { skf_stage_remove(stage, entity) }
-            inScene = show
+        let visible: Bool = show && !isEmpty
+        if visible != inScene {
+            if visible {
+                skf_stage_add(stage, entity)
+            } else {
+                skf_stage_remove(stage, entity)
+            }
+            inScene = visible
         }
     }
 
-    func hide() {
-        if inScene { skf_stage_remove(stage, entity) }
+    internal func close() {
+        destroyRenderable()
+        if let flowInstance {
+            materials.release(flowMaterial ?? "", instance: flowInstance)
+        }
+        flowInstance = nil
+        if let pulseTexture {
+            materials.releaseTexture(pulseTexture)
+        }
+        pulseTexture = nil
+        destroyBuffers()
+    }
+
+    internal func hide() {
+        if inScene {
+            skf_stage_remove(stage, entity)
+        }
         inScene = false
     }
 
     private func allocate(_ count: Int, _ indexCount: Int) {
         destroyRenderable()
-        if let vertices { skf_vertex_buffer_destroy(engine, vertices) }
-        if let indices { skf_index_buffer_destroy(engine, indices) }
-        vertexCapacity = max(1024, Int(Double(count) * 1.5))
-        indexCapacity = max(1024, Int(Double(indexCount) * 1.5))
-        let vb = skf_vertex_buffer_create(engine, UInt32(vertexCapacity), true)!
-        [UInt8](repeating: 255, count: vertexCapacity * 4).withUnsafeBytes { skf_vertex_buffer_set(engine, vb, 2, $0.baseAddress, $0.count) }
-        vertices = vb
-        indices = skf_index_buffer_create(engine, UInt32(indexCapacity))
+        destroyBuffers()
+        vertexCapacity = max(Self.minimumCapacity, Int(Double(count) * Self.capacityGrowth))
+        indexCapacity = max(Self.minimumCapacity, Int(Double(indexCount) * Self.capacityGrowth))
+        guard
+            let vertexBuffer = skf_vertex_buffer_create(engine, UInt32(vertexCapacity), true),
+            let indexBuffer = skf_index_buffer_create(engine, UInt32(indexCapacity))
+        else {
+            preconditionFailure("Filament could not allocate buffers for \(vertexCapacity) vertices")
+        }
+        let colors: [UInt8] = .init(repeating: Self.opaqueWhite, count: vertexCapacity * VertexLayout.colorComponents)
+        colors.withUnsafeBytes { raw in
+            skf_vertex_buffer_set(engine, vertexBuffer, VertexLayout.colorSlot, raw.baseAddress, raw.count)
+        }
+        vertices = vertexBuffer
+        indices = indexBuffer
     }
 
     private func buildRenderable(_ wanted: [String?]) {
         destroyRenderable()
-        guard let vb = vertices, let ib = indices else { return }
-        entity = skf_entity_create(engine, true)
-        let builder = skf_renderable_begin(wanted.count)
-        for (index, id) in wanted.enumerated() {
-            skf_renderable_geometry(builder, index, vb, ib, 0, 0)
-            let instance = id.flatMap { id in index == 0 && materials.hasFlow(id) ? createFlow(id) : materials.shared(id, kind: .generated) }
-            if let instance { skf_renderable_material(builder, index, instance) }
+        guard let vertexBuffer = vertices, let indexBuffer = indices else {
+            return
         }
-        skf_renderable_build(builder, engine, entity, SKFBox(cx: 0, cy: 0, cz: 0, hx: 1, hy: 1, hz: 1), false, receivesShadows, 0)
+        entity = skf_entity_create(engine, true)
+        let builder: OpaquePointer? = skf_renderable_begin(wanted.count)
+        for (index, materialId) in wanted.enumerated() {
+            skf_renderable_geometry(builder, index, vertexBuffer, indexBuffer, 0, 0)
+            let instance: OpaquePointer? = materialId.flatMap { material in
+                index == 0 && materials.hasFlow(material)
+                    ? createFlow(material)
+                    : materials.shared(material, kind: .generated)
+            }
+            if let instance {
+                skf_renderable_material(builder, index, instance)
+            }
+        }
+        let unitBox: SKFBox = .init(cx: 0, cy: 0, cz: 0, hx: 1, hy: 1, hz: 1)
+        skf_renderable_build(builder, engine, entity, unitBox, false, receivesShadows, 0)
         groupMaterials = wanted
     }
 
     private func createFlow(_ id: String) -> OpaquePointer? {
-        if let flowInstance { return flowInstance }
-        guard let instance = materials.instantiate(id, kind: .flow, instanceTransforms: nil) else { return nil }
+        if let flowInstance {
+            return flowInstance
+        }
+        guard let instance = materials.instantiate(id, kind: .flow, instanceTransforms: nil) else {
+            return nil
+        }
         flowInstance = instance
         flowMaterial = id
         return instance
     }
 
     private func destroyRenderable() {
-        guard entity != 0 else { return }
-        if inScene { skf_stage_remove(stage, entity) }
+        guard entity != 0 else {
+            return
+        }
+        if inScene {
+            skf_stage_remove(stage, entity)
+        }
         inScene = false
         skf_entity_destroy(engine, entity)
         entity = 0
     }
 
-    func close() {
-        destroyRenderable()
-        if let flowInstance { materials.release(flowMaterial ?? "", instance: flowInstance) }
-        flowInstance = nil
-        if let pulseTexture { materials.releaseTexture(pulseTexture) }
-        pulseTexture = nil
-        if let vertices { skf_vertex_buffer_destroy(engine, vertices) }
-        if let indices { skf_index_buffer_destroy(engine, indices) }
+    private func destroyBuffers() {
+        if let vertices {
+            skf_vertex_buffer_destroy(engine, vertices)
+        }
+        if let indices {
+            skf_index_buffer_destroy(engine, indices)
+        }
         vertices = nil
         indices = nil
     }
+
+    deinit {}
 }

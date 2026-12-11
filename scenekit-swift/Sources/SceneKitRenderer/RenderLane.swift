@@ -1,8 +1,8 @@
 import Foundation
 
-final class RenderLane: Thread {
-    static let shared: RenderLane = {
-        let lane = RenderLane()
+internal final class RenderLane: Thread {
+    internal static let shared: RenderLane = {
+        let lane: RenderLane = .init()
         lane.name = "scenekit-render"
         lane.qualityOfService = .userInteractive
         lane.start()
@@ -10,10 +10,10 @@ final class RenderLane: Thread {
         return lane
     }()
 
-    private let ready = DispatchSemaphore(value: 0)
+    private let ready: DispatchSemaphore = .init(value: 0)
     private var runLoop: CFRunLoop?
 
-    override func main() {
+    override internal func main() {
         runLoop = CFRunLoopGetCurrent()
         RunLoop.current.add(NSMachPort(), forMode: .default)
         ready.signal()
@@ -22,14 +22,16 @@ final class RenderLane: Thread {
         }
     }
 
-    func post(_ block: @escaping () -> Void) {
+    internal func post(_ block: @escaping () -> Void) {
         CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) { autoreleasepool(invoking: block) }
         CFRunLoopWakeUp(runLoop)
     }
 
-    func run<T>(_ block: @escaping () -> T) async -> T {
+    internal func run<T>(_ block: @escaping () -> T) async -> T {
         await withCheckedContinuation { continuation in
             post { continuation.resume(returning: block()) }
         }
     }
+
+    deinit {}
 }

@@ -1,0 +1,29 @@
+strict: true
+
+included:
+  - Sources
+  - Tests
+  - Examples
+
+excluded:
+  - .build
+  - build
+  - Sources/SceneKitCore/sk_ffi.swift
+  - Sources/SceneKitRenderer/Proto
+  - Examples/SceneKitPlayer/Scenes
+
+opt_in_rules:
+  - all
+
+analyzer_rules:
+  - all
+
+disabled_rules:
+  - contrasted_opening_brace
+  - extension_access_modifier
+  - explicit_self
+  - prefer_nimble
+
+no_empty_block:
+  disabled_block_types:
+    - initializer_bodies

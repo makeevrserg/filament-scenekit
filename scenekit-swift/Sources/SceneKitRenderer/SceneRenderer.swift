@@ -3,136 +3,31 @@ import SceneKitCore
 import SceneKitFilament
 import SwiftProtobuf
 
-private let matrixSize = 16
-private let maxInstanceRows = 16384
-private let defaultAperture: Float = 16
-private let defaultShutter: Float = 1 / 125
-private let defaultIso: Float = 100
+internal final class SceneRenderer {
+    private static let matrixSize: Int = 16
+    private static let matrixBytes: Int = matrixSize * MemoryLayout<Float>.stride
+    private static let matrixColumnSize: Int = 4
+    private static let basisColumnCount: Int = 3
+    private static let basisWordCount: Int = 6
+    private static let basisRetryFrames: Int = 30
+    private static let maxInstanceRows: Int = 16_384
+    private static let defaultAperture: Float = 16
+    private static let defaultShutterRate: Float = 125
+    private static let defaultIso: Float = 100
+    private static let minimumAperture: Float = 0.5
+    private static let maximumAperture: Float = 64
+    private static let maximumShutterRate: Float = 25_000
+    private static let maximumShutterSeconds: Float = 60
+    private static let sphereFactor: Float = 4
+    private static let propertyPathPrefixCount: Int = 2
+    private static let deferredBudgetNanoseconds: UInt64 = 2_000_000
 
-private struct Drawable {
-    let part: GeometryPart
-    let materialId: String
-    let instance: OpaquePointer
-}
-
-private final class MeshNode {
-    let node: Int
-    let entity: UInt32
-    var inScene = false
-
-    init(node: Int, entity: UInt32) {
-        self.node = node
-        self.entity = entity
-    }
-}
-
-private final class LightNode {
-    let node: Int
-    let entity: UInt32
-    let light: Sceneapi_V1_LightDesc
-    var intensity: Float
-    var inScene = false
-    var innerCone: Float
-    var outerCone: Float
-
-    init(node: Int, entity: UInt32, light: Sceneapi_V1_LightDesc, intensity: Float) {
-        self.node = node
-        self.entity = entity
-        self.light = light
-        self.intensity = intensity
-        innerCone = light.innerCone
-        outerCone = light.outerCone
-    }
-}
-
-private enum LightField {
-    case intensity, innerCone, outerCone
-}
-
-private final class LightTarget {
-    let nodes: [LightNode]
-    var intensity: Float?
-    var inner: Float?
-    var outer: Float?
-
-    init(nodes: [LightNode]) {
-        self.nodes = nodes
+    private enum Deferred {
+        case lsystem(GeneratedMesh)
+        case mesh(Int)
+        case module(Int, Int)
     }
 
-    func update(_ field: LightField, _ value: Float) {
-        switch field {
-        case .intensity: intensity = value
-        case .innerCone: inner = value
-        case .outerCone: outer = value
-        }
-    }
-}
-
-private enum PropertyRoute {
-    case ignored
-    case saturation
-    case cameraFov
-    case materialOverride(MaterialUniform)
-    case light(LightTarget, LightField)
-}
-
-private final class ModuleChunk {
-    let entity: UInt32
-    let rows: Int
-    let texture: OpaquePointer
-    let drawables: [Drawable]
-    var inScene = false
-    var basis: [UInt64]?
-    var basisRetryIn = 0
-
-    init(entity: UInt32, rows: Int, texture: OpaquePointer, drawables: [Drawable]) {
-        self.entity = entity
-        self.rows = rows
-        self.texture = texture
-        self.drawables = drawables
-    }
-}
-
-private final class ModuleInstances {
-    let count: Int
-    let datablock: UInt32?
-    let motionWidth: Int
-    var chunks: [ModuleChunk]?
-    var revision: UInt64?
-    var tableRevision: UInt64?
-    var isCollapsed = false
-
-    init(count: Int, datablock: UInt32?, motionWidth: Int) {
-        self.count = count
-        self.datablock = datablock
-        self.motionWidth = motionWidth
-    }
-}
-
-private final class DeformedNode {
-    let node: Int
-    let uid: String
-    let parts: [GeometryPart]
-    var revision: UInt64?
-
-    init(node: Int, uid: String, parts: [GeometryPart]) {
-        self.node = node
-        self.uid = uid
-        self.parts = parts
-    }
-}
-
-enum SceneLoadError: Error, CustomStringConvertible {
-    case manifestMissing(URL)
-
-    var description: String {
-        switch self {
-        case let .manifestMissing(url): "no manifest.json or packed/manifest.json in \(url.path)"
-        }
-    }
-}
-
-final class SceneRenderer {
     private let stage: SceneStage
     private let engine: OpaquePointer
     private let folder: SceneFolder
@@ -140,10 +35,10 @@ final class SceneRenderer {
     private let description: Sceneapi_V1_SceneDescription
     private let cameraNode: Int
     private let activeCamera: Sceneapi_V1_CameraDesc?
-    private var data = UnsafeRawBufferPointer(start: nil, count: 0)
+    private var data: UnsafeRawBufferPointer = .init(start: nil, count: 0)
     private var seenRevision: UInt64 = 0
-    private var isFullApplyPending = true
-    private var frame = Sceneapi_V1_Frame()
+    private var isFullApplyPending: Bool = true
+    private var frame: Sceneapi_V1_Frame = .init()
     private let castsShadows: Bool
     private var look: SceneLook!
     private var materials: MaterialLibrary!
@@ -155,52 +50,72 @@ final class SceneRenderer {
     private var lightNodes: [LightNode] = []
     private var moduleSlots: [[ModuleInstances?]] = []
     private var pendingMeshes: [Int: Sceneapi_V1_NodeDesc] = [:]
-    private enum Deferred {
-        case mesh(Int), lsystem(GeneratedMesh), module(Int, Int)
-    }
-    private var deferred: [Deferred] = []
     private var pendingLsystems: Set<Int> = []
+    private var deferred: [Deferred] = []
     private var generatedMeshes: [GeneratedMesh] = []
     private var routes: [PropertyRoute] = []
     private var lightTargets: [String: LightTarget] = [:]
     private var lightUpdates: [LightTarget] = []
     private let chunkRows: Int
-    private var matrix = [Float](repeating: 0, count: matrixSize)
+    private var matrix: [Float] = .init(repeating: 0, count: matrixSize)
     private var motionUniforms: [Float] = []
-    private var visible = Data()
+    private var visible: Data = .init()
     private var nodeChanged: [Bool]
-    let bindingSpecs: [BindingSpec]
+    internal let bindingSpecs: [BindingSpec]
 
-    init(stage: SceneStage, folder: SceneFolder) throws {
+    internal init(stage: SceneStage, folder: SceneFolder) throws {
         self.stage = stage
         engine = stage.engine
         self.folder = folder
-        let packed = folder.data("packed/manifest.json")
-        guard let manifest = packed ?? folder.data("manifest.json") else { throw SceneLoadError.manifestMissing(folder.url) }
+        let packed: Data? = folder.data("packed/manifest.json")
+        guard let manifest = packed ?? folder.data("manifest.json") else {
+            throw SceneLoadError.manifestMissing(folder.url)
+        }
         core = try SkCore.loadBytes(manifestJson: manifest, moduleColors: false)
         description = try Sceneapi_V1_SceneDescription(serializedBytes: core.description())
-        let described = description
-        let cameraNode = described.hasCameraNode ? Int(described.cameraNode) : -1
-        self.cameraNode = cameraNode
-        let cameraIndex = described.nodes[safe: cameraNode].flatMap { $0.hasCamera ? Int($0.camera) : nil } ?? -1
+        let described: Sceneapi_V1_SceneDescription = description
+        cameraNode = described.hasCameraNode ? Int(described.cameraNode) : -1
+        let cameraIndex: Int =
+            described.nodes[safe: cameraNode].flatMap { $0.hasCamera ? Int($0.camera) : nil } ?? -1
         activeCamera = described.cameras[safe: cameraIndex]
         nodeChanged = [Bool](repeating: false, count: described.nodes.count)
-        chunkRows = min(maxInstanceRows, stage.runtime.maxTextureSize)
-        bindingSpecs = described.bindings.compactMap(Self.bindingSpec)
-        let lights = described.nodes.compactMap { node in node.hasLight ? described.lights[safe: Int(node.light)] : nil }
-        castsShadows = lights.contains { $0.castShadows }
+        chunkRows = min(Self.maxInstanceRows, stage.runtime.maxTextureSize)
+        bindingSpecs = described.bindings.compactMap(BindingSpec.fromDescription)
+        let lights: [Sceneapi_V1_LightDesc] = described.nodes.compactMap { node in
+            node.hasLight ? described.lights[safe: Int(node.light)] : nil
+        }
+        castsShadows = lights.contains(where: \.castShadows)
         frame = try decode(core.frame())
-        look = SceneLook(stage: stage.stage, view: description.hasView ? description.view : nil,
-                         environment: description.hasEnvironment ? description.environment : nil, castsShadows: castsShadows, folder: folder)
-        materials = MaterialLibrary(runtime: stage.runtime, folder: folder, paramsRoot: packed != nil ? "packed/materials" : "materials",
-                                    description: description, compileVariants: selectCompileVariants(sceneLights: lights))
+        look = SceneLook(
+            stage: stage.stage,
+            view: description.hasView ? description.view : nil,
+            environment: description.hasEnvironment ? description.environment : nil,
+            castsShadows: castsShadows,
+            folder: folder
+        )
+        materials = MaterialLibrary(
+            runtime: stage.runtime,
+            folder: folder,
+            paramsRoot: packed != nil ? "packed/materials" : "materials",
+            description: description,
+            compileVariants: selectCompileVariants(sceneLights: lights)
+        )
         try enableMotion()
         geometry = GeometryFactory(engine: engine, folder: folder)
         deformedNodeIndexes = Set(frame.deformers.map { Int($0.node) })
         generatedMeshes = frame.lsystems.enumerated().compactMap { slot, info in
-            guard info.hasLsystem, info.hasNode, let recipe = description.lsystems[safe: Int(info.lsystem)] else { return nil }
-            return GeneratedMesh(engine: engine, stage: stage.stage, materials: materials, receivesShadows: castsShadows,
-                                 id: recipe.id, node: Int(info.node), slot: slot)
+            guard info.hasLsystem, info.hasNode, let recipe = description.lsystems[safe: Int(info.lsystem)] else {
+                return nil
+            }
+            return GeneratedMesh(
+                engine: engine,
+                stage: stage.stage,
+                materials: materials,
+                receivesShadows: castsShadows,
+                id: recipe.id,
+                node: Int(info.node),
+                slot: slot
+            )
         }
         build()
     }
@@ -211,81 +126,126 @@ final class SceneRenderer {
         skf_engine_flush(engine)
         for (index, node) in description.nodes.enumerated() {
             switch node.kind {
-            case .mesh: if isVisible(index) { buildMeshNode(index, node) } else { deferMeshNode(index, node) }
-            case .light: buildLightNode(index, node)
-            default: break
+            case .mesh:
+                if isVisible(index) { buildMeshNode(index, node) } else { deferMeshNode(index, node) }
+
+            case .light:
+                buildLightNode(index, node)
+
+            default:
+                break
             }
         }
         for mesh in generatedMeshes where !isVisible(mesh.node) { pendingLsystems.insert(mesh.slot) }
         routes = description.propertyPointers.map(buildRoute)
         lightUpdates = Array(lightTargets.values)
-        applyAperture(activeCamera?.aperture ?? defaultAperture)
+        applyAperture(activeCamera?.aperture ?? Self.defaultAperture)
         if let lens = activeCamera { stage.setLens(yfov: lens.yfov, near: lens.near, far: lens.far) }
         applyFrame()
         deferred = pendingMeshes.keys.sorted().map(Deferred.mesh)
-        for mesh in generatedMeshes where pendingLsystems.contains(mesh.slot) { deferred.append(.lsystem(mesh)) }
+        for mesh in generatedMeshes where pendingLsystems.contains(mesh.slot) {
+            deferred.append(.lsystem(mesh))
+        }
         for (generator, slots) in moduleSlots.enumerated() {
             for (slot, module) in slots.enumerated() where module != nil && module?.chunks == nil {
                 deferred.append(.module(generator, slot))
             }
         }
         deferred.reverse()
-        if deferred.isEmpty { geometry.finishPreparing() }
+        if deferred.isEmpty {
+            geometry.finishPreparing()
+        }
     }
 
-    func buildDeferred() {
-        guard !deferred.isEmpty else { return }
-        let deadline = DispatchTime.now().uptimeNanoseconds + 2_000_000
+    internal func buildDeferred() {
+        guard !deferred.isEmpty else {
+            return
+        }
+        let deadline: UInt64 = DispatchTime.now().uptimeNanoseconds + Self.deferredBudgetNanoseconds
         repeat {
             switch deferred.removeLast() {
             case let .mesh(index):
-                if let node = pendingMeshes.removeValue(forKey: index) { buildMeshNode(index, node) }
+                if let node = pendingMeshes.removeValue(forKey: index) {
+                    buildMeshNode(index, node)
+                }
+
             case let .lsystem(mesh):
-                if pendingLsystems.remove(mesh.slot) != nil { applyGeneratedMesh(mesh, true) }
+                if pendingLsystems.remove(mesh.slot) != nil {
+                    applyGeneratedMesh(mesh, true)
+                }
+
             case let .module(index, slot):
-                if let generator = frame.generators[safe: index], generator.hasNode,
-                   let slots = moduleSlots[safe: index], let module = slots[safe: slot] ?? nil, module.chunks == nil {
+                if
+                    let generator = frame.generators[safe: index],
+                    generator.hasNode,
+                    let slots = moduleSlots[safe: index],
+                    let module = slots[safe: slot] ?? nil,
+                    module.chunks == nil
+                {
                     _ = buildModuleChunks(module, node: Int(generator.node))
                 }
             }
         } while !deferred.isEmpty && DispatchTime.now().uptimeNanoseconds < deadline
-        if deferred.isEmpty { geometry.finishPreparing() }
+        if deferred.isEmpty {
+            geometry.finishPreparing()
+        }
     }
 
-    func setBinding(_ name: String, _ value: BindingValue) {
-        var command = Sceneapi_V1_Command()
+    internal func setBinding(_ name: String, _ value: BindingValue) {
+        var command: Sceneapi_V1_Command = .init()
         switch value {
-        case let .bool(flag): command.setBool = .with { $0.id = name; $0.value = flag }
-        case let .number(number): command.setNumber = .with { $0.id = name; $0.value = number }
-        case let .text(text): command.setText = .with { $0.id = name; $0.value = text }
+        case let .bool(flag):
+            command.setBool = .with { binding in
+                binding.id = name
+                binding.value = flag
+            }
+
+        case let .number(number):
+            command.setNumber = .with { binding in
+                binding.id = name
+                binding.value = number
+            }
+
+        case let .text(text):
+            command.setText = .with { binding in
+                binding.id = name
+                binding.value = text
+            }
         }
         send(command, what: "binding \(name)")
     }
 
-    func fire(_ name: String) {
-        var command = Sceneapi_V1_Command()
+    internal func fire(_ name: String) {
+        var command: Sceneapi_V1_Command = .init()
         command.fire = .with { $0.id = name }
         send(command, what: "trigger \(name)")
     }
 
-    func restart() {
-        var command = Sceneapi_V1_Command()
+    internal func restart() {
+        var command: Sceneapi_V1_Command = .init()
         command.reset = Sceneapi_V1_Reset()
         send(command, what: "reset")
-        guard let decoded = try? decode(core.frame()) else { return }
+        guard let decoded = try? decode(core.frame()) else {
+            return
+        }
         frame = decoded
         generatedMeshes.forEach { $0.invalidate() }
         applyFrame()
     }
 
-    func step(_ dt: Float) {
-        let view = core.tick(dtSeconds: dt)
-        if !view.changed && view.revision == seenRevision + 1 {
-            data = UnsafeRawBufferPointer(start: UnsafeRawPointer(bitPattern: UInt(view.dataAddress)), count: Int(view.dataLength))
+    internal func step(_ seconds: Float) {
+        let view: FrameView = core.tick(dtSeconds: seconds)
+        if !view.changed, view.revision == seenRevision + 1 {
+            data = UnsafeRawBufferPointer(
+                start: UnsafeRawPointer(bitPattern: UInt(view.dataAddress)),
+                count: Int(view.dataLength)
+            )
             seenRevision = view.revision
             return
         }
-        guard let decoded = try? decode(view) else { return }
+        guard let decoded = try? decode(view) else {
+            return
+        }
         frame = decoded
         applyFrame()
     }
@@ -302,99 +262,141 @@ final class SceneRenderer {
     private func decode(_ view: FrameView) throws -> Sceneapi_V1_Frame {
         if view.revision != seenRevision + 1 { isFullApplyPending = true }
         seenRevision = view.revision
-        data = UnsafeRawBufferPointer(start: UnsafeRawPointer(bitPattern: UInt(view.dataAddress)), count: Int(view.dataLength))
-        guard let message = UnsafeMutableRawPointer(bitPattern: UInt(view.messageAddress)) else { return Sceneapi_V1_Frame() }
-        let bytes = Data(bytesNoCopy: message, count: Int(view.messageLength), deallocator: .none)
+        data = UnsafeRawBufferPointer(
+            start: UnsafeRawPointer(bitPattern: UInt(view.dataAddress)),
+            count: Int(view.dataLength)
+        )
+        guard let message = UnsafeMutableRawPointer(bitPattern: UInt(view.messageAddress)) else {
+            return Sceneapi_V1_Frame()
+        }
+        let bytes: Data = .init(bytesNoCopy: message, count: Int(view.messageLength), deallocator: .none)
         return try Sceneapi_V1_Frame(serializedBytes: bytes)
     }
 
     private func span(_ span: Sceneapi_V1_Span) -> UnsafeRawBufferPointer {
-        guard let base = data.baseAddress, Int(span.offset) + Int(span.length) <= data.count else { return UnsafeRawBufferPointer(start: nil, count: 0) }
-        return UnsafeRawBufferPointer(start: base.advanced(by: Int(span.offset)), count: Int(span.length))
-    }
-
-    private static func bindingSpec(_ binding: Sceneapi_V1_BindingDesc) -> BindingSpec? {
-        switch binding.kind {
-        case let .number(spec)?: .number(name: binding.name, initial: spec.initial, min: spec.min, max: spec.max)
-        case let .flag(spec)?: .bool(name: binding.name, initial: spec.initial)
-        case .trigger?: .trigger(name: binding.name)
-        case let .choice(spec)?: .choice(name: binding.name, initial: spec.initial, options: spec.options)
-        case nil: nil
+        guard let base = data.baseAddress, Int(span.offset) + Int(span.length) <= data.count else {
+            return UnsafeRawBufferPointer(start: nil, count: 0)
         }
+        return UnsafeRawBufferPointer(start: base.advanced(by: Int(span.offset)), count: Int(span.length))
     }
 
     private func applyProperties() {
         for property in frame.properties {
             guard Int(property.index) < routes.count else { continue }
             switch routes[Int(property.index)] {
-            case .ignored: break
-            case .saturation: if let value = firstComponent(property) { look.setSaturation(value) }
-            case .cameraFov: if let value = firstComponent(property), let lens = activeCamera { stage.setLens(yfov: value, near: lens.near, far: lens.far) }
-            case let .light(target, field): if let value = firstComponent(property) { target.update(field, value) }
-            case let .materialOverride(uniform): applyMaterialOverride(uniform, property)
+            case .ignored:
+                break
+
+            case .saturation:
+                if let value = firstComponent(property) { look.setSaturation(value) }
+
+            case .cameraFov:
+                if let value = firstComponent(property), let lens = activeCamera {
+                    stage.setLens(yfov: value, near: lens.near, far: lens.far)
+                }
+
+            case let .light(target, field):
+                if let value = firstComponent(property) { target.update(field, value) }
+
+            case let .materialOverride(uniform):
+                applyMaterialOverride(uniform, property)
             }
         }
         lightUpdates.forEach(applyLightUpdate)
     }
 
     private func buildRoute(_ pointer: String) -> PropertyRoute {
-        let parts = pointer.split(separator: "/").map(String.init)
-        guard let kind = parts.first else { return .ignored }
+        let parts: [String] = pointer.split(separator: "/").map(String.init)
+        guard let kind = parts.first else {
+            return .ignored
+        }
         if kind == "render_settings" {
             return parts.dropFirst().joined(separator: "/") == "tone_mapping/saturation" ? .saturation : .ignored
         }
-        guard parts.count > 1 else { return .ignored }
-        let id = parts[1]
-        let path = parts.dropFirst(2).joined(separator: "/")
+        guard parts.count > 1 else {
+            return .ignored
+        }
+        let id: String = parts[1]
+        let path: String = parts.dropFirst(Self.propertyPathPrefixCount).joined(separator: "/")
         switch kind {
-        case "materialOverrides": return materials.findUniform(id, path: path).map { .materialOverride($0) } ?? .ignored
-        case "lights": return buildLightRoute(id, path)
-        case "cameras": return path == "yfov" && id == activeCamera?.id ? .cameraFov : .ignored
-        default: return .ignored
+        case "materialOverrides":
+            return materials.findUniform(id, path: path).map { .materialOverride($0) } ?? .ignored
+
+        case "lights":
+            return buildLightRoute(id, path)
+
+        case "cameras":
+            return path == "yfov" && id == activeCamera?.id ? .cameraFov : .ignored
+
+        default:
+            return .ignored
         }
     }
 
     private func buildLightRoute(_ id: String, _ path: String) -> PropertyRoute {
         let field: LightField
         switch path {
-        case "intensity": field = .intensity
-        case "innerConeAngle": field = .innerCone
-        case "outerConeAngle": field = .outerCone
-        default: return .ignored
+        case "intensity":
+            field = .intensity
+
+        case "innerConeAngle":
+            field = .innerCone
+
+        case "outerConeAngle":
+            field = .outerCone
+
+        default:
+            return .ignored
         }
-        let target = lightTargets[id] ?? LightTarget(nodes: lightNodes.filter { $0.light.id == id })
+        let target: LightTarget = lightTargets[id] ?? LightTarget(nodes: lightNodes.filter { $0.light.id == id })
         lightTargets[id] = target
         return .light(target, field)
     }
 
     private func firstComponent(_ property: Sceneapi_V1_Property) -> Float? {
         switch property.value {
-        case let .number(number)?: Float(number)
-        case let .flag(flag)?: flag ? 1 : 0
-        case let .vector(vector)?: vector.components.first.map(Float.init)
-        default: nil
+        case let .number(number)?:
+            Float(number)
+
+        case let .flag(flag)?:
+            flag ? 1 : 0
+
+        case let .vector(vector)?:
+            vector.components.first.map(Float.init)
+
+        default:
+            nil
         }
     }
 
     private func applyMaterialOverride(_ uniform: MaterialUniform, _ property: Sceneapi_V1_Property) {
         switch property.value {
-        case let .number(number)?: materials.setUniform(uniform, [Float(number)])
-        case let .flag(flag)?: materials.setUniform(uniform, [flag ? 1 : 0])
-        case let .vector(vector)? where !vector.components.isEmpty: materials.setUniform(uniform, vector.components.map(Float.init))
-        default: break
+        case let .number(number)?:
+            materials.setUniform(uniform, [Float(number)])
+
+        case let .flag(flag)?:
+            materials.setUniform(uniform, [flag ? 1 : 0])
+
+        case let .vector(vector)? where !vector.components.isEmpty:
+            materials.setUniform(uniform, vector.components.map(Float.init))
+
+        default:
+            break
         }
     }
 
     private func applyLightUpdate(_ target: LightTarget) {
-        guard target.intensity != nil || target.inner != nil || target.outer != nil else { return }
+        guard target.intensity != nil || target.inner != nil || target.outer != nil else {
+            return
+        }
         for node in target.nodes {
             if let value = target.intensity, value != node.intensity {
                 node.intensity = value
                 setIntensity(node.entity, lightType(node.light), value)
             }
-            let inner = target.inner ?? node.innerCone
-            let outer = target.outer ?? node.outerCone
-            if (target.inner != nil || target.outer != nil) && (inner != node.innerCone || outer != node.outerCone) {
+            let inner: Float = target.inner ?? node.innerCone
+            let outer: Float = target.outer ?? node.outerCone
+            if target.inner != nil || target.outer != nil, inner != node.innerCone || outer != node.outerCone {
                 node.innerCone = inner
                 node.outerCone = outer
                 skf_light_set_spot_cone(engine, node.entity, inner, outer)
@@ -407,9 +409,14 @@ final class SceneRenderer {
 
     private func setIntensity(_ entity: UInt32, _ type: SKFLightType, _ value: Float) {
         switch type {
-        case SKFLightDirectional: skf_light_set_intensity(engine, entity, value)
-        case SKFLightSpot: skf_light_set_intensity_candela(engine, entity, value / (4 * .pi))
-        default: skf_light_set_intensity_candela(engine, entity, value)
+        case SKFLightDirectional:
+            skf_light_set_intensity(engine, entity, value)
+
+        case SKFLightSpot:
+            skf_light_set_intensity_candela(engine, entity, value / (Self.sphereFactor * .pi))
+
+        default:
+            skf_light_set_intensity_candela(engine, entity, value)
         }
     }
 
@@ -421,18 +428,26 @@ final class SceneRenderer {
     }
 
     private func applyDeformer(_ revision: UInt64, _ node: DeformedNode) {
-        guard revision != node.revision else { return }
+        guard revision != node.revision else {
+            return
+        }
         node.revision = revision
         for part in node.parts {
-            let bent = core.deformMesh(nodeUid: node.uid, positions: part.data.positions.bytes, normals: (part.data.normals ?? []).bytes)
-            let normals = bent.normals.floats()
-            geometry.reshape(part, positions: bent.positions.floats(), normals: normals.isEmpty ? nil : normals)
+            let bent: DeformedMesh = core.deformMesh(
+                nodeUid: node.uid,
+                positions: part.data.positions.bytes,
+                normals: part.data.normals.bytes
+            )
+            let normals: [Float] = bent.normals.floats()
+            geometry.reshape(part, positions: bent.positions.floats(), normals: normals)
         }
     }
 
     private func geometryFor(_ block: Sceneapi_V1_DatablockDesc) -> DatablockGeometry? {
-        if let cached = geometryByDatablock[block.uid] { return cached }
-        let built = geometry.build(block)
+        if let cached = geometryByDatablock[block.uid] {
+            return cached
+        }
+        let built: DatablockGeometry? = geometry.build(block)
         geometryByDatablock[block.uid] = built
         return built
     }
@@ -446,7 +461,9 @@ final class SceneRenderer {
     }
 
     private func buildMeshNode(_ index: Int, _ node: Sceneapi_V1_NodeDesc) {
-        guard !node.clonerSource, let block = datablock(node) else { return }
+        guard !node.clonerSource, let block = datablock(node) else {
+            return
+        }
         let built: DatablockGeometry?
         if deformedNodeIndexes.contains(index) {
             built = geometry.build(block)
@@ -454,26 +471,33 @@ final class SceneRenderer {
         } else {
             built = geometryFor(block)
         }
-        guard let geo = built else { return }
+        guard let geo = built else {
+            return
+        }
         let kind: MeshKind = geo.procedural ? .generated : .imported
-        let drawables = geo.parts.compactMap { part -> Drawable? in
-            guard let id = part.materialId, let instance = materials.shared(id, kind: kind) else { return nil }
+        let drawables: [Drawable] = geo.parts.compactMap { part -> Drawable? in
+            guard let id = part.materialId, let instance = materials.shared(id, kind: kind) else {
+                return nil
+            }
             return Drawable(part: part, materialId: id, instance: instance)
         }
         if drawables.isEmpty {
             print("mesh node \(node.name) has no drawable material")
             return
         }
-        let entity = renderable(drawables, instances: 0)
+        let entity: UInt32 = renderable(drawables, instances: 0)
         setWorld(entity, index)
         meshNodes.append(MeshNode(node: index, entity: entity))
-        if let state = frame.deformers.first(where: { Int($0.node) == index }), let deformed = deformedNodes.first(where: { $0.node == index }) {
+        if let state = frame.deformers.first(where: { Int($0.node) == index }),
+            let deformed = deformedNodes.first(where: { $0.node == index }) {
             applyDeformer(state.revision, deformed)
         }
     }
 
     private func deferMeshNode(_ index: Int, _ node: Sceneapi_V1_NodeDesc) {
-        guard isDrawnMesh(node), datablock(node) != nil else { return }
+        guard isDrawnMesh(node), datablock(node) != nil else {
+            return
+        }
         pendingMeshes[index] = node
     }
 
@@ -490,16 +514,24 @@ final class SceneRenderer {
             materialIds(block).forEach { materials.prepare($0, kind: kind, priority: SKFCompileHigh) }
         }
         for generator in frame.generators {
-            let isShown = generator.hasNode && isVisible(Int(generator.node))
+            let isShown: Bool = generator.hasNode && isVisible(Int(generator.node))
             for module in generator.modules {
-                guard isShown, module.count > 0, let block = datablock(module) else { continue }
-                materialIds(block).forEach { materials.prepare($0, kind: moduleKind(module), priority: SKFCompileHigh) }
+                guard isShown, module.count > .zero, let block = datablock(module) else { continue }
+                materialIds(block).forEach { material in
+                    materials.prepare(material, kind: moduleKind(module), priority: SKFCompileHigh)
+                }
             }
         }
         for lsystem in frame.lsystems {
-            guard lsystem.hasLsystem, lsystem.hasNode, isVisible(Int(lsystem.node)), let recipe = description.lsystems[safe: Int(lsystem.lsystem)] else { continue }
+            guard lsystem.hasLsystem, lsystem.hasNode, isVisible(Int(lsystem.node)),
+                let recipe = description.lsystems[safe: Int(lsystem.lsystem)]
+            else { continue }
             if recipe.hasTrunkMaterial {
-                materials.prepare(recipe.trunkMaterial, kind: materials.hasFlow(recipe.trunkMaterial) ? .flow : .generated, priority: SKFCompileHigh)
+                materials.prepare(
+                    recipe.trunkMaterial,
+                    kind: materials.hasFlow(recipe.trunkMaterial) ? .flow : .generated,
+                    priority: SKFCompileHigh
+                )
             }
             recipe.penMaterials.forEach { materials.prepare($0, kind: .generated, priority: SKFCompileHigh) }
         }
@@ -510,29 +542,34 @@ final class SceneRenderer {
     }
 
     private func materialIds(_ block: Sceneapi_V1_DatablockDesc) -> [String] {
-        if block.hasProcedural { return block.procedural.hasMaterial ? [block.procedural.material] : [] }
+        if block.hasProcedural {
+            return block.procedural.hasMaterial ? [block.procedural.material] : []
+        }
         return block.primitives.primitives.compactMap { $0.hasMaterial ? $0.material : nil }
     }
 
     private func selectCompileVariants(sceneLights: [Sceneapi_V1_LightDesc]) -> CompileVariants {
-        let flags = skf_stage_view_flags(stage.stage)
-        let firstVisible = frame.nodeVisible
-        let firstLights = description.nodes.enumerated().compactMap { index, node -> Sceneapi_V1_LightDesc? in
-            guard index < firstVisible.count, firstVisible[firstVisible.startIndex + index] != 0, node.hasLight else { return nil }
+        let flags: SKFViewFlags = skf_stage_view_flags(stage.stage)
+        let firstVisible: Data = frame.nodeVisible
+        let firstLights: [Sceneapi_V1_LightDesc] = description.nodes.enumerated().compactMap { index, node in
+            guard index < firstVisible.count, firstVisible[firstVisible.startIndex + index] != 0, node.hasLight
+            else {
+                return nil
+            }
             return description.lights[safe: Int(node.light)]
         }
-        let lighting = lightingVariants(sceneLights)
-        let receivesShadows = flags.shadowing && castsShadows
-        var scene = lighting
+        let lighting: UInt32 = lightingVariants(sceneLights)
+        let receivesShadows: Bool = flags.shadowing && castsShadows
+        var scene: UInt32 = lighting
         if receivesShadows { scene |= UInt32(SKFVariantShadowReceiver) }
-        if receivesShadows && flags.vsm { scene |= UInt32(SKFVariantVsm) }
+        if receivesShadows, flags.vsm { scene |= UInt32(SKFVariantVsm) }
         if flags.fog { scene |= UInt32(SKFVariantFog) }
         if flags.ssr { scene |= UInt32(SKFVariantSsr) }
-        let hasDepthPass = receivesShadows || flags.ambientOcclusion || flags.temporalAntiAliasing
-        let firstLighting = lightingVariants(firstLights)
-        let laterLighting = lighting & ~firstLighting
-        let fog = flags.fog ? UInt32(SKFVariantFog) : 0
-        let depthVariants = UInt32(SKFVariantVsm) | UInt32(SKFVariantSsr)
+        let hasDepthPass: Bool = receivesShadows || flags.ambientOcclusion || flags.temporalAntiAliasing
+        let firstLighting: UInt32 = lightingVariants(firstLights)
+        let laterLighting: UInt32 = lighting & ~firstLighting
+        let fog: UInt32 = flags.fog ? UInt32(SKFVariantFog) : 0
+        let depthVariants: UInt32 = UInt32(SKFVariantVsm) | UInt32(SKFVariantSsr)
         return CompileVariants(
             scene: scene,
             firstFrame: scene & ~laterLighting,
@@ -542,7 +579,7 @@ final class SceneRenderer {
     }
 
     private func lightingVariants(_ lights: [Sceneapi_V1_LightDesc]) -> UInt32 {
-        let directional = lights.filter { $0.lightType == .directional }.count
+        let directional: Int = lights.filter { $0.lightType == .directional }.count
         var variants: UInt32 = 0
         if directional > 0 { variants |= UInt32(SKFVariantDirectionalLighting) }
         if lights.count > directional { variants |= UInt32(SKFVariantDynamicLighting) }
@@ -551,18 +588,32 @@ final class SceneRenderer {
 
     private func lightType(_ light: Sceneapi_V1_LightDesc) -> SKFLightType {
         switch light.lightType {
-        case .point: SKFLightPoint
-        case .spot: SKFLightSpot
-        default: SKFLightDirectional
+        case .point:
+            SKFLightPoint
+
+        case .spot:
+            SKFLightSpot
+
+        default:
+            SKFLightDirectional
         }
     }
 
     private func buildLightNode(_ index: Int, _ node: Sceneapi_V1_NodeDesc) {
-        guard node.hasLight, let light = description.lights[safe: Int(node.light)] else { return }
-        let type = lightType(light)
-        let entity = skf_entity_create(engine, true)
+        guard node.hasLight, let light = description.lights[safe: Int(node.light)] else {
+            return
+        }
+        let type: SKFLightType = lightType(light)
+        let entity: UInt32 = skf_entity_create(engine, true)
         skf_light_create(engine, entity, type, light.castShadows)
-        let color = light.hasColor ? light.color : Sceneapi_V1_Rgb.with { $0.r = 1; $0.g = 1; $0.b = 1 }
+        let color: Sceneapi_V1_Rgb =
+            light.hasColor
+            ? light.color
+            : Sceneapi_V1_Rgb.with { rgb in
+                rgb.r = 1
+                rgb.g = 1
+                rgb.b = 1
+            }
         skf_light_set_color(engine, entity, color.r, color.g, color.b)
         if type == SKFLightSpot { skf_light_set_spot_cone(engine, entity, light.innerCone, light.outerCone) }
         setIntensity(entity, type, light.intensity)
@@ -571,11 +622,18 @@ final class SceneRenderer {
     }
 
     private func renderable(_ drawables: [Drawable], instances: Int) -> UInt32 {
-        let entity = skf_entity_create(engine, true)
-        let shadows = castsShadows && !drawables.contains { materials.blending($0.materialId) == "add" }
-        let builder = skf_renderable_begin(drawables.count)
+        let entity: UInt32 = skf_entity_create(engine, true)
+        let shadows: Bool = castsShadows && !drawables.contains { materials.blending($0.materialId) == "add" }
+        let builder: OpaquePointer? = skf_renderable_begin(drawables.count)
         for (index, drawable) in drawables.enumerated() {
-            skf_renderable_geometry(builder, index, drawable.part.vertices, drawable.part.indices, 0, drawable.part.data.indices.count)
+            skf_renderable_geometry(
+                builder,
+                index,
+                drawable.part.vertices,
+                drawable.part.indices,
+                0,
+                drawable.part.data.indices.count
+            )
             skf_renderable_material(builder, index, drawable.instance)
         }
         skf_renderable_build(builder, engine, entity, drawables[0].part.box, shadows, shadows, UInt16(instances))
@@ -583,8 +641,17 @@ final class SceneRenderer {
     }
 
     private func buildModuleChunks(_ module: ModuleInstances, node: Int) -> [ModuleChunk] {
-        let chunks = buildChunks(datablock: module.datablock, count: module.count, motionWidth: module.motionWidth)
-        if chunks.isEmpty { print("generator module datablock=\(String(describing: module.datablock)) count=\(module.count) has nothing to draw") }
+        let chunks: [ModuleChunk] = buildChunks(
+            datablock: module.datablock,
+            count: module.count,
+            motionWidth: module.motionWidth
+        )
+        if chunks.isEmpty {
+            print(
+                "generator module datablock=\(String(describing: module.datablock)) " +
+                    "count=\(module.count) has nothing to draw"
+            )
+        }
         module.chunks = chunks
         module.tableRevision = nil
         chunks.forEach { setWorld($0.entity, node) }
@@ -593,19 +660,34 @@ final class SceneRenderer {
 
     private func buildChunks(datablock: UInt32?, count: Int, motionWidth: Int) -> [ModuleChunk] {
         let kind: MeshKind = motionWidth > 0 ? .motion : .instanced
-        guard let datablock, let block = description.datablocks[safe: Int(datablock)], let geo = geometryFor(block) else { return [] }
+        guard let datablock, let block = description.datablocks[safe: Int(datablock)], let geo = geometryFor(block)
+        else {
+            return []
+        }
         return stride(from: 0, to: count, by: chunkRows).compactMap { start in
-            let rows = min(chunkRows, count - start)
-            let texture = materials.createInstanceTexture(rows: rows, columns: motionWidth > 0 ? motionWidth : MaterialLibrary.instanceColumns)
-            let drawables = geo.parts.compactMap { part -> Drawable? in
-                guard let id = part.materialId, let instance = materials.instantiate(id, kind: kind, instanceTransforms: texture) else { return nil }
+            let rows: Int = min(chunkRows, count - start)
+            let texture: OpaquePointer = materials.createInstanceTexture(
+                rows: rows,
+                columns: motionWidth > 0 ? motionWidth : MaterialLibrary.instanceColumns
+            )
+            let drawables: [Drawable] = geo.parts.compactMap { part -> Drawable? in
+                guard let id = part.materialId,
+                    let instance = materials.instantiate(id, kind: kind, instanceTransforms: texture)
+                else {
+                    return nil
+                }
                 return Drawable(part: part, materialId: id, instance: instance)
             }
             if drawables.isEmpty {
                 materials.releaseTexture(texture)
                 return nil
             }
-            return ModuleChunk(entity: renderable(drawables, instances: rows), rows: rows, texture: texture, drawables: drawables)
+            return ModuleChunk(
+                entity: renderable(drawables, instances: rows),
+                rows: rows,
+                texture: texture,
+                drawables: drawables
+            )
         }
     }
 
@@ -619,12 +701,12 @@ final class SceneRenderer {
     }
 
     private func applyFrame() {
-        let isFull = isFullApplyPending
+        let isFull: Bool = isFullApplyPending
         isFullApplyPending = false
         applyProperties()
         applyDeformers()
         markChangedNodes(isFull)
-        let isVisibilityPass = readVisibility() || isFull
+        let isVisibilityPass: Bool = readVisibility() || isFull
         if isVisibilityPass { buildVisiblePendingMeshes() }
         for mesh in meshNodes {
             if nodeChanged[mesh.node] { setWorld(mesh.entity, mesh.node) }
@@ -643,7 +725,7 @@ final class SceneRenderer {
                 mesh.hide()
                 continue
             }
-            let wasPending = pendingLsystems.remove(mesh.slot) != nil
+            let wasPending: Bool = pendingLsystems.remove(mesh.slot) != nil
             applyGeneratedMesh(mesh, isVisibilityPass || wasPending)
         }
         stage.isStale = true
@@ -659,63 +741,89 @@ final class SceneRenderer {
             if index == moduleSlots.count { moduleSlots.append([]) }
             for (slot, module) in generator.modules.enumerated() {
                 if slot == moduleSlots[index].count { moduleSlots[index].append(nil) }
-                moduleSlots[index][slot] = updateModule(generator, module, moduleSlots[index][slot], isVisibilityPass)
+                moduleSlots[index][slot] = updateModule(
+                    generator,
+                    module,
+                    moduleSlots[index][slot],
+                    isVisibilityPass
+                )
             }
             while moduleSlots[index].count > generator.modules.count {
                 if let module = moduleSlots[index].removeLast() { destroyModule(module) }
             }
         }
         while moduleSlots.count > frame.generators.count {
-            moduleSlots.removeLast().compactMap { $0 }.forEach(destroyModule)
+            moduleSlots.removeLast().compactMap(\.self).forEach(destroyModule)
         }
     }
 
     private func applyGeneratedMesh(_ mesh: GeneratedMesh, _ isVisibilityPass: Bool) {
-        let state = frame.lsystems[safe: mesh.slot]
-        let isReshaped = (state?.epoch ?? 0) != mesh.epoch
+        let state: Sceneapi_V1_LSystemFrame? = frame.lsystems[safe: mesh.slot]
+        let isReshaped: Bool = (state?.epoch ?? 0) != mesh.epoch
         if isReshaped, let view = core.lsystemGeometry(id: mesh.id) { mesh.update(view) }
         mesh.pulses(state?.hasPulses == true ? state?.pulses : nil, revision: state?.pulsesRevision ?? 0, data: data)
-        let isPlaced = isReshaped || isVisibilityPass || (mesh.node < nodeChanged.count && nodeChanged[mesh.node])
+        let isPlaced: Bool =
+            isReshaped || isVisibilityPass || (mesh.node < nodeChanged.count && nodeChanged[mesh.node])
         if isPlaced, readWorld(mesh.node) { mesh.place(matrix, show: isVisible(mesh.node)) }
     }
 
-    private func updateModule(_ generator: Sceneapi_V1_GeneratorFrame, _ module: Sceneapi_V1_ModuleFrame, _ existing: ModuleInstances?, _ isVisibilityPass: Bool) -> ModuleInstances? {
-        let count = Int(module.count)
+    private func updateModule(
+        _ generator: Sceneapi_V1_GeneratorFrame,
+        _ module: Sceneapi_V1_ModuleFrame,
+        _ existing: ModuleInstances?,
+        _ isVisibilityPass: Bool
+    ) -> ModuleInstances? {
+        let count: Int = .init(module.count)
         let datablock: UInt32? = module.hasDatablock ? module.datablock : nil
-        let motionWidth = module.hasMotion ? Int(module.motion.width) : 0
-        let reused = existing.flatMap { $0.count == count && $0.datablock == datablock && $0.motionWidth == motionWidth ? $0 : nil }
+        let motionWidth: Int = module.hasMotion ? Int(module.motion.width) : 0
+        let reused: ModuleInstances? = existing.flatMap { candidate in
+            let matches: Bool = candidate.count == count && candidate.datablock == datablock &&
+                candidate.motionWidth == motionWidth
+            return matches ? candidate : nil
+        }
         if reused == nil, let existing { destroyModule(existing) }
-        guard count > 0, generator.hasNode else { return nil }
-        let node = Int(generator.node)
-        let target = reused ?? ModuleInstances(count: count, datablock: datablock, motionWidth: motionWidth)
-        let isNew = reused == nil
-        let isMoved = isNew || (node < nodeChanged.count && nodeChanged[node])
-        let wasCollapsed = target.isCollapsed
+        guard count > 0, generator.hasNode else {
+            return nil
+        }
+        let node: Int = .init(generator.node)
+        let target: ModuleInstances =
+            reused ?? ModuleInstances(count: count, datablock: datablock, motionWidth: motionWidth)
+        let isNew: Bool = reused == nil
+        let isMoved: Bool = isNew || (node < nodeChanged.count && nodeChanged[node])
+        let wasCollapsed: Bool = target.isCollapsed
         if isMoved { target.isCollapsed = isCollapsed(node) }
-        let isToggled = isNew || isVisibilityPass || wasCollapsed != target.isCollapsed
-        let show = isVisible(node) && !target.isCollapsed
-        let isBuilt = target.chunks != nil
-        let chunks = target.chunks ?? (show ? buildModuleChunks(target, node: node) : [])
-        if show && target.revision != module.revision {
-            if module.hasMotion { uploadMotion(target, module.motion) } else { uploadModule(target, module.hasTransforms ? module.transforms : nil) }
+        let isToggled: Bool = isNew || isVisibilityPass || wasCollapsed != target.isCollapsed
+        let show: Bool = isVisible(node) && !target.isCollapsed
+        let isBuilt: Bool = target.chunks != nil
+        let chunks: [ModuleChunk] = target.chunks ?? (show ? buildModuleChunks(target, node: node) : [])
+        if show, target.revision != module.revision {
+            if module.hasMotion {
+                uploadMotion(target, module.motion)
+            } else {
+                uploadModule(target, module.hasTransforms ? module.transforms : nil)
+            }
             target.revision = module.revision
         }
         for chunk in chunks {
-            if isMoved && isBuilt { setWorld(chunk.entity, node) }
+            if isMoved, isBuilt { setWorld(chunk.entity, node) }
             if isToggled { chunk.inScene = toggle(chunk.entity, chunk.inScene, show) }
         }
         return target
     }
 
-    private func moduleKind(_ module: Sceneapi_V1_ModuleFrame) -> MeshKind { module.hasMotion ? .motion : .instanced }
+    private func moduleKind(_ module: Sceneapi_V1_ModuleFrame) -> MeshKind {
+        module.hasMotion ? .motion : .instanced
+    }
 
     private func enableMotion() throws {
-        let datablocks = description.datablocks.indices.filter { index in
-            let ids = materialIds(description.datablocks[index])
+        let datablocks: [Int] = description.datablocks.indices.filter { index in
+            let ids: [String] = materialIds(description.datablocks[index])
             return !ids.isEmpty && ids.allSatisfy(materials.hasMotion)
         }
-        guard !datablocks.isEmpty else { return }
-        var command = Sceneapi_V1_Command()
+        guard !datablocks.isEmpty else {
+            return
+        }
+        var command: Sceneapi_V1_Command = .init()
         command.setMotion = .with { $0.datablocks = datablocks.map(UInt32.init) }
         send(command, what: "motion")
         frame = try decode(core.frame())
@@ -726,8 +834,10 @@ final class SceneRenderer {
             uploadMotionTable(module, motion.table, width: Int(motion.width))
             module.tableRevision = motion.tableRevision
         }
-        guard motion.hasUniforms else { return }
-        let uniforms = span(motion.uniforms)
+        guard motion.hasUniforms else {
+            return
+        }
+        let uniforms: UnsafeRawBufferPointer = span(motion.uniforms)
         motionUniforms = Array(uniforms.bindMemory(to: Float.self))
         for chunk in module.chunks ?? [] {
             chunk.drawables.forEach { materials.setMotionUniforms($0.instance, motionUniforms) }
@@ -735,24 +845,48 @@ final class SceneRenderer {
     }
 
     private func uploadMotionTable(_ module: ModuleInstances, _ table: Sceneapi_V1_Span, width: Int) {
-        var offset = Int(table.offset)
-        let end = Int(table.offset + table.length)
+        var offset: Int = .init(table.offset)
+        let end: Int = .init(table.offset + table.length)
         for chunk in module.chunks ?? [] {
-            let length = chunk.rows * width * 16
-            if offset + length > end { return }
-            materials.uploadInstances(chunk.texture, rows: span(.with { $0.offset = UInt32(offset); $0.length = UInt32(length) }), columns: width, height: chunk.rows)
+            let length: Int = chunk.rows * width * MemoryLayout<SIMD4<Float>>.stride
+            if offset + length > end {
+                return
+            }
+            materials.uploadInstances(
+                chunk.texture,
+                rows: span(
+                    .with { slice in
+                        slice.offset = UInt32(offset)
+                        slice.length = UInt32(length)
+                    }
+                ),
+                columns: width,
+                height: chunk.rows
+            )
             offset += length
         }
     }
 
     private func uploadModule(_ module: ModuleInstances, _ transforms: Sceneapi_V1_Span?) {
-        guard let transforms else { return }
-        var offset = Int(transforms.offset)
-        let end = Int(transforms.offset + transforms.length)
+        guard let transforms else {
+            return
+        }
+        var offset: Int = .init(transforms.offset)
+        let end: Int = .init(transforms.offset + transforms.length)
         for chunk in module.chunks ?? [] {
-            let length = chunk.rows * matrixSize * 4
-            if offset + length > end { return }
-            uploadChunk(chunk, span(.with { $0.offset = UInt32(offset); $0.length = UInt32(length) }))
+            let length: Int = chunk.rows * Self.matrixBytes
+            if offset + length > end {
+                return
+            }
+            uploadChunk(
+                chunk,
+                span(
+                    .with { slice in
+                        slice.offset = UInt32(offset)
+                        slice.length = UInt32(length)
+                    }
+                )
+            )
             offset += length
         }
     }
@@ -762,10 +896,15 @@ final class SceneRenderer {
             _ = materials.uploadInstancePositions(chunk.texture, rows: rows, count: chunk.rows)
             return
         }
-        materials.uploadInstances(chunk.texture, rows: rows, columns: MaterialLibrary.instanceColumns, height: chunk.rows)
+        materials.uploadInstances(
+            chunk.texture,
+            rows: rows,
+            columns: MaterialLibrary.instanceColumns,
+            height: chunk.rows
+        )
         if chunk.basis != nil {
             chunk.basis = nil
-            chunk.basisRetryIn = 30
+            chunk.basisRetryIn = Self.basisRetryFrames
         } else if chunk.basisRetryIn > 0 {
             chunk.basisRetryIn -= 1
         } else {
@@ -775,7 +914,8 @@ final class SceneRenderer {
 
     private func isBasisUnchanged(_ basis: [UInt64], _ rows: UnsafeRawBufferPointer, _ count: Int) -> Bool {
         for row in 0..<count {
-            for index in 0..<6 where rows.loadUnaligned(fromByteOffset: (row * 8 + index) * 8, as: UInt64.self) != basis[row * 6 + index] {
+            for index in 0..<Self.basisWordCount
+            where basisWord(rows, row: row, index: index) != basis[row * Self.basisWordCount + index] {
                 return false
             }
         }
@@ -783,16 +923,25 @@ final class SceneRenderer {
     }
 
     private func copyBasis(_ rows: UnsafeRawBufferPointer, _ count: Int) -> [UInt64] {
-        var basis = [UInt64](repeating: 0, count: count * 6)
+        var basis: [UInt64] = .init(repeating: 0, count: count * Self.basisWordCount)
         for row in 0..<count {
-            for index in 0..<6 { basis[row * 6 + index] = rows.loadUnaligned(fromByteOffset: (row * 8 + index) * 8, as: UInt64.self) }
+            for index in 0..<Self.basisWordCount {
+                basis[row * Self.basisWordCount + index] = basisWord(rows, row: row, index: index)
+            }
         }
         return basis
     }
 
+    private func basisWord(_ rows: UnsafeRawBufferPointer, row: Int, index: Int) -> UInt64 {
+        let offset: Int = row * Self.matrixBytes + index * MemoryLayout<UInt64>.stride
+        return rows.loadUnaligned(fromByteOffset: offset, as: UInt64.self)
+    }
+
     private func readVisibility() -> Bool {
-        let flags = frame.nodeVisible
-        if visible == flags { return false }
+        let flags: Data = frame.nodeVisible
+        if visible == flags {
+            return false
+        }
         visible = flags
         return true
     }
@@ -802,41 +951,56 @@ final class SceneRenderer {
     }
 
     private func isCollapsed(_ node: Int) -> Bool {
-        guard readWorld(node) else { return false }
-        return (0..<3).allSatisfy { column in
-            let start = column * 4
-            return matrix[start] * matrix[start] + matrix[start + 1] * matrix[start + 1] + matrix[start + 2] * matrix[start + 2] == 0
+        guard readWorld(node) else {
+            return false
+        }
+        return (0..<Self.basisColumnCount).allSatisfy { column in
+            let start: Int = column * Self.matrixColumnSize
+            let end: Int = start + Self.basisColumnCount
+            return matrix[start..<end].reduce(0) { $0 + $1 * $1 } == 0
         }
     }
 
     private func toggle(_ entity: UInt32, _ current: Bool, _ show: Bool) -> Bool {
-        guard show != current else { return current }
+        guard show != current else {
+            return current
+        }
         if show { skf_stage_add(stage.stage, entity) } else { skf_stage_remove(stage.stage, entity) }
         return show
     }
 
     private func readWorld(_ node: Int) -> Bool {
-        let worlds = span(frame.nodeWorlds)
-        guard node >= 0, (node + 1) * matrixSize * 4 <= worlds.count, let base = worlds.baseAddress else { return false }
-        matrix.withUnsafeMutableBytes { $0.baseAddress!.copyMemory(from: base.advanced(by: node * matrixSize * 4), byteCount: matrixSize * 4) }
-        return true
+        let worlds: UnsafeRawBufferPointer = span(frame.nodeWorlds)
+        guard let base = worlds.baseAddress, node >= 0, node < worlds.count / Self.matrixBytes else {
+            return false
+        }
+        return matrix.withUnsafeMutableBytes { buffer in
+            guard let destination = buffer.baseAddress else {
+                return false
+            }
+            destination.copyMemory(from: base.advanced(by: node * Self.matrixBytes), byteCount: Self.matrixBytes)
+            return true
+        }
     }
 
     private func setWorld(_ entity: UInt32, _ node: Int) {
-        guard readWorld(node) else { return }
+        guard readWorld(node) else {
+            return
+        }
         skf_transform_set(engine, entity, matrix)
     }
 
     private func applyAperture(_ fNumber: Float) {
-        let n = min(max(fNumber, 0.5), 64)
-        let scale = (n * n) / (defaultAperture * defaultAperture)
-        let shutter = min(max(defaultShutter * scale, 1 / 25000), 60)
-        skf_stage_set_exposure(stage.stage, n, shutter, defaultIso * defaultShutter * scale / shutter)
+        let aperture: Float = min(max(fNumber, Self.minimumAperture), Self.maximumAperture)
+        let defaultShutter: Float = 1 / Self.defaultShutterRate
+        let scale: Float = (aperture * aperture) / (Self.defaultAperture * Self.defaultAperture)
+        let shutter: Float = min(max(defaultShutter * scale, 1 / Self.maximumShutterRate), Self.maximumShutterSeconds)
+        skf_stage_set_exposure(stage.stage, aperture, shutter, Self.defaultIso * defaultShutter * scale / shutter)
     }
 
-    func close() {
+    internal func close() {
         skf_engine_flush_and_wait(engine)
-        moduleSlots.forEach { $0.compactMap { $0 }.forEach(destroyModule) }
+        moduleSlots.forEach { $0.compactMap(\.self).forEach(destroyModule) }
         moduleSlots.removeAll()
         generatedMeshes.forEach { $0.close() }
         for node in meshNodes {
@@ -850,10 +1014,12 @@ final class SceneRenderer {
         geometry.close()
         materials.close()
     }
+
+    deinit {}
 }
 
 extension Array {
-    subscript(safe index: Int) -> Element? {
+    internal subscript(safe index: Int) -> Element? {
         index >= 0 && index < count ? self[index] : nil
     }
 }
