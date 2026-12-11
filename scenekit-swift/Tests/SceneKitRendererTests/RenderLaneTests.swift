@@ -11,4 +11,15 @@ final class RenderLaneTests: XCTestCase {
         XCTAssertEqual(name, "scenekit-render")
         XCTAssertEqual(seen, Array(0..<100))
     }
+
+    func testDrainsAutoreleasedObjectsAfterEachBlock() async {
+        weak var probe: NSObject?
+        await RenderLane.shared.run {
+            let object = NSObject()
+            probe = object
+            _ = Unmanaged.passUnretained(object).retain().autorelease()
+        }
+        await RenderLane.shared.run {}
+        XCTAssertNil(probe)
+    }
 }

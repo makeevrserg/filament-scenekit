@@ -53,6 +53,7 @@ struct PlayerView: View {
             loaded.play()
             scene = loaded
         } catch {
+            guard !Task.isCancelled else { return }
             failure = "\(error)"
         }
     }

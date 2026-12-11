@@ -23,7 +23,7 @@ final class RenderLane: Thread {
     }
 
     func post(_ block: @escaping () -> Void) {
-        CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue, block)
+        CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) { autoreleasepool(invoking: block) }
         CFRunLoopWakeUp(runLoop)
     }
 
