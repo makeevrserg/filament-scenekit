@@ -16,6 +16,12 @@ fn items(v: Option<&Value>) -> Vec<&Value> {
     }
 }
 
+pub fn select_block_materials(block: &Value) -> Vec<String> {
+    let procedural = block.pointer("/procedural/material").and_then(Value::as_str);
+    let primitives = items(block.get("primitives")).into_iter().filter_map(|p| p.get("material").and_then(Value::as_str));
+    procedural.into_iter().chain(primitives).map(String::from).collect()
+}
+
 pub fn scan(manifest: &Value) -> Usage {
     let mut usage = Usage::default();
     let mut db_materials: HashMap<String, Vec<String>> = HashMap::new();

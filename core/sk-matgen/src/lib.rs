@@ -5,7 +5,11 @@ mod usage;
 
 use graph::{Compiled, Ty, Uniform};
 use serde_json::{json, Map, Value};
+use std::collections::HashMap;
 use std::path::PathBuf;
+
+const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -13,6 +17,7 @@ pub enum Kind {
     Mesh,
     Instanced,
     Flow,
+    Motion,
 }
 
 impl Kind {
@@ -22,6 +27,7 @@ impl Kind {
             Kind::Mesh => ".mesh",
             Kind::Instanced => ".instanced",
             Kind::Flow => ".flow",
+            Kind::Motion => ".motion",
         }
     }
 
@@ -31,6 +37,7 @@ impl Kind {
             Kind::Mesh => "mesh",
             Kind::Instanced => "instanced",
             Kind::Flow => "flow",
+            Kind::Motion => "motion",
         }
     }
 }
@@ -40,10 +47,15 @@ pub struct Options {
     pub asset_root: Option<PathBuf>,
 }
 
-pub struct Variant {
-    pub id: String,
-    pub kind: Kind,
+pub struct Shader {
+    pub file: String,
     pub source: String,
+}
+
+pub struct Variant {
+    pub kind: Kind,
+    pub shader: String,
+    pub key: String,
 }
 
 pub struct Material {
@@ -53,17 +65,14 @@ pub struct Material {
 }
 
 pub struct Output {
+    pub shaders: Vec<Shader>,
     pub materials: Vec<Material>,
     pub warnings: Vec<String>,
 }
 
 pub fn generate(manifest_json: &str) -> Vec<(String, String)> {
     match generate_full(manifest_json, &Options::default()) {
-        Ok(out) => out
-            .materials
-            .into_iter()
-            .flat_map(|m| m.variants.into_iter().map(|v| (v.id, v.source)))
-            .collect(),
+        Ok(out) => out.shaders.into_iter().map(|shader| (shader.file, shader.source)).collect(),
         Err(_) => Vec::new(),
     }
 }
@@ -75,7 +84,9 @@ pub fn generate_full(manifest_json: &str, opts: &Options) -> Result<Output, Stri
         .and_then(Value::as_array)
         .ok_or_else(|| "manifest has no materialOverrides".to_string())?;
     let usage = usage::scan(&manifest);
-    let mut out = Output { materials: Vec::new(), warnings: Vec::new() };
+    let motion = select_motion_materials(manifest_json, &manifest)?;
+    let mut out = Output { shaders: Vec::new(), materials: Vec::new(), warnings: Vec::new() };
+    let mut shader_files: HashMap<String, Variant> = HashMap::new();
     for m in mats {
         let id = m
             .get("id")
@@ -94,17 +105,48 @@ pub fn generate_full(manifest_json: &str, opts: &Options) -> Result<Output, Stri
         if usage.flow.contains(&id) {
             kinds.push(Kind::Flow);
         }
-        let variants = kinds
-            .iter()
-            .map(|k| Variant {
-                id: format!("{}{}", id, k.suffix()),
-                kind: *k,
-                source: if *k == Kind::Flow { emit::flow_source(&id, &c) } else { emit::source(&id, m, &c, *k) },
-            })
-            .collect();
-        out.materials.push(Material { params: params_json(&id, m, &c, &kinds), id, variants });
+        if motion.contains(&id) {
+            kinds.push(Kind::Motion);
+        }
+        let mut variants = Vec::new();
+        for kind in kinds {
+            let render = |name: &str| if kind == Kind::Flow { emit::flow_source(name, &c) } else { emit::source(name, m, &c, kind) };
+            let content = render("");
+            let variant = match shader_files.get(&content) {
+                Some(known) => Variant { kind, shader: known.shader.clone(), key: known.key.clone() },
+                None => {
+                    let file = format!("{}{}", id, kind.suffix());
+                    let source = render(&emit::build_shader_name(&file));
+                    let key = build_shader_key(&source);
+                    out.shaders.push(Shader { source, file: file.clone() });
+                    shader_files.insert(content, Variant { kind, shader: file.clone(), key: key.clone() });
+                    Variant { kind, shader: file, key }
+                }
+            };
+            variants.push(variant);
+        }
+        out.materials.push(Material { params: params_json(&id, m, &c, &variants), id, variants });
     }
     Ok(out)
+}
+
+fn select_motion_materials(manifest_json: &str, manifest: &Value) -> Result<Vec<String>, String> {
+    let prepared = sk_core::Prepared::from_json(manifest_json).map_err(|e| e.to_string())?;
+    let datablocks = prepared.select_motion_datablocks();
+    let blocks = manifest.get("datablocks").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let mut materials: Vec<String> = blocks
+        .iter()
+        .filter(|block| block.get("uid").and_then(Value::as_str).is_some_and(|uid| datablocks.iter().any(|datablock| datablock == uid)))
+        .flat_map(usage::select_block_materials)
+        .collect();
+    materials.sort_unstable();
+    materials.dedup();
+    Ok(materials)
+}
+
+fn build_shader_key(source: &str) -> String {
+    let hash = source.bytes().fold(FNV_OFFSET, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME));
+    format!("{hash:016x}")
 }
 
 fn ty_name(t: Ty) -> &'static str {
@@ -127,7 +169,7 @@ fn uniform_json(u: &Uniform) -> Value {
     })
 }
 
-fn params_json(id: &str, m: &Value, c: &Compiled, kinds: &[Kind]) -> Value {
+fn params_json(id: &str, m: &Value, c: &Compiled, variants: &[Variant]) -> Value {
     let uniforms: Vec<&Uniform> = c.surface.iter().chain(c.nodes.iter()).collect();
     let mut paths = Map::new();
     for u in &uniforms {
@@ -187,7 +229,7 @@ fn params_json(id: &str, m: &Value, c: &Compiled, kinds: &[Kind]) -> Value {
             })
         })
         .collect();
-    if kinds.contains(&Kind::Instanced) {
+    if variants.iter().any(|variant| matches!(variant.kind, Kind::Instanced | Kind::Motion)) {
         samplers.push(json!({
             "name": "instanceTransforms",
             "type": "sampler2d",
@@ -203,9 +245,9 @@ fn params_json(id: &str, m: &Value, c: &Compiled, kinds: &[Kind]) -> Value {
         "shadingModel": emit::shading_model(m),
         "blending": emit::blending(m),
         "doubleSided": m.get("doubleSided").and_then(Value::as_bool).unwrap_or(false),
-        "variants": kinds
+        "variants": variants
             .iter()
-            .map(|k| json!({ "id": format!("{}{}", id, k.suffix()), "kind": k.name(), "file": format!("{}{}.mat", id, k.suffix()) }))
+            .map(|variant| json!({ "id": format!("{}{}", id, variant.kind.suffix()), "kind": variant.kind.name(), "file": format!("{}.mat", variant.shader), "key": variant.key }))
             .collect::<Vec<_>>(),
         "uniforms": uniforms.iter().map(|u| uniform_json(u)).collect::<Vec<_>>(),
         "samplers": samplers,

@@ -59,9 +59,14 @@ pub struct Compiled {
     pub vtx: Vec<String>,
     pub uv0: bool,
     pub noise: bool,
+    pub vertex_octaves: bool,
     pub order: Vec<String>,
     pub slots: HashMap<&'static str, String>,
 }
+
+const NOISE_DEFAULT_OCTAVES: i64 = 5;
+const MAX_OCTAVES: i64 = 16;
+const VERTEX_COMPONENTS: [&str; 4] = ["x", "y", "z", "w"];
 
 type Table = &'static [(&'static str, Ty, &'static [f64])];
 
@@ -241,6 +246,7 @@ struct G<'a> {
     pending: Vec<(usize, usize, u64)>,
     uv0: bool,
     noise: bool,
+    vertex_octaves: bool,
     warnings: &'a mut Vec<String>,
 }
 
@@ -263,6 +269,34 @@ impl<'a> G<'a> {
 
     fn warn(&mut self, s: String) {
         self.warnings.push(s);
+    }
+
+    fn is_animated(&self, node: &str, input: &str) -> bool {
+        let path = format!("nodes/{}/inputs/{}", node, input);
+        ["timelines", "bindingsGraph", "scene"].iter().any(|key| self.manifest.get(*key).is_some_and(|section| section.to_string().contains(&path)))
+    }
+
+    fn static_octaves(&self, id: &str, node: &Value, input: &str) -> Option<i64> {
+        if self.link(node, input).is_some() || self.is_animated(id, input) {
+            return None;
+        }
+        let value = node.pointer(&format!("/inputs/{}", input)).and_then(f64_of)?;
+        Some((value + 0.5).floor() as i64)
+    }
+
+    fn turbulence_vertex_octaves(&self, id: &str, node: &Value) -> Option<usize> {
+        let octaves = self.static_octaves(id, node, "octaves").unwrap_or(NOISE_DEFAULT_OCTAVES).clamp(1, MAX_OCTAVES);
+        let vertex = self.static_octaves(id, node, "vertexOctaves")?.clamp(0, MAX_OCTAVES);
+        let count = vertex.min(octaves) as usize;
+        let octaves_fixed = self.link(node, "octaves").is_none() && !self.is_animated(id, "octaves");
+        (octaves_fixed && count > 0 && self.vtx_count + count <= VERTEX_COMPONENTS.len()).then_some(count)
+    }
+
+    fn vertex_covers_fragment(&self, id: &str, node: &Value) -> bool {
+        let octaves = self.static_octaves(id, node, "octaves").unwrap_or(NOISE_DEFAULT_OCTAVES).clamp(1, MAX_OCTAVES);
+        let vertex = self.static_octaves(id, node, "vertexOctaves").map(|value| value.clamp(0, MAX_OCTAVES));
+        let octaves_fixed = self.link(node, "octaves").is_none() && !self.is_animated(id, "octaves");
+        octaves_fixed && vertex.is_some_and(|vertex| vertex >= octaves)
     }
 
     fn visit(&mut self, id: &str) -> Result<(), String> {
@@ -595,12 +629,38 @@ impl<'a> G<'a> {
                         turb
                     )
                 };
-                let has_vertex = node.pointer("/inputs/vertexOctaves").is_some() && self.vtx_count < 4;
-                if node.pointer("/inputs/vertexOctaves").is_some() && self.vtx_count >= 4 {
+                let hoisted = if turb { self.turbulence_vertex_octaves(id, node) } else { None };
+                let has_vertex = node.pointer("/inputs/vertexOctaves").is_some() && self.vtx_count < VERTEX_COMPONENTS.len();
+                if node.pointer("/inputs/vertexOctaves").is_some() && self.vtx_count >= VERTEX_COMPONENTS.len() {
                     self.warn(format!("{}: more than 4 vertex noise nodes; evaluating in the fragment stage", id));
                 }
-                if has_vertex {
-                    let comp = ["x", "y", "z", "w"][self.vtx_count];
+                if let Some(count) = hoisted {
+                    let first = self.vtx_count;
+                    self.vtx_count += count;
+                    self.vertex_octaves = true;
+                    let mut terms: Vec<String> = Vec::new();
+                    for octave in 0..count {
+                        let comp = VERTEX_COMPONENTS[first + octave];
+                        self.vtx.push(format!(
+                            "        material.skVtx.{} = skm_noise_octave({}, {}, {}, {}, {}, {});",
+                            comp,
+                            pos_v,
+                            p(k, "seed"),
+                            p(k, "phase"),
+                            p(k, "loopCells"),
+                            p(k, "lacunarity"),
+                            octave
+                        ));
+                        terms.push(format!("sk_turbulence_term(sk_octave_amp({}, {}), variable_skVtx.{})", p(k, "omega"), octave, comp));
+                    }
+                    let rest = if count < self.static_octaves(id, node, "octaves").unwrap_or(NOISE_DEFAULT_OCTAVES).clamp(1, MAX_OCTAVES) as usize {
+                        format!(" + sk_fbm_acc({}, {}, 16)", args(&pos_f), count)
+                    } else {
+                        String::new()
+                    };
+                    self.code.push(format!("        float a{} = {}{};", k, terms.join(" + "), rest));
+                } else if has_vertex {
+                    let comp = VERTEX_COMPONENTS[self.vtx_count];
                     self.vtx_count += 1;
                     self.vtx.push(format!(
                         "        material.skVtx.{} = sk_fbm_acc({}, 0, sk_vertex_octaves({}, {}));",
@@ -609,14 +669,18 @@ impl<'a> G<'a> {
                         p(k, "vertexOctaves"),
                         p(k, "octaves")
                     ));
-                    self.code.push(format!(
-                        "        int nv{k} = sk_vertex_octaves({}, {});\n        float a{k} = variable_skVtx.{} + sk_fbm_acc({}, nv{k}, 16);",
-                        p(k, "vertexOctaves"),
-                        p(k, "octaves"),
-                        comp,
-                        args(&pos_f),
-                        k = k
-                    ));
+                    if self.vertex_covers_fragment(id, node) {
+                        self.code.push(format!("        float a{k} = variable_skVtx.{};", comp, k = k));
+                    } else {
+                        self.code.push(format!(
+                            "        int nv{k} = sk_vertex_octaves({}, {});\n        float a{k} = variable_skVtx.{} + sk_fbm_acc({}, nv{k}, 16);",
+                            p(k, "vertexOctaves"),
+                            p(k, "octaves"),
+                            comp,
+                            args(&pos_f),
+                            k = k
+                        ));
+                    }
                 } else {
                     self.code.push(format!("        float a{} = sk_fbm_acc({}, 0, 16);", k, args(&pos_f)));
                 }
@@ -661,6 +725,7 @@ pub fn compile(
         pending: Vec::new(),
         uv0: false,
         noise: false,
+        vertex_octaves: false,
         warnings,
     };
     let mut slots: HashMap<&'static str, String> = HashMap::new();
@@ -694,6 +759,7 @@ pub fn compile(
         vtx: g.vtx,
         uv0: g.uv0,
         noise: g.noise,
+        vertex_octaves: g.vertex_octaves,
         order: g.order,
         slots,
     })

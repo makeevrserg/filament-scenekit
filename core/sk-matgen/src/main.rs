@@ -73,6 +73,18 @@ fn compile(matc: &Path, flags: &[String], mat: &Path) -> Result<(), String> {
     }
 }
 
+fn remove_stale_outputs(dir: &Path) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+        let generated = name.ends_with(".params.json") || matches!(path.extension().and_then(|extension| extension.to_str()), Some("mat" | "filamat"));
+        if generated {
+            std::fs::remove_file(&path)?;
+        }
+    }
+    Ok(())
+}
+
 fn main() {
     let args = parse();
     let text = std::fs::read_to_string(&args.manifest).unwrap_or_else(|e| {
@@ -91,6 +103,10 @@ fn main() {
         eprintln!("cannot create {}: {}", args.out_dir.display(), e);
         std::process::exit(1);
     });
+    remove_stale_outputs(&args.out_dir).unwrap_or_else(|error| {
+        eprintln!("cannot clean {}: {}", args.out_dir.display(), error);
+        std::process::exit(1);
+    });
     let mut flags: Vec<String> = args.preset.as_deref().map(preset_flags).unwrap_or_default().into_iter().map(String::from).collect();
     flags.extend(args.extra.iter().cloned());
     let mut failed = 0;
@@ -100,23 +116,23 @@ fn main() {
             eprintln!("write failed: {}", e);
             std::process::exit(1);
         });
-        for v in &m.variants {
-            let path = args.out_dir.join(format!("{}.mat", v.id));
-            std::fs::write(&path, &v.source).unwrap_or_else(|e| {
-                eprintln!("write failed: {}", e);
-                std::process::exit(1);
-            });
-            if args.preset.is_some() {
-                match compile(&args.matc, &flags, &path) {
-                    Ok(()) => println!("ok   {}", v.id),
-                    Err(e) => {
-                        failed += 1;
-                        println!("FAIL {}\n{}", v.id, e);
-                    }
+    }
+    for shader in &output.shaders {
+        let path = args.out_dir.join(format!("{}.mat", shader.file));
+        std::fs::write(&path, &shader.source).unwrap_or_else(|e| {
+            eprintln!("write failed: {}", e);
+            std::process::exit(1);
+        });
+        if args.preset.is_some() {
+            match compile(&args.matc, &flags, &path) {
+                Ok(()) => println!("ok   {}", shader.file),
+                Err(e) => {
+                    failed += 1;
+                    println!("FAIL {}\n{}", shader.file, e);
                 }
-            } else {
-                println!("wrote {}", v.id);
             }
+        } else {
+            println!("wrote {}", shader.file);
         }
     }
     for w in &output.warnings {

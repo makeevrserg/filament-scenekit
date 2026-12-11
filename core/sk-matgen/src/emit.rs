@@ -3,8 +3,14 @@ use crate::Kind;
 use serde_json::Value;
 
 const BASE: &str = include_str!("glsl/base.glsl");
-const NOISE: &str = include_str!("glsl/noise.glsl");
+const NOISE_LATTICE: &str = include_str!("glsl/noise_lattice.glsl");
+const NOISE_FBM: &str = include_str!("glsl/noise.glsl");
+const NOISE_OCTAVE: &str = include_str!("glsl/noise_octave.glsl");
+const NOISE_TURBULENCE: &str = include_str!("glsl/noise_turbulence.glsl");
 const BUMP: &str = include_str!("glsl/bump.glsl");
+const MOTION: &str = include_str!("glsl/motion.glsl");
+const PERMUTATION_SIZE: usize = 256;
+const VARIANT_FILTER: &str = "[ skinning, stereo ]";
 
 pub fn shading_model(m: &Value) -> &'static str {
     if m.get("materialType").and_then(Value::as_str) != Some("lit") {
@@ -34,17 +40,66 @@ fn ident(id: &str) -> String {
     id.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect()
 }
 
-pub fn source(id: &str, m: &Value, c: &Compiled, kind: Kind) -> String {
+fn mediump_lattice() -> String {
+    format!("    precision mediump float;\n    precision mediump int;\n{}    precision highp float;\n    precision highp int;\n", [NOISE_LATTICE, NOISE_OCTAVE].concat().replace("sk_", "skm_"))
+}
+
+fn build_motion_library() -> String {
+    use sk_core::motion;
+    let permutation: Vec<String> = sk_core::Perlin::default().permutation()[..PERMUTATION_SIZE].iter().map(u8::to_string).collect();
+    let ints = [
+        ("SK_MO_GRID_SIZE", motion::SLOT_GRID_SIZE),
+        ("SK_MO_GRID_COUNT", motion::SLOT_GRID_COUNT),
+        ("SK_MO_MODULE_SCALE", motion::SLOT_MODULE_SCALE),
+        ("SK_MO_ATTRACT", motion::SLOT_ATTRACT),
+        ("SK_MO_CURL_TIME", motion::SLOT_CURL_TIME),
+        ("SK_MO_CURL_LIFE", motion::SLOT_CURL_LIFE),
+        ("SK_MO_CURL_FOLLOW", motion::SLOT_CURL_FOLLOW),
+        ("SK_MO_CURL_AXIS", motion::SLOT_CURL_AXIS),
+        ("SK_MO_RANDOM_POSITION", motion::SLOT_RANDOM_POSITION),
+        ("SK_MO_RANDOM_ROTATION", motion::SLOT_RANDOM_ROTATION),
+        ("SK_MO_RANDOM_BASE", motion::SLOT_RANDOM_BASE),
+        ("SK_MO_RANDOM_OCTAVES", motion::SLOT_RANDOM_OCTAVES),
+        ("SK_MO_RANDOM_OFFSETS", motion::SLOT_RANDOM_OFFSETS),
+        ("SK_MO_TEXEL_GRID", motion::TEXEL_GRID),
+        ("SK_MO_TEXEL_BIRTH", motion::TEXEL_BIRTH),
+        ("SK_MO_TEXEL_ORIENTATION", motion::TEXEL_ORIENTATION),
+        ("SK_MO_TEXEL_PATH", motion::TEXEL_PATH),
+    ];
+    let floats = [
+        ("SK_MO_STEP", motion::PATH_STEP),
+        ("SK_MO_PI", std::f32::consts::PI),
+        ("SK_MO_TAU", std::f32::consts::TAU),
+        ("SK_MO_RADIANS_PER_DEGREE", std::f32::consts::PI / 180.0),
+    ];
+    let mut out = String::from("    precision highp float;\n    precision highp int;\n");
+    out.push_str(&format!("    const int SK_MO_PERM[{PERMUTATION_SIZE}] = int[{PERMUTATION_SIZE}]({});\n", permutation.join(", ")));
+    for (name, value) in ints {
+        out.push_str(&format!("    const int {name} = {value};\n"));
+    }
+    for (name, value) in floats {
+        out.push_str(&format!("    const highp float {name} = {value:?};\n"));
+    }
+    out.push_str(MOTION);
+    out
+}
+
+pub fn build_shader_name(file: &str) -> String {
+    format!("sk_{}", ident(file))
+}
+
+pub fn source(name: &str, m: &Value, c: &Compiled, kind: Kind) -> String {
     let model = shading_model(m);
     let blend = blending(m);
     let lit = model != "unlit";
-    let instanced = kind == Kind::Instanced;
+    let moving = kind == Kind::Motion;
+    let instanced = kind == Kind::Instanced || moving;
     let color = if kind == Kind::Mesh { "" } else { " * getColor()" };
     let vertex_noise = !c.vtx.is_empty();
     let bump = if lit { c.slots.get("bump") } else { None };
 
     let mut head: Vec<String> = Vec::new();
-    head.push(format!("    name : sk_{}{},", ident(id), kind.suffix().replace('.', "_")));
+    head.push(format!("    name : {},", name));
     head.push(format!("    shadingModel : {},", model));
     head.push(format!("    blending : {},", blend));
     if blend == "masked" {
@@ -57,6 +112,7 @@ pub fn source(id: &str, m: &Value, c: &Compiled, kind: Kind) -> String {
         head.push("    postLightingBlending : multiply,".to_string());
     }
     head.push("    culling : back,".to_string());
+    head.push(format!("    variantFilter : {VARIANT_FILTER},"));
     if m.get("doubleSided").and_then(Value::as_bool) == Some(true) {
         head.push("    doubleSided : true,".to_string());
     }
@@ -98,6 +154,9 @@ pub fn source(id: &str, m: &Value, c: &Compiled, kind: Kind) -> String {
     if instanced {
         params.push("        { type : sampler2d, format : float, precision : high, name : instanceTransforms }".to_string());
     }
+    if moving {
+        params.push(format!("        {{ type : float4[{}], name : motion, precision : high }}", sk_core::motion::UNIFORM_SLOTS));
+    }
     head.push(format!("    parameters : [\n{}\n    ]", params.join(",\n")));
 
     let mut out = String::new();
@@ -109,7 +168,14 @@ pub fn source(id: &str, m: &Value, c: &Compiled, kind: Kind) -> String {
         out.push_str("vertex {\n");
         if vertex_noise {
             out.push_str(BASE);
-            out.push_str(NOISE);
+            out.push_str(NOISE_LATTICE);
+            out.push_str(NOISE_FBM);
+            if c.vertex_octaves {
+                out.push_str(&mediump_lattice());
+            }
+        }
+        if moving {
+            out.push_str(&build_motion_library());
         }
         out.push_str("    void materialVertex(inout MaterialVertexInputs material) {\n");
         if c.noise {
@@ -122,10 +188,14 @@ pub fn source(id: &str, m: &Value, c: &Compiled, kind: Kind) -> String {
                 out.push('\n');
             }
         }
-        if instanced {
+        if moving {
+            out.push_str("        mat4 sk_m = sk_motion_matrix(instance_index);\n        vec3 sk_p = (sk_m * vec4(getPosition().xyz, 1.0)).xyz;\n");
+        } else if instanced {
             out.push_str(
                 "        mat4 sk_m = mat4(\n            texelFetch(materialParams_instanceTransforms, ivec2(0, instance_index), 0),\n            texelFetch(materialParams_instanceTransforms, ivec2(1, instance_index), 0),\n            texelFetch(materialParams_instanceTransforms, ivec2(2, instance_index), 0),\n            texelFetch(materialParams_instanceTransforms, ivec2(3, instance_index), 0));\n        vec3 sk_p = (sk_m * vec4(getPosition().xyz, 1.0)).xyz;\n",
             );
+        }
+        if instanced {
             if lit {
                 out.push_str("        material.worldNormal = normalize(getWorldFromModelNormalMatrix() * (mat3(sk_m[0].xyz, sk_m[1].xyz, sk_m[2].xyz) * (inverse(getWorldFromModelNormalMatrix()) * material.worldNormal)));\n");
             }
@@ -137,7 +207,11 @@ pub fn source(id: &str, m: &Value, c: &Compiled, kind: Kind) -> String {
     out.push_str("fragment {\n");
     out.push_str(BASE);
     if c.noise {
-        out.push_str(NOISE);
+        out.push_str(NOISE_LATTICE);
+        out.push_str(NOISE_FBM);
+        if c.vertex_octaves {
+            out.push_str(NOISE_TURBULENCE);
+        }
     }
     if bump.is_some() {
         out.push_str(BUMP);
@@ -202,7 +276,7 @@ pub fn source(id: &str, m: &Value, c: &Compiled, kind: Kind) -> String {
 
 const FLOW_PARAMS: [&str; 5] = ["baseColorFactor", "metallicFactor", "roughnessFactor", "emissiveFactor", "emissiveStrength"];
 
-pub fn flow_source(id: &str, c: &Compiled) -> String {
+pub fn flow_source(name: &str, c: &Compiled) -> String {
     let mut params: Vec<String> = c.surface.iter().filter(|u| FLOW_PARAMS.contains(&u.name.as_str())).map(decl).collect();
     for name in ["pulseCount", "pulseLength", "pulseTail", "pulseSpread"] {
         params.push(format!("        {{ type : float, name : {} }}", name));
@@ -212,10 +286,11 @@ pub fn flow_source(id: &str, c: &Compiled) -> String {
     let emissive = if has("emissiveFactor") { "materialParams.emissiveFactor * materialParams.emissiveStrength" } else { "vec3(0.0)" };
     format!(
         "material {{
-    name : sk_{id}_flow,
+    name : {name},
     shadingModel : lit,
     blending : opaque,
     culling : back,
+    variantFilter : {VARIANT_FILTER},
     flipUV : false,
     requires : [ color, custom0 ],
     variables : [ {{ name : flow, precision : high }} ],
@@ -255,7 +330,7 @@ fragment {{
     }}
 }}
 ",
-        id = ident(id),
+        name = name,
         params = params.join(",\n"),
         emissive = emissive
     )

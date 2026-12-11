@@ -13,6 +13,7 @@ name = "sk-matgen"
 path = "src/main.rs"
 
 [dependencies]
+sk-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
