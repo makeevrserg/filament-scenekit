@@ -1,0 +1,27 @@
+#!/bin/bash
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+core="$here/../core"
+out="$here/build"
+targets=(aarch64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim)
+
+cd "$core"
+for target in "${targets[@]}"; do
+  cargo rustc --release -p sk-ffi --lib --crate-type staticlib --target "$target"
+done
+cargo build --release -p sk-ffi
+
+rm -rf "$out" && mkdir -p "$out/headers"
+"$core/target/release/uniffi-bindgen" generate --library "$core/target/release/libsk_ffi.dylib" \
+  --language swift --out-dir "$out/bindings"
+cp "$out/bindings/sk_ffiFFI.h" "$out/headers/"
+cp "$out/bindings/sk_ffiFFI.modulemap" "$out/headers/module.modulemap"
+cp "$out/bindings/sk_ffi.swift" "$here/Sources/SceneKitCore/sk_ffi.swift"
+
+args=()
+for target in "${targets[@]}"; do
+  args+=(-library "$core/target/$target/release/libsk_ffi.a" -headers "$out/headers")
+done
+rm -rf "$here/SkFFI.xcframework"
+xcodebuild -create-xcframework "${args[@]}" -output "$here/SkFFI.xcframework"
