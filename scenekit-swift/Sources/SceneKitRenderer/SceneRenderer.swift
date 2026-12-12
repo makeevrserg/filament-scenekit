@@ -38,6 +38,7 @@ internal final class SceneRenderer {
     private var seenRevision: UInt64 = 0
     internal var isFullApplyPending: Bool = true
     internal var frame: Sceneapi_V1_Frame = .init()
+    internal var stats: SceneKitFrameStats = .init()
     internal let castsShadows: Bool
     internal let look: SceneLook
     internal let materials: MaterialLibrary
@@ -220,7 +221,11 @@ internal final class SceneRenderer {
     }
 
     internal func step(_ seconds: Float) {
+        let start: UInt64 = DispatchTime.now().uptimeNanoseconds
         let view: FrameView = core.tick(dtSeconds: seconds)
+        let ticked: UInt64 = DispatchTime.now().uptimeNanoseconds
+        stats.tickNanos += ticked - start
+        defer { stats.applyNanos += DispatchTime.now().uptimeNanoseconds - ticked }
         if !view.changed, view.revision == seenRevision + 1 {
             data = view.dataBuffer
             seenRevision = view.revision

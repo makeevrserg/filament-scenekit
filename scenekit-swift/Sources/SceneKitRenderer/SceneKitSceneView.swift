@@ -10,10 +10,11 @@ public struct SceneKitSceneView: View {
     @State private var inViewport: Bool = true
     private let scene: SceneKitScene?
     private let isVisible: Bool
+    private let pixelScale: CGFloat?
 
     public var body: some View {
         let visible: Bool = appeared && isVisible && inViewport && phase != .background
-        let surface: SceneSurface = .init(scene: scene, visible: visible)
+        let surface: SceneSurface = .init(scene: scene, visible: visible, pixelScale: pixelScale)
         Group {
             if #available(iOS 18, macOS 15, *) {
                 surface.onScrollVisibilityChange(threshold: Self.visibilityThreshold) { inViewport = $0 }
@@ -26,8 +27,9 @@ public struct SceneKitSceneView: View {
     }
 
     /// Creates a view that shows `scene`, or an empty surface when it is `nil`.
-    public init(scene: SceneKitScene?, isVisible: Bool = true) {
+    public init(scene: SceneKitScene?, isVisible: Bool = true, pixelScale: CGFloat? = nil) {
         self.scene = scene
         self.isVisible = isVisible
+        self.pixelScale = pixelScale
     }
 }
