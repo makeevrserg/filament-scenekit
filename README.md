@@ -518,6 +518,41 @@ Example consumer, 120 Hz phone, release + speed-profile, 30 fps target, Vulkan b
 
 Known remaining drops: GPU back-pressure during a full-screen blended effect at Start, and 480-520 ms waits when a card view creates its surface after navigation.
 
+### iOS benchmark against TrideKit
+
+`scenekit-swift/Benchmarks/` holds two apps with one shared harness: `SceneKitBench` (this renderer) and `TrideBench` (TrideKit 0.24.0 from `github.com/trideapp/tride-ios`). They cannot share one Xcode project, because both packages declare a target named `Filament`. Both apps draw full screen at the screen's native scale (the default of both libraries), at 60 fps unless `FPS` is set. TrideKit draws with `renderPolicy: .continuous`.
+
+Scenes: both apps play the same `.trd` files from `reference/trd/<scene>.trd` (gitignored; `TRD_DIR` overrides it). The current set is busy, hardwork and zen of Tride 0.80.0. TrideKit bundles the `.trd` as is; its `TrideMaterials` plugin precompiles the shaders at build time. For this renderer the script unzips the same `.trd`, runs `sk-matgen --compile desktop` into `materials/` and `--compile ios` into `materials-ios/`, runs `sk-pack`, and bundles the folder without the top-level `manifest.json`, `assets/textures`, `assets/datablocks` and the material sources. The phone compiles our Metal source on the first run and caches it. It caches the folder in `/tmp/scenekit-bench/scenes/` until the `.trd` changes; it needs `matc` and `basisu` from `scenekit-swift/build-xcframework.sh`. The Godot exports in `Examples/SceneKitPlayer/Scenes` are remakes of these scenes (their exporter writes `trideRuntimeVersion` 0.78.0 as a constant), not the same files, so the benchmark does not use them.
+
+```sh
+cd scenekit-swift/Benchmarks
+TEAM=<team id> ./bench.sh both session            # FPS=30; WORK_SECONDS=300 for a soak
+TEAM=<team id> RUNS=5 CLEAN=1 ./bench.sh both cold
+TEAM=<team id> ./bench.sh both switch
+TEAM=<team id> ./bench.sh both look
+```
+
+The script builds Release, installs on the connected iPhone (`DEVICE=<udid>` to pick one), runs, and writes `.ignore/bench/<time>-<scenario>-<fps>fps/`: console logs, `*.jsonl`, screenshots and `report.md`. `python3 compare.py <folder>` rebuilds the report. The app waits up to 10 minutes for the `nominal` thermal state before it starts.
+
+| Scenario | Steps | Answers |
+|---|---|---|
+| `cold` | A fresh process per run: load one scene with the session bindings, play, measure 5 s. `RUNS` launches per scene. With `CLEAN=1` run 1 is the first launch after install. | Load time, first frame, launch to first frame, memory, early hitches |
+| `session` | The BUSY session per scene: session bindings, 5 s warm-up, `idle` 15 s; fire `start`, `start` 10 s; `work`: `work_elapsed` 0 to 1 once a second for `WORK_SECONDS` (60); `work_rest` true, `rest` 15 s; `pause` true, `pause` 10 s; zen only: fire `finish`, `finale` 10 s; `stop()`, `stopped` 10 s; `play()`, `resumed` 5 s. | Steady pacing, GPU and CPU per frame, the start transition, the cost of a stopped scene, resume latency. With `FPS=30` and a long `WORK_SECONDS`: the 30 fps cost and a soak. |
+| `switch` | busy, hardwork, zen three times in a row with the card bindings, 5 s each. | Switch latency, the gap between the old scene's last frame and the new scene's first (`swapGapMs`), memory growth |
+| `look` | Load with the session bindings without playing, step in 1/60 s steps, screenshot at idle 2 s, start +1 s, start +5 s, `work_elapsed` 0.5 +1 s. | Whether both draw the same picture: PSNR per shot and `look-<shot>.png` (ours, TrideKit, difference) |
+
+The harness measures both libraries with the same host code:
+
+- **Frames.** `CAMetalLayer.nextDrawable` is swizzled. Each drawable reports its `presentedTime` (`timing: presented` in the `load` line). Where drawables have no presented handler (the iOS Simulator), the acquire time stands in (`timing: acquired`).
+- **GPU.** `MTLCommandBuffer.commit` is swizzled to add a completed handler; `gpuEndTime - gpuStartTime` is summed per window. GPU time is measured at the current GPU clock, which drops when the load is low: read it together with fps and hitches. The Simulator reports no real GPU time.
+- **CPU.** `getrusage` for the process, `thread_info` for the main thread. TrideKit draws on the main thread; this renderer draws on its render lane.
+- **Main thread.** A main-thread `CADisplayLink`; `mainLate` counts callbacks later than 1.5 frames.
+- **Memory and heat.** `phys_footprint`; `ProcessInfo.thermalState` per second.
+
+Each measured window prints a `window` line: `fps`, frame intervals `p50`/`p95`/`p99`/`maxMs`, `hitches` (intervals over 1.5 frames), `gaps50`, `gpuMsPerFrame`, `cpuPct`, `mainCpuPct`, `mainLate`, `memMB`, and `firstPresentMs` from the window start (the resume latency in `resumed`). `sample` lines give the same per second.
+
+Not covered yet: a pixel scale below native (BUSY draws at 2x in the nominal thermal state; `SceneKitSceneView` has no pixel scale), several views at once, touches, energy. Instruments' Metal System Trace over a cable works with both apps.
+
 ## 9. Conventions for agents
 
 - **Notes and handoffs go in `.ignore/`** (gitignored): `.ignore/handoff-<topic>.md`, reports in `.ignore/reports/`, logs in `.ignore/logs/`. Write what changed, what was measured (with commands and numbers), what was not run, and the device checks still to do. Treat older handoffs as history: the code may have moved on; check the code.

@@ -7,3 +7,4 @@ Filament.xcframework/
 *.xcodeproj/
 Sources/SceneKitRenderer/Proto/
 Examples/SceneKitPlayer/Scenes/
+Benchmarks/*/Scenes/
