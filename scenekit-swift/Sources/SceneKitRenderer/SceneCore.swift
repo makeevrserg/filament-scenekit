@@ -61,9 +61,14 @@ internal final class SceneCore {
             return
         }
         stage.setViewport(width: width, height: height)
-        if stage.isStale, skf_stage_render(stage.stage, swapChain, 0) {
-            stage.isStale = false
-            hasPresented = true
+        if stage.isStale {
+            if skf_stage_render(stage.stage, swapChain, 0) {
+                stage.isStale = false
+                hasPresented = true
+                renderer.stats.framesDrawn += 1
+            } else {
+                renderer.stats.framesDroppedByGpu += 1
+            }
         }
         if hasPresented {
             renderer.buildDeferred()

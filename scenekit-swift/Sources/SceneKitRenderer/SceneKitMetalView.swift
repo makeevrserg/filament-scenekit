@@ -31,6 +31,15 @@ public final class SceneKitMetalView: PlatformView {
         }
     }
 
+    public var pixelScale: CGFloat? {
+        didSet {
+            guard pixelScale != oldValue else {
+                return
+            }
+            setNeedsLayoutForScale()
+        }
+    }
+
     private lazy var target: FrameTarget = .init(layer: metalLayer)
 
     private var metalLayer: CAMetalLayer {
@@ -66,8 +75,10 @@ public final class SceneKitMetalView: PlatformView {
 
     override public func layout() {
         super.layout()
-        resizeDrawable(scale: window?.backingScaleFactor ?? Self.fallbackScale)
+        resizeDrawable(scale: pixelScale ?? window?.backingScaleFactor ?? Self.fallbackScale)
     }
+
+    private func setNeedsLayoutForScale() { needsLayout = true }
     #else
     override public func didMoveToWindow() {
         super.didMoveToWindow()
@@ -79,8 +90,10 @@ public final class SceneKitMetalView: PlatformView {
 
     override public func layoutSubviews() {
         super.layoutSubviews()
-        resizeDrawable(scale: window?.screen.scale ?? Self.fallbackScale)
+        resizeDrawable(scale: pixelScale ?? window?.screen.scale ?? Self.fallbackScale)
     }
+
+    private func setNeedsLayoutForScale() { setNeedsLayout() }
     #endif
 
     private func resizeDrawable(scale: CGFloat) {

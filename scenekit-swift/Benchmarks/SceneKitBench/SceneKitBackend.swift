@@ -12,6 +12,7 @@ final class SceneKitBackend: BenchBackend {
     var fps = 60 {
         didSet { scene?.targetFps = fps }
     }
+    var pixelScale: CGFloat?
 
     func load(_ name: String) async throws {
         guard let root = Bundle.main.url(forResource: "Scenes", withExtension: nil) else {
@@ -27,7 +28,7 @@ final class SceneKitBackend: BenchBackend {
         guard let scene else {
             return AnyView(Color.black)
         }
-        return AnyView(SceneKitSceneView(scene: scene))
+        return AnyView(SceneKitSceneView(scene: scene, pixelScale: pixelScale))
     }
 
     func play() { scene?.play() }
@@ -45,4 +46,12 @@ final class SceneKitBackend: BenchBackend {
     func fire(_ name: String) throws { scene?.fire(name) }
 
     func step(_ seconds: Double) async { await scene?.step(seconds: Float(seconds)) }
+
+    func counters() async -> BenchCounters {
+        guard let scene else {
+            return BenchCounters()
+        }
+        let stats = await SceneKitFrameStats(scene: scene)
+        return BenchCounters(tickMs: Double(stats.tickNanos) / 1e6, droppedByGpu: stats.framesDroppedByGpu)
+    }
 }
