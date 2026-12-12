@@ -12,9 +12,9 @@ Export chain: `Godot headless → manifest.json + assets → sk-matgen → sk-pa
 1. Build the tools (release, never `sk-godot`):
    `cd core && cargo build --release -p sk-matgen -p sk-pack`
    Check `tools/filament/bin/matc` and `basisu` exist. Missing → stop and report; a fresh clone does not have them.
-2. Export headless. Never kill or reuse the running editor. To leave the editor's project untouched, export from a copy in `/tmp`.
+2. Export headless. Never kill or reuse the running editor. To leave the editor's project untouched, export from a copy in a temp dir.
    ```sh
-   /Applications/Godot.app/Contents/MacOS/Godot --headless --path <godot project> \
+   <godot binary> --headless --path <godot project> \
      --script res://addons/scenekit/export_cli.gd -- res://scenes/<scene>.tscn <repo>/build/scenes/godot_<name>
    ```
    Always pass the explicit output dir. Without it the exporter writes `build/scenes/<scene_with_underscores>`, a stray folder consumers do not read.
@@ -31,7 +31,7 @@ Export chain: `Godot headless → manifest.json + assets → sk-matgen → sk-pa
 
 ## Rules
 
-- Tool paths are hard-coded to `~/Desktop/scenekit/tools/filament/bin/`. In another checkout pass `--matc` / `--basisu`.
+- sk-matgen and sk-pack look for `matc` and `basisu` at a hard-coded default path. Always pass `--matc tools/filament/bin/matc` and `--basisu tools/filament/bin/basisu` explicitly.
 - Use a `matc` from the same Filament line as the runtime (1.81).
 - Do not rebuild `libsk_godot.dylib` while an editor has it loaded.
 - Scene edits go through the editor where possible; a text-edited `.tscn` needs a reload there.

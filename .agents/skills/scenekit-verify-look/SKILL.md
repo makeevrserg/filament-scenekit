@@ -9,7 +9,7 @@ Every optimization must be output-identical, or the difference shown to be below
 
 ## Rust core (`core/sk-core`, `sk-api`)
 
-1. Build the baseline binary before editing: `cd core && cargo build --release -p sk-api --bin sk-frame-bench` and copy it to `/tmp/sk-frame-bench.base`.
+1. Build the baseline binary before editing: `cd core && cargo build --release -p sk-api --bin sk-frame-bench` and copy it outside `core/target/` (a rebuild overwrites it).
 2. After the change, build again and run both on the same manifest:
    `sk-frame-bench <manifest.json> <seconds> [start] [motion]`
 3. `data_checksum` and `content_checksum` must match. `frame_checksum` may change only if the proto schema changed.
