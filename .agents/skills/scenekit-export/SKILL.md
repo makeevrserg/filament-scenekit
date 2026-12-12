@@ -14,9 +14,12 @@ Export chain: `Godot headless → manifest.json + assets → sk-matgen → sk-pa
    Check `tools/filament/bin/matc` and `basisu` exist. Missing → stop and report; a fresh clone does not have them.
 2. Export headless. Never kill or reuse the running editor. To leave the editor's project untouched, export from a copy in a temp dir.
    ```sh
-   <godot binary> --headless --path <godot project> \
-     --script res://addons/scenekit/export_cli.gd -- res://scenes/<scene>.tscn <repo>/build/scenes/godot_<name>
+   GODOT=/Applications/Godot.app/Contents/MacOS/Godot   # Godot 4.7.x executable
+   PROJECT=<dir with project.godot and addons/scenekit>  # see AGENTS.md, "Outside the repo"
+   "$GODOT" --headless --path "$PROJECT" --script res://addons/scenekit/export_cli.gd -- \
+     res://scenes/<scene>.tscn "$(git rev-parse --show-toplevel)/build/scenes/godot_<name>"
    ```
+   If `GODOT` or `PROJECT` does not exist on this machine, stop and ask where they are.
    Always pass the explicit output dir. Without it the exporter writes `build/scenes/<scene_with_underscores>`, a stray folder consumers do not read.
    Exit code 0 only when export, sk-matgen and sk-pack all succeed. Non-zero → show output, stop.
 3. Check the folder has `packed/manifest.json`, `packed/astc/`, `materials/*.filamat`. sk-pack prints PSNR per texture: any `BELOW TARGET` → report it.

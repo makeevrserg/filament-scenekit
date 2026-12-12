@@ -27,7 +27,7 @@ Use the `scenekit-verify-look` skill (checksums, `sk-pack` verify, frame capture
 
 ## Pitfalls
 
-- Tool paths are hard-coded to `~/Desktop/scenekit/...`. In another checkout pass `--matc` / `--basisu`.
+- `sk-matgen`, `sk-pack` and `export/sk_exporter.gd` look for `matc`, `basisu` and the output folder under `~/Desktop/scenekit`. If this checkout is elsewhere, pass `--matc` / `--basisu` explicitly and check where the exporter writes.
 - Exporting, Android/iOS materials and app packaging: use the `scenekit-export` skill. Exported `.filamat` are Metal only.
 - Consumers read mavenLocal: republish after every Kotlin or Rust change, or the fix "does not work".
 - Kotlin uses a Filament fork with extra API (`pipelineCacheFile`, `destroySwapChainKeepingWindow`); do not assume upstream has it.
