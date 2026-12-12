@@ -34,7 +34,7 @@ Export chain: `Godot headless → manifest.json + assets → sk-matgen → sk-pa
 
 ## Rules
 
-- sk-matgen and sk-pack look for `matc` and `basisu` at a hard-coded default path. Always pass `--matc tools/filament/bin/matc` and `--basisu tools/filament/bin/basisu` explicitly.
+- The Godot exporter runs sk-matgen and sk-pack with hard-coded paths under `~/Desktop/scenekit` and passes no `--matc`/`--basisu`. If this checkout is elsewhere, the export step reports "not found": run the sk-matgen and sk-pack steps by hand (`core/target/release/sk-matgen <dir>/manifest.json <dir>/materials --compile desktop --matc tools/filament/bin/matc`, then `core/target/release/sk-pack <dir> --basisu tools/filament/bin/basisu`) or ask the owner to fix the paths in the addon.
 - Use a `matc` from the same Filament line as the runtime (1.81).
 - Do not rebuild `libsk_godot.dylib` while an editor has it loaded.
 - Scene edits go through the editor where possible; a text-edited `.tscn` needs a reload there.
