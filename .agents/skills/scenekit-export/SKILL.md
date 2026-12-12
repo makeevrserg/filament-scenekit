@@ -15,7 +15,7 @@ Export chain: `Godot headless → manifest.json + assets → sk-matgen → sk-pa
 2. Export headless. Never kill or reuse the running editor. To leave the editor's project untouched, export from a copy in a temp dir.
    ```sh
    GODOT=/Applications/Godot.app/Contents/MacOS/Godot   # Godot 4.7.x executable
-   PROJECT=<dir with project.godot and addons/scenekit>  # the separate Godot project with the addon; ask if unknown
+   PROJECT=<dir with project.godot>  # the separate Godot project with the scenes; ask if unknown
    "$GODOT" --headless --path "$PROJECT" --script res://addons/scenekit/export_cli.gd -- \
      res://scenes/<scene>.tscn "$(git rev-parse --show-toplevel)/build/scenes/godot_<name>"
    ```
@@ -34,7 +34,7 @@ Export chain: `Godot headless → manifest.json + assets → sk-matgen → sk-pa
 
 ## Rules
 
-- The Godot exporter runs sk-matgen and sk-pack with hard-coded paths under `~/Desktop/scenekit` and passes no `--matc`/`--basisu`. If this checkout is elsewhere, the export step reports "not found": run the sk-matgen and sk-pack steps by hand (`core/target/release/sk-matgen <dir>/manifest.json <dir>/materials --compile desktop --matc tools/filament/bin/matc`, then `core/target/release/sk-pack <dir> --basisu tools/filament/bin/basisu`) or ask the owner to fix the paths in the addon.
+- `$PROJECT/addons/scenekit` must be a symlink to this checkout's `scenekit-godot/addons/scenekit`, or set `SCENEKIT_ROOT=$(git rev-parse --show-toplevel)`; otherwise the export reports "no output dir" or "not found". The exporter passes no `--matc`/`--basisu`: when `tools/filament/bin` is missing, run the sk-matgen and sk-pack steps by hand with `--matc` / `--basisu`.
 - Use a `matc` from the same Filament line as the runtime (1.81).
 - Do not rebuild `libsk_godot.dylib` while an editor has it loaded.
 - Scene edits go through the editor where possible; a text-edited `.tscn` needs a reload there.

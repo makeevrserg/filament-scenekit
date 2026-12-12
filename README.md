@@ -4,7 +4,7 @@ SceneKit plays animated 3D scenes on Android, iOS and desktop. Designers author 
 
 This file is the entry point for agents and people who work on this repository. Read it before you change anything. Code facts were checked against the code at commit `af66066`. Measured numbers come from the working notes in `.ignore/` (handoffs and verify reports); they are marked as such. Plans that are not implemented are marked **Plan**.
 
-Repository: `github.com/makeevrserg/filament-scenekit`. Local checkout: `~/Desktop/scenekit`.
+Repository: `github.com/makeevrserg/filament-scenekit`. Commands below run from the repository root unless they `cd` first.
 
 ## Contents
 
@@ -70,6 +70,7 @@ Tracked in git:
 | `core/sk-godot` | gdext 0.5.6 (`api-4-7`) GDExtension, class `SKCore` for the editor preview. |
 | `core/sk-matgen` | Generates Filament `.mat` sources and `.params.json` from the manifest material graphs; optionally compiles them with `matc`. GLSL snippets in `src/glsl/`. |
 | `core/sk-pack` | Packs an exported folder into `packed/`: compact manifest, ASTC and RGBA8 KTX2 textures, baked `.skmesh` meshes, trimmed params. Verifies that the packed scene evaluates identically. |
+| `scenekit-godot/addons/scenekit` | The Godot addon: `data/` (`SK*` nodes and resources), `preview/` (drives `SKCore`), `export/` (`sk_exporter.gd`, `sk_timelines.gd`), `editor/` (inspector), `export_cli.gd`, `plugin.cfg`, `bin/` (`scenekit.gdextension` and a relative symlink to `core/target/release/libsk_godot.dylib`). Godot projects link it in (section 4). |
 | `scenekit-kotlin/` | Kotlin Multiplatform library, targets Android and JVM desktop. Gradle 9.7, Kotlin 2.4.0, AGP 9.2.1, Compose Multiplatform 1.12.1. |
 | `scenekit-kotlin/ffi` | Gradle unit `:scenekit-ffi`: builds `sk-ffi` with cargo (host) and cargo-ndk (Android arm64-v8a), generates the UniFFI Kotlin bindings, generates Wire classes from `core/proto`. |
 | `scenekit-kotlin/core` | Gradle unit `:scenekit-core`: runtime, scene, Filament renderer, render settings, frame statistics. No Compose. |
@@ -80,7 +81,7 @@ Not tracked (see `.gitignore`):
 
 | Path | What it is |
 |---|---|
-| `tools/filament/` | Filament host tools: `bin/matc`, `bin/basisu` (Basis Universal 2.10.0) and others. A fresh clone does not have them. Supply them yourself; sk-matgen and sk-pack look for them at `~/Desktop/scenekit/tools/filament/bin/` unless you pass `--matc` or `--basisu`. Use a `matc` from the same Filament release line as the runtime (1.81). |
+| `tools/filament/` | Filament host tools: `bin/matc`, `bin/basisu` (Basis Universal 2.10.0) and others. A fresh clone does not have them. Supply them yourself; sk-matgen and sk-pack look for them in `tools/filament/bin/` of the checkout they were built from unless you pass `--matc` or `--basisu`. Use a `matc` from the same Filament release line as the runtime (1.81). |
 | `build/scenes/` | Exported scene folders (`godot_<scene>` from Godot, `<scene>` from the legacy script). Consumers read from here. |
 | `core/target/` | Cargo output. `core/target/release/libsk_godot.dylib` is loaded by the Godot editor (see section 4). |
 | `.ignore/` | Working notes, handoffs, reports, benchmarks (`.ignore/kbench`), probes. Not part of the product. |
@@ -88,7 +89,7 @@ Not tracked (see `.gitignore`):
 
 Outside this repository:
 
-- **The Godot addon** lives in the sample Godot project at `~/Desktop/sample-animation-busy/addons/scenekit`. That project is not a git repository. Back it up before you edit it. (`.ignore/addon/` is an old, unrelated Python addon.)
+- **The sample Godot project** with the scenes (`sample-animation-busy`) is not a git repository and its location differs per machine. It links the addon from `scenekit-godot/` (section 4). (`.ignore/addon/` is an old, unrelated Python addon.)
 - **Filament for Kotlin** comes from Maven: `ws.tride.filament:filament-android` and `filament-utils-android` 1.81.0 on Android, and the Filament Java classes inside `ws.tride:tridekit-multiplatform` 0.23.0 on desktop. This is a fork of Filament with extra API (`Engine.Builder.pipelineCacheFile`, `Engine.getPipelineCacheFileStats`, `Engine.destroySwapChainKeepingWindow`). Do not assume upstream Filament has these calls.
 
 ## 3. Prerequisites and builds
@@ -111,7 +112,7 @@ Outside this repository:
 ### Rust
 
 ```sh
-cd ~/Desktop/scenekit/core
+cd core
 cargo check --workspace --all-targets
 cargo build --release -p sk-matgen -p sk-pack          # exporter tools -> core/target/release/
 cargo build --release -p sk-api --bin sk-frame-bench    # core benchmark
@@ -123,7 +124,7 @@ Do not run `cargo build --release -p sk-godot` (or a workspace-wide release buil
 ### Kotlin library
 
 ```sh
-cd ~/Desktop/scenekit/scenekit-kotlin
+cd scenekit-kotlin
 ./gradlew :scenekit-core:compileKotlinDesktop :scenekit-core:compileAndroidMain           :scenekit-compose:compileKotlinDesktop :scenekit-compose:compileAndroidMain
 ./gradlew publishToMavenLocal
 ```
@@ -151,9 +152,9 @@ Once the Swift package's build dependencies are available, run `./scenekit-swift
 
 ### Install into a Godot project
 
-1. Copy `addons/scenekit/` from `~/Desktop/sample-animation-busy/addons/scenekit` into `<project>/addons/scenekit/`. It contains `data/` (the `SK*` node and resource scripts), `preview/` (`SKPreview`, drives `SKCore`), `export/` (`sk_exporter.gd`, `sk_timelines.gd`), `editor/` (inspector), `export_cli.gd`, `plugin.cfg` and `bin/`.
-2. Build the extension once, with no editor running that project: `cd ~/Desktop/scenekit/core && cargo build --release -p sk-godot`.
-3. Link the library: `addons/scenekit/bin/libsk_godot.dylib` is a symlink to `~/Desktop/scenekit/core/target/release/libsk_godot.dylib`. `addons/scenekit/bin/scenekit.gdextension`:
+1. Symlink the addon into the project: `ln -s <checkout>/scenekit-godot/addons/scenekit <project>/addons/scenekit`. Do not copy it: the exporter finds the checkout through this symlink (or through `SCENEKIT_ROOT`), and `bin/libsk_godot.dylib` is a relative symlink into the checkout.
+2. Build the extension once, with no editor running that project: `cd core && cargo build --release -p sk-godot`.
+3. The library is `core/target/release/libsk_godot.dylib`, reached through `bin/libsk_godot.dylib`. `bin/scenekit.gdextension`:
 
    ```ini
    [configuration]
@@ -176,14 +177,14 @@ A scene is a `.tscn` with one `SKScene` node (`extends Node3D`). Its inspector h
 
 - **Never rebuild `core/target/release/libsk_godot.dylib` in place while an editor uses it.** The extension is `reloadable = true`, so the running editor hot-reloads it mid-session. To check that sk-godot compiles, use `cargo check -p sk-godot` or build into another target dir (`CARGO_TARGET_DIR=/tmp/sk-godot-target cargo build --release -p sk-godot`). Leave the in-place rebuild to the owner.
 - **Never kill the Godot editor.** It may hold unsaved work. Run exports headless against the project instead.
-- **Always pass an explicit output dir to the headless export.** Without it the exporter writes `~/Desktop/scenekit/build/scenes/<id_safe(scene name)>` (for example `busy_6_1` with underscores). Consumers read `godot_<scene>`, so you get a stray folder and a stale scene.
-- Paths are hard-coded in `export/sk_exporter.gd`: `OUT_ROOT`, `MATGEN`, `PACK` all point under `~/Desktop/scenekit`. Build `sk-matgen` and `sk-pack` in release first, or the export reports "not found".
+- **Always pass an explicit output dir to the headless export.** Without it the exporter writes `<checkout>/build/scenes/<id_safe(scene name)>` (for example `busy_6_1` with underscores). Consumers read `godot_<scene>`, so you get a stray folder and a stale scene.
+- The exporter finds the checkout from `SCENEKIT_ROOT`, else from the `addons/scenekit` symlink (`SKExporter.repo_root()`), and runs `<checkout>/core/target/release/sk-matgen` and `sk-pack`. A copied addon without `SCENEKIT_ROOT` cannot export. Build `sk-matgen` and `sk-pack` in release first, or the export reports "not found".
 - Edit scenes through the editor where you can. Text edits of `.tscn` are possible but must be reloaded in the editor.
 
 ### Export
 
 ```sh
-/Applications/Godot.app/Contents/MacOS/Godot --headless   --path ~/Desktop/sample-animation-busy   --script res://addons/scenekit/export_cli.gd --   res://scenes/busy_6_1.tscn ~/Desktop/scenekit/build/scenes/godot_busy_6.1
+/Applications/Godot.app/Contents/MacOS/Godot --headless   --path <project>   --script res://addons/scenekit/export_cli.gd --   res://scenes/busy_6_1.tscn "$PWD/build/scenes/godot_busy_6.1"
 ```
 
 Usage from `export_cli.gd`: `-- <scene.tscn> [out_dir] [--no-matgen]`. Exit code 0 only when the export, sk-matgen and sk-pack all succeed. To leave the editor's project untouched, export from a copy of the project in `/tmp`.
@@ -366,7 +367,7 @@ Choose `TEXTURE_VIEW` when the scene sits inside animated Compose UI (fades, pag
 - Compile `.filamat` for Android (`-p mobile -a opengl -a vulkan`). The desktop `.filamat` from the exporter does not work on Android.
 - With `packed/manifest.json` present the runtime reads only `packed/manifest.json`, `packed/materials/*.params.json`, `materials/*.filamat`, the baked textures and meshes. You can drop `manifest.json`, `materials/*.params.json`, `materials/*.mat`, `assets/textures/**`, `assets/datablocks/**`. Keep everything else under `assets/` (for example environment maps).
 - `packed/textures/**` (RGBA8) is the fallback for GPUs without ASTC. The example consumer drops it because it ships arm64 only and its target GPUs support ASTC LDR. If you drop it, a device without ASTC shows no textures (logs "image missing").
-- Example: the consumer's `PackageSceneAssets` task in its `instances/<app>/build.gradle.kts` copies `~/Desktop/scenekit/build/scenes/godot_<name>` to generated assets `scenekit/<name>`, applies the excludes above and runs `matc` for each `.mat`. Its desktop unit syncs the same folders into resources and keeps the desktop `.filamat`.
+- Example: the consumer's `PackageSceneAssets` task in its `instances/<app>/build.gradle.kts` copies `<checkout>/build/scenes/godot_<name>` to generated assets `scenekit/<name>`, applies the excludes above and runs `matc` for each `.mat`. Its desktop unit syncs the same folders into resources and keeps the desktop `.filamat`.
 
 ### Log lines
 
@@ -460,7 +461,7 @@ Desktop numbers do not predict the phone. Assume 5-10x slower CPU work and a dif
 ### Build and install a release build
 
 ```sh
-cd ~/Desktop/scenekit/scenekit-kotlin && ./gradlew publishToMavenLocal
+cd scenekit-kotlin && ./gradlew publishToMavenLocal
 cd <consumer> && ./gradlew :<app>:assembleRelease
 zipalign -f -p 4 app-release-unsigned.apk aligned.apk
 apksigner sign --ks ~/.android/debug.keystore --ks-pass pass:android --ks-key-alias androiddebugkey --out signed.apk aligned.apk

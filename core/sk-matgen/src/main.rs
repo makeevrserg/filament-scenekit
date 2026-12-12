@@ -16,9 +16,8 @@ fn usage() -> ! {
 }
 
 fn parse() -> Args {
-    let home = std::env::var("HOME").unwrap_or_default();
     let mut positional: Vec<String> = Vec::new();
-    let mut matc = PathBuf::from(home).join("Desktop/scenekit/tools/filament/bin/matc");
+    let mut matc = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/filament/bin/matc"));
     let mut preset = None;
     let mut extra = Vec::new();
     let mut it = std::env::args().skip(1);

@@ -27,14 +27,14 @@ Use the `scenekit-verify-look` skill (checksums, `sk-pack` verify, frame capture
 
 ## Pitfalls
 
-- `sk-matgen`, `sk-pack` and the addon's `export/sk_exporter.gd` have `~/Desktop/scenekit` hard-coded for `matc`, `basisu` and the output folder. This checkout is not there: pass `--matc` / `--basisu` explicitly and check where the exporter writes.
+- `sk-matgen` and `sk-pack` default to `tools/filament/bin/` of the checkout they were built from; pass `--matc` / `--basisu` when the tools live elsewhere. The addon exporter finds the checkout through `SCENEKIT_ROOT` or the `addons/scenekit` symlink.
 - Exporting, Android/iOS materials and app packaging: use the `scenekit-export` skill. Exported `.filamat` are Metal only.
 - Consumers read mavenLocal: republish after every Kotlin or Rust change, or the fix "does not work".
 - Kotlin uses a Filament fork with extra API (`pipelineCacheFile`, `destroySwapChainKeepingWindow`); do not assume upstream has it.
 
 ## Outside the repo
 
-- The Godot addon (`addons/scenekit`: `SK*` nodes, preview, exporter) is not in this repo. It lives in a separate Godot project that is not under git. Its location differs per machine: if you need it and do not know where it is, ask. Back it up before editing.
+- The Godot addon is in this repo (`scenekit-godot/addons/scenekit`); Godot projects symlink it. The sample Godot project with the scenes is not under git and its location differs per machine: if you need it and do not know where it is, ask. A running editor uses the addon through the symlink, so edits in `scenekit-godot/` reach it live.
 
 ## Notes
 
