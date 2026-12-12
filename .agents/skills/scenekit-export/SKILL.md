@@ -15,7 +15,7 @@ Export chain: `Godot headless → manifest.json + assets → sk-matgen → sk-pa
 2. Export headless. Never kill or reuse the running editor. To leave the editor's project untouched, export from a copy in a temp dir.
    ```sh
    GODOT=/Applications/Godot.app/Contents/MacOS/Godot   # Godot 4.7.x executable
-   PROJECT=<dir with project.godot and addons/scenekit>  # see AGENTS.md, "Outside the repo"
+   PROJECT=<dir with project.godot and addons/scenekit>  # the separate Godot project with the addon; ask if unknown
    "$GODOT" --headless --path "$PROJECT" --script res://addons/scenekit/export_cli.gd -- \
      res://scenes/<scene>.tscn "$(git rev-parse --show-toplevel)/build/scenes/godot_<name>"
    ```
