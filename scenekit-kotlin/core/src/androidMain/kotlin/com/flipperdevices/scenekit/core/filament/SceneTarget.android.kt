@@ -148,22 +148,19 @@ internal actual class SceneTarget actual constructor(
             previous?.release()
             return
         }
-        val window = engine.destroySwapChainKeepingWindow(chain)
         when (previous) {
-            null -> Engine.releaseNativeWindow(window)
-            is SceneOutput.Holder -> {
-                engine.flushAndWait()
-                Engine.releaseNativeWindow(window)
-                previous.release()
+            is SceneOutput.Texture -> retire(chain, previous)
+            else -> {
+                engine.destroySwapChain(chain)
+                previous?.release()
             }
-            is SceneOutput.Texture -> retire(window, previous)
         }
     }
 
-    private fun retire(window: Long, previous: SceneOutput.Texture) {
+    private fun retire(chain: SwapChain, previous: SceneOutput.Texture) {
         val fence = engine.createFence()
         engine.flush()
-        retiring += RetiringOutput(window, previous, fence)
+        retiring += RetiringOutput(chain, previous, fence)
         if (isPollingRetired) return
         isPollingRetired = true
         lane.laneScope.launch {
@@ -196,11 +193,11 @@ internal actual class SceneTarget actual constructor(
         }
     }
 
-    private class RetiringOutput(val window: Long, val output: SceneOutput.Texture, val fence: Fence) {
+    private class RetiringOutput(val chain: SwapChain, val output: SceneOutput.Texture, val fence: Fence) {
         var texture: SurfaceTexture? = null
 
         fun finish(engine: Engine) {
-            Engine.releaseNativeWindow(window)
+            engine.destroySwapChain(chain)
             output.release()
             texture?.release()
             engine.destroyFence(fence)

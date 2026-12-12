@@ -90,7 +90,7 @@ Not tracked (see `.gitignore`):
 Outside this repository:
 
 - **The sample Godot project** with the scenes (`sample-animation-busy`) is not a git repository and its location differs per machine. It links the addon from `scenekit-godot/` (section 4). (`.ignore/addon/` is an old, unrelated Python addon.)
-- **Filament for Kotlin** comes from Maven: `ws.tride.filament:filament-android` and `filament-utils-android` 1.81.0 on Android, and the Filament Java classes inside `ws.tride:tridekit-multiplatform` 0.23.0 on desktop. This is a fork of Filament with extra API (`Engine.Builder.pipelineCacheFile`, `Engine.getPipelineCacheFileStats`, `Engine.destroySwapChainKeepingWindow`). Do not assume upstream Filament has these calls.
+- **Filament for Kotlin** comes from Maven: upstream `com.google.android.filament:filament-android` and `filament-utils-android` 1.81.0 on Android (`filament-utils-android` pulls `gltfio-android`, its native library needs it), and the Filament Java classes inside `ws.tride:tridekit-multiplatform` 0.23.0 on desktop (a Tride fork of Filament). An app must not also ship `ws.tride.filament:filament-android`: both carry the same `com.google.android.filament` classes.
 
 ## 3. Prerequisites and builds
 
@@ -287,7 +287,7 @@ On desktop use `SceneFolder(FileSystem.RESOURCES, "scenekit".toPath() / name)` o
 ### Public API (scenekit-core)
 
 - `SceneKitRuntime(config)`: `openScene(folder)` returns a `SceneKitScene` before it is loaded; `loadScene(folder)` waits for the load and throws on failure; `close()`. `SceneRuntimeConfig(concurrentLoads, filamentWorkerThreads, backend)`; `DEFAULT` = 1 load at a time, Filament's default worker count, platform backend.
-- `SceneBackend`: `OpenGl` (Android default), `Metal` (desktop default; the only desktop backend that is exercised), `Vulkan(pipelineCacheFile: okio.Path)` (Android only; desktop throws). Vulkan is opt-in: pass it in the config. The example consumer chooses Vulkan only when the device reports Vulkan 1.1 and a user setting allows it, with the cache at `cacheDir/scenekit/vk-pipeline-cache.bin`.
+- `SceneBackend`: `OpenGl` (Android default), `Metal` (desktop default; the only desktop backend that is exercised), `Vulkan(pipelineCacheFile: okio.Path)` (Android only; desktop throws). Vulkan is opt-in: pass it in the config. `pipelineCacheFile` is ignored: upstream Filament 1.81 persists the Vulkan pipeline cache only through the C++ `Platform::setBlobFunc`, which neither its Java API nor `libfilament-jni.so` exposes, so Vulkan compiles pipelines from scratch in every process. The example consumer chooses Vulkan only when the device reports Vulkan 1.1 and a user setting allows it.
 - `SceneKitScene`:
   - state: `isLoaded`, `isPlaying`, `isClosed`, `failure`, `isFrameShown`, `areProgramsCompiled`, `isVisible`, `renderSettings`, `frameStats`, `frameTotals` (all `StateFlow`), `bindings: List<BindingSpec>`.
   - control: `play()`, `pause()`, `reset()`, `setBinding(name, BindingValue)`, `fire(name)`, `setRenderSettings(settings)`, `setVisible(isVisible)`, `close()`.
@@ -375,7 +375,7 @@ Most lines are `println` (logcat tag `System.out`). `SceneKit` is a separate `Lo
 
 | Line | When | What it tells you |
 |---|---|---|
-| `SceneKitEngine natives= engine= backend= pipelineCacheLoadedBytes= pipelineCacheWritten= pipelineCacheRefused= pipelineCacheUnsaved=` | once per runtime | Native load and Engine build time. `pipelineCacheLoadedBytes > 0` means the Vulkan pipeline cache of the last run was used. Filament writes the cache only on Engine destroy or after about 120 driver GCs without a new pipeline, so a kill right after the first frame leaves none. |
+| `SceneKitEngine natives= engine= backend= pipelineCache=-` | once per runtime | Native load and Engine build time. |
 | `SceneKitLoad scene= engineWait permitWait manifestRead rustLoad description firstFrame look materials imageArrays geometry nodes firstApply finish build` | once per scene, when built | Lane wall-clock per load stage. GPU uploads and pipeline creation are not here; they show in `firstDrawIssued` to `firstPresentedFrame`. |
 | `SceneKitTiming scene= opened build surfaceAvailable swapChainBound firstDrawIssued firstFrameProgramsCompiled allProgramsCompiled firstPresentedFrame` | once per scene | Milliseconds from scene start to each first-frame milestone. |
 | `SceneKitDeferred scene= steps= calls= total= maxStep=` | once, when deferred work is done | Work moved after the first frame. `maxStep` is the longest lane stall it caused. |
