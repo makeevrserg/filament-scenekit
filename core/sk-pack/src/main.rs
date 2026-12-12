@@ -19,7 +19,7 @@ const MANIFEST_FILE: &str = "manifest.json";
 const TEXTURES_DIR: &str = "textures";
 const ASTC_DIR: &str = "astc";
 const WORK_DIR: &str = "astc-work";
-const BASISU_RELATIVE_TO_HOME: &str = "Desktop/scenekit/tools/filament/bin/basisu";
+const DEFAULT_BASISU: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/filament/bin/basisu");
 const COLOR_PSNR_TARGET: f64 = 40.0;
 const MESHES_DIR: &str = "meshes";
 const MATERIALS_DIR: &str = "materials";
@@ -43,7 +43,7 @@ struct TextureReport {
 }
 
 fn main() -> ExitCode {
-    let mut basisu = PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(BASISU_RELATIVE_TO_HOME);
+    let mut basisu = PathBuf::from(DEFAULT_BASISU);
     let mut folders = Vec::new();
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {

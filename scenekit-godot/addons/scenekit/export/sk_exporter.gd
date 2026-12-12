@@ -2,9 +2,8 @@
 class_name SKExporter
 extends RefCounted
 
-const OUT_ROOT := "~/Desktop/scenekit/build/scenes"
-const MATGEN := "~/Desktop/scenekit/core/target/release/sk-matgen"
-const PACK := "~/Desktop/scenekit/core/target/release/sk-pack"
+const ROOT_ENV := "SCENEKIT_ROOT"
+const ROOT_HINT := "set SCENEKIT_ROOT to the filament-scenekit checkout, or symlink res://addons/scenekit to <checkout>/scenekit-godot/addons/scenekit"
 const PACKED_MANIFEST := "packed/manifest.json"
 const MANIFEST_VERSION := 8
 const SCRUB_BINDING := "__scrub"
@@ -37,14 +36,33 @@ var _copies := {}
 var _timelines := SKTimelines.new()
 
 
+static func repo_root() -> String:
+	var root := OS.get_environment(ROOT_ENV)
+	if root != "":
+		return root
+	var addons := ProjectSettings.globalize_path("res://addons")
+	var dir := DirAccess.open(addons)
+	if dir == null or not dir.is_link("scenekit"):
+		return ""
+	var target := dir.read_link("scenekit")
+	if target.is_relative_path():
+		target = addons.path_join(target)
+	return target.simplify_path().get_base_dir().get_base_dir().get_base_dir()
+
+
 static func output_dir(scene_name: String) -> String:
-	return OUT_ROOT.replace("~", OS.get_environment("HOME")) + "/" + SKUtil.id_safe(scene_name)
+	var root := repo_root()
+	if root == "":
+		return ""
+	return root.path_join("build/scenes").path_join(SKUtil.id_safe(scene_name))
 
 
 static func export_scene(scene: Node3D, out_dir := "", run_matgen := true) -> Dictionary:
+	var dir := out_dir if out_dir != "" else output_dir(String(scene.name))
+	if dir == "":
+		return {"ok": false, "dir": "", "warnings": PackedStringArray(["no output dir: " + ROOT_HINT]), "matgen": {}, "pack": {}}
 	var exporter := SKExporter.new()
 	var built := exporter.build(scene)
-	var dir := out_dir if out_dir != "" else output_dir(String(scene.name))
 	var report := exporter.write(built, dir, run_matgen)
 	report["dir"] = dir
 	report["warnings"] = built.warnings
@@ -115,20 +133,23 @@ func write(built: Dictionary, dir: String, run_matgen: bool) -> Dictionary:
 		if report.matgen.get("code", 1) != 0:
 			report.ok = false
 			return report
-		report["pack"] = _run_tool(PACK, [dir])
+		report["pack"] = _run_tool("sk-pack", [dir])
 		if report.pack.get("code", 1) != 0:
 			report.ok = false
 	return report
 
 
 func _run_matgen(manifest_path: String, out_dir: String) -> Dictionary:
-	return _run_tool(MATGEN, [manifest_path, out_dir, "--compile", "desktop"])
+	return _run_tool("sk-matgen", [manifest_path, out_dir, "--compile", "desktop"])
 
 
-func _run_tool(path: String, arguments: PackedStringArray) -> Dictionary:
-	var tool := path.replace("~", OS.get_environment("HOME"))
+func _run_tool(name: String, arguments: PackedStringArray) -> Dictionary:
+	var root := repo_root()
+	if root == "":
+		return {"code": -1, "output": name + " not found: " + ROOT_HINT}
+	var tool := root.path_join("core/target/release").path_join(name)
 	if not FileAccess.file_exists(tool):
-		return {"code": -1, "output": tool.get_file() + " not found at " + tool}
+		return {"code": -1, "output": name + " not found at " + tool + ": cargo build --release -p sk-matgen -p sk-pack"}
 	var lines := []
 	var code := OS.execute(tool, arguments, lines, true)
 	return {"code": code, "output": "\n".join(lines)}
