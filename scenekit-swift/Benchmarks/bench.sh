@@ -5,7 +5,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 
 usage() {
-    echo "usage: TEAM=<team id> $0 <scenekit|tride|both> <cold|session|switch|look|soak> [scene,scene,...]" >&2
+    echo "usage: TEAM=<team id> $0 <scenekit|tride|both> <cold|session|switch|look|soak|heat> [scene,scene,...]" >&2
     exit 2
 }
 
@@ -17,14 +17,18 @@ scenekit | tride) libs="$1" ;;
 esac
 scenario="$2"
 case "$scenario" in
-cold | session | switch | look | soak) ;;
+cold | session | switch | look | soak | heat) ;;
 *) usage ;;
 esac
 scenes="${3:-busy,hardwork,zen}"
 : "${TEAM:?set TEAM to the Apple development team id that signs the bench apps}"
 bundle="${BUNDLE_ID:-dev.scenekit.bench}"
-fps="${FPS:-60}"
-case "$scenario" in cold | session) runs="${RUNS:-5}" ;; *) runs="${RUNS:-1}" ;; esac
+if [ "$scenario" = heat ]; then fps="${FPS:-30}"; else fps="${FPS:-60}"; fi
+case "$scenario" in cold | session) runs="${RUNS:-5}" ;; heat) runs="${RUNS:-3}" ;; *) runs="${RUNS:-1}" ;; esac
+rest="${REST_SECONDS:-600}"
+heat_work="${HEAT_WORK_SECONDS:-888}"
+finale="${FINALE_SECONDS:-10}"
+scale="${PIXEL_SCALE:-2}"
 build="${BUILD_DIR:-/tmp/scenekit-bench}"
 out="${OUT:-$repo/.ignore/bench/$(date +%Y%m%d-%H%M%S)-$scenario-${fps}fps}"
 trd_dir="${TRD_DIR:-$repo/reference/trd}"
@@ -129,8 +133,9 @@ use() {
 
 launch() {
     local lib="$1" scene_list="$2" run="$3" env line shot
-    env=$(printf '{"BENCH_SCENARIO":"%s","BENCH_SCENES":"%s","BENCH_FPS":"%s","BENCH_RUN":"%s","BENCH_WORK_SECONDS":"%s","BENCH_STILL_SECONDS":"%s","BENCH_SOAK_MINUTES":"%s"}' \
-        "$scenario" "$scene_list" "$fps" "$run" "${WORK_SECONDS:-60}" "${STILL_SECONDS:-6}" "${SOAK_MINUTES:-20}")
+    env=$(printf '{"BENCH_SCENARIO":"%s","BENCH_SCENES":"%s","BENCH_FPS":"%s","BENCH_RUN":"%s","BENCH_WORK_SECONDS":"%s","BENCH_STILL_SECONDS":"%s","BENCH_SOAK_MINUTES":"%s","BENCH_REST_SECONDS":"%s","BENCH_HEAT_WORK_SECONDS":"%s","BENCH_FINALE_SECONDS":"%s","BENCH_PIXEL_SCALE":"%s"}' \
+        "$scenario" "$scene_list" "$fps" "$run" "${WORK_SECONDS:-60}" "${STILL_SECONDS:-6}" "${SOAK_MINUTES:-20}" \
+        "$rest" "$heat_work" "$finale" "$([ "$scenario" = heat ] && echo "$scale")")
     echo "running $lib $scenario $scene_list run $run" >&2
     xcrun devicectl device process launch --terminate-existing --console -d "$device" -e "$env" "$bundle" 2>&1 |
         while IFS= read -r line; do
@@ -146,7 +151,7 @@ launch() {
                 xcrun devicectl device capture screenshot -d "$device" --destination "$out/$lib-$shot.png" -q ||
                     echo "screenshot $shot failed" >&2
                 ;;
-            *'"kind":"error"'* | *'"kind":"window"'* | *'"kind":"load"'*) echo "$line" >&2 ;;
+            *'"kind":"error"'* | *'"kind":"window"'* | *'"kind":"load"'* | *'"kind":"heat-scene"'*) echo "$line" >&2 ;;
             esac
         done || echo "launch $lib $scene_list run $run failed" >&2
 }
@@ -163,7 +168,21 @@ for lib in $libs; do
     build_app "$lib"
 done
 
-if [ "$scenario" = cold ] || [ "$scenario" = soak ]; then
+if [ "$scenario" = heat ]; then
+    for name in ${scenes//,/ }; do
+        for run in $(seq 1 "$runs"); do
+            order="$(echo "$libs" | awk '{ for (i = NF; i > 0; i--) printf "%s ", $i }')"
+            [ $((run % 2)) = 0 ] && order="$libs"
+            for lib in $order; do
+                use "$lib"
+                launch "$lib" "$name" "$run"
+            done
+        done
+    done
+    python3 "$here/heat_report.py" "$out" --trd-dir "$trd_dir" --rest "$rest" --work "$heat_work" --finale "$finale" --fps "$fps" --scale "$scale"
+    echo "results: $out" >&2
+    exit 0
+elif [ "$scenario" = cold ] || [ "$scenario" = soak ]; then
     for lib in $libs; do
         use "$lib"
         for run in $(seq 1 "$runs"); do

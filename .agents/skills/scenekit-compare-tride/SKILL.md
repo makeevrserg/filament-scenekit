@@ -22,7 +22,7 @@ Any `FAIL` → show it with its fix, stop. It prints the `TEAM` to use (taken fr
 | steady fps, hitches, GPU/CPU, start transition, resume | `TEAM=<t> FPS=30 ./bench.sh both session` (also `FPS=60`) |
 | switching scenes, memory growth | `TEAM=<t> ./bench.sh both switch` |
 | same picture | `TEAM=<t> ./bench.sh both look` |
-| heat over time | `TEAM=<t> SOAK_MINUTES=20 ./bench.sh both soak` |
+| heat over time, or numbers in Tride Bench's report format | `TEAM=<t> ./bench.sh both heat busy` (about 2.5 h per scene) |
 
 Optional third argument limits scenes: `busy`, `busy,zen`. Default is all three.
 
@@ -38,6 +38,7 @@ Read `<folder>/report.md` (`python3 compare.py <folder>` rebuilds it). Report pe
 
 - Run 1 after install with `CLEAN=1` includes Metal shader compile on our side (seconds); report it apart from runs 2…N.
 - GPU ms is at the current GPU clock: read it with fps and hitches, never alone.
+- `heat` writes `<folder>/reports/<day>/<sha256>.json` (Tride Bench format); run Tride's `node tools/bench/bench-compare.mjs <folder>/reports` for the A/B table. It needs Tride's `verdict.mjs` and `summary.ts` next to it.
 - `look` PSNR compares device screenshots; a low PSNR is not proof of a different picture. Open `look-<shot>.png` before claiming a difference, and send real look questions to `scenekit-verify-look`.
 - A difference smaller than the spread between runs is not a result.
 

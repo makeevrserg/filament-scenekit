@@ -1,6 +1,6 @@
 import SwiftUI
 import TrideCore
-import TrideKit
+@_spi(TrideTesting) import TrideKit
 
 @MainActor
 func makeBackend() -> BenchBackend { TrideBackend() }
@@ -9,6 +9,7 @@ func makeBackend() -> BenchBackend { TrideBackend() }
 final class TrideBackend: BenchBackend {
     let library = "tride"
     var fps = 60
+    var pixelScale: CGFloat?
     private var scene: TrideKitScene?
 
     func load(_ name: String) async throws {
@@ -29,6 +30,7 @@ final class TrideBackend: BenchBackend {
             TrideSceneView(
                 scene: scene,
                 renderPolicy: .continuous,
+                pixelScale: pixelScale,
                 preferredFPS: fps,
                 handlesTouches: false,
                 onError: { print("tride view error: \($0)") }
@@ -51,4 +53,16 @@ final class TrideBackend: BenchBackend {
     func fire(_ name: String) throws { try scene?.trigger(name) }
 
     func step(_ seconds: Double) async { scene?.tickOnce(dtMs: Float(seconds * 1000)) }
+
+    func counters() async -> BenchCounters {
+        guard let scene else {
+            return BenchCounters()
+        }
+        let stats = scene.frameStats()
+        return BenchCounters(
+            tickMs: scene.preparationReport()["queueTickMs"],
+            droppedByGpu: stats?.framesDroppedByGpu,
+            stepsLate: stats?.stepsLate
+        )
+    }
 }

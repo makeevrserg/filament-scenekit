@@ -531,6 +531,7 @@ TEAM=<team id> ./bench.sh both session            # FPS=30; WORK_SECONDS=300 for
 TEAM=<team id> RUNS=5 CLEAN=1 ./bench.sh both cold
 TEAM=<team id> ./bench.sh both switch
 TEAM=<team id> ./bench.sh both look
+TEAM=<team id> ./bench.sh both heat busy            # about 2.5 h per scene: RUNS=3 a side, 10 min rest each
 ```
 
 The script builds Release, installs on the connected iPhone (`DEVICE=<udid>` to pick one), runs, and writes `.ignore/bench/<time>-<scenario>-<fps>fps/`: console logs, `*.jsonl`, screenshots and `report.md`. `python3 compare.py <folder>` rebuilds the report. The app waits up to 10 minutes for the `nominal` thermal state before it starts.
@@ -540,6 +541,7 @@ The script builds Release, installs on the connected iPhone (`DEVICE=<udid>` to 
 | `cold` | A fresh process per run: load one scene with the session bindings, play, measure 5 s. `RUNS` launches per scene. With `CLEAN=1` run 1 is the first launch after install. | Load time, first frame, launch to first frame, memory, early hitches |
 | `session` | The BUSY session per scene: session bindings, 5 s warm-up, `idle` 15 s; fire `start`, `start` 10 s; `work`: `work_elapsed` 0 to 1 once a second for `WORK_SECONDS` (60); `work_rest` true, `rest` 15 s; `pause` true, `pause` 10 s; zen only: fire `finish`, `finale` 10 s; `stop()`, `stopped` 10 s; `play()`, `resumed` 5 s. | Steady pacing, GPU and CPU per frame, the start transition, the cost of a stopped scene, resume latency. With `FPS=30` and a long `WORK_SECONDS`: the 30 fps cost and a soak. |
 | `switch` | busy, hardwork, zen three times in a row with the card bindings, 5 s each. | Switch latency, the gap between the old scene's last frame and the new scene's first (`swapGapMs`), memory growth |
+| `heat` | Tride Bench's `heat` protocol, one scene per launch: rest `REST_SECONDS` (600) on a black screen, load with the session bindings at `work_elapsed` 1 − 888/3600, fire `start`, `work` for `HEAT_WORK_SECONDS` (888) with `work_elapsed` rising to 1 once a second, then `finale` for `FINALE_SECONDS` (10; zen fires `finish`). 30 fps, pixel scale `PIXEL_SCALE` (2). Runs interleave per scene, TrideKit first (A B B A A B with `RUNS=3`). `heat_report.py` writes `reports/<day>/<sha256>.json` in the `tride-bench-report` v1 format, which Tride's `bench-compare.mjs` reads: TrideKit is side A (release), this renderer side B (tree). | The same numbers as Tride Bench: fps, GPU ms, tick ms/s, CPU, heat timeline, battery |
 | `look` | Load with the session bindings without playing, step in 1/60 s steps, screenshot at idle 2 s, start +1 s, start +5 s, `work_elapsed` 0.5 +1 s. | Whether both draw the same picture: PSNR per shot and `look-<shot>.png` (ours, TrideKit, difference) |
 
 The harness measures both libraries with the same host code:
@@ -552,7 +554,9 @@ The harness measures both libraries with the same host code:
 
 Each measured window prints a `window` line: `fps`, frame intervals `p50`/`p95`/`p99`/`maxMs`, `hitches` (intervals over 1.5 frames), `gaps50`, `gpuMsPerFrame`, `cpuPct`, `mainCpuPct`, `mainLate`, `memMB`, and `firstPresentMs` from the window start (the resume latency in `resumed`). `sample` lines give the same per second.
 
-Not covered yet: a pixel scale below native (BUSY draws at 2x in the nominal thermal state; `SceneKitSceneView` has no pixel scale), several views at once, touches, energy. Instruments' Metal System Trace over a cable works with both apps.
+In `heat`: `tickMs` is the core tick (SceneKit `SceneKitFrameStats.tickNanos`, TrideKit `queueTickMs` of its SPI `preparationReport`), `droppedByGpu` is `beginFrame` returning false, `vsyncsMissed` is counted from present intervals, `gpuMs` is GPU time per presented frame from the command buffer hook (Tride Bench reads Filament's own GPU timer, so compare GPU only inside one of our reports). `python3 heat_report.py --self-check <Tride Bench report.json>` checks that the minute and phase sums match Tride's. The phone charges over the cable, so a cabled run is a `charger` run; Tride's verdict scope reads battery runs. `reference/trd/*.trd` are not the flagship files (busy 6.3, hardwork 9.3, zen 5.3) unless you put those there.
+
+Not covered yet: several views at once, touches, energy. Instruments' Metal System Trace over a cable works with both apps.
 
 ## 9. Conventions for agents
 

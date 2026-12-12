@@ -13,10 +13,17 @@ struct BenchError: Error, CustomStringConvertible {
     let description: String
 }
 
+struct BenchCounters {
+    var tickMs: Double?
+    var droppedByGpu: Int?
+    var stepsLate: Int?
+}
+
 @MainActor
 protocol BenchBackend: AnyObject {
     var library: String { get }
     var fps: Int { get set }
+    var pixelScale: CGFloat? { get set }
     func load(_ name: String) async throws
     func surface() -> AnyView
     func play()
@@ -24,6 +31,7 @@ protocol BenchBackend: AnyObject {
     func set(_ name: String, _ value: BenchValue) throws
     func fire(_ name: String) throws
     func step(_ seconds: Double) async
+    func counters() async -> BenchCounters
 }
 
 @MainActor
@@ -38,6 +46,11 @@ final class BenchRunner {
     @ObservationIgnored private let stillSeconds: Int
     @ObservationIgnored private let thermalWait: Int
     @ObservationIgnored private let soakMinutes: Int
+    @ObservationIgnored private let restSeconds: Int
+    @ObservationIgnored private let heatWorkSeconds: Int
+    @ObservationIgnored private let finaleSeconds: Int
+    @ObservationIgnored private var interruptions: [String] = []
+    @ObservationIgnored private var sceneClock: CFTimeInterval = 0
     @ObservationIgnored private var layer = 0
     @ObservationIgnored private var lastStepStarted: CFTimeInterval = 0
 
@@ -52,6 +65,10 @@ final class BenchRunner {
         thermalWait = Int(env["BENCH_THERMAL_WAIT"] ?? "") ?? 600
         soakMinutes = Int(env["BENCH_SOAK_MINUTES"] ?? "") ?? 20
         backend.fps = Int(env["BENCH_FPS"] ?? "") ?? 60
+        restSeconds = Int(env["BENCH_REST_SECONDS"] ?? "") ?? 600
+        heatWorkSeconds = Int(env["BENCH_HEAT_WORK_SECONDS"] ?? "") ?? 888
+        finaleSeconds = Int(env["BENCH_FINALE_SECONDS"] ?? "") ?? 10
+        backend.pixelScale = Double(env["BENCH_PIXEL_SCALE"] ?? "").map { CGFloat($0) }
     }
 
     func start() async {
@@ -85,6 +102,11 @@ final class BenchRunner {
             for name in scenes { await look(name) }
         case "soak":
             for name in scenes { await soak(name) }
+        case "heat":
+            watchInterruptions()
+            emit(["kind": "heat-start", "device": deviceInfo(), "conditions": conditions()])
+            for name in scenes { await heat(name) }
+            emit(["kind": "heat-end", "conditions": conditions()])
         default:
             emit(["kind": "error", "message": "unknown scenario \(scenario)"])
         }
@@ -132,6 +154,158 @@ final class BenchRunner {
                 self.set("work_elapsed", .number((Double(minute - 1) + progress) / Double(self.soakMinutes)))
             }
         }
+    }
+
+    private func heat(_ name: String) async {
+        let restBegin = CACurrentMediaTime()
+        try? await Task.sleep(for: .seconds(restSeconds))
+        let cooling: [String: Any] = [
+            "restBeforeS": CACurrentMediaTime() - restBegin,
+            "waitedS": CACurrentMediaTime() - restBegin,
+            "startThermal": thermalName,
+        ]
+        let startConditions = conditions()
+        let startedAt = Date()
+        interruptions = []
+        let workFrom = 1 - Double(heatWorkSeconds) / 3600
+        var inputWrites = 0
+        let loadBegin = CACurrentMediaTime()
+        guard await load(name, prepare: {
+            session(bindings: name)
+            set("work_elapsed", .number(workFrom))
+            inputWrites += 1
+            backend.play()
+        }) else {
+            emit(["kind": "heat-scene", "scene": name, "error": "load failed", "startedAt": iso(startedAt)])
+            return
+        }
+        let loadMs = (CACurrentMediaTime() - loadBegin) * 1000
+        fire("start")
+        sceneClock = CACurrentMediaTime()
+        await heatPhase(name, "work", heatWorkSeconds) { progress in
+            let elapsed = workFrom + (1 - workFrom) * progress
+            self.set("work_elapsed", .number(elapsed))
+            inputWrites += 1
+            return elapsed
+        }
+        let finaleStart = CACurrentMediaTime() - sceneClock
+        set("work_elapsed", .number(1))
+        inputWrites += 1
+        if name == "zen" { fire("finish") }
+        await heatPhase(name, "finale", finaleSeconds) { _ in 1 }
+        emit([
+            "kind": "heat-scene",
+            "scene": name,
+            "startedAt": iso(startedAt),
+            "loadMs": loadMs,
+            "cooling": cooling,
+            "conditionsStart": startConditions,
+            "conditionsEnd": conditions(),
+            "finaleStartS": finaleStart,
+            "lengthS": CACurrentMediaTime() - sceneClock,
+            "inputWrites": inputWrites,
+            "interruptions": interruptions,
+        ])
+        backend.stop()
+    }
+
+    private func heatPhase(_ scene: String, _ phase: String, _ seconds: Int, drive: (Double) -> Double) async {
+        let clock = ContinuousClock()
+        let origin = clock.now
+        var previous = Counters.now()
+        var counters = await backend.counters()
+        var lastPresent: CFTimeInterval?
+        let screenHz = Double(UIScreen.main.maximumFramesPerSecond)
+        let due = max((screenHz / Double(backend.fps)).rounded(), 1)
+        _ = Probe.drain()
+        let total = max(seconds, 1)
+        for second in 1...total {
+            let elapsed = drive(Double(second - 1) / Double(total))
+            try? await clock.sleep(until: origin + .seconds(second))
+            let now = Counters.now()
+            let next = await backend.counters()
+            let log = Probe.drain()
+            let times = presentTimes(log)
+            var gaps = zip(times.dropFirst(), times).map { $0 - $1 }
+            if let lastPresent, let first = times.first { gaps.append(first - lastPresent) }
+            lastPresent = times.last ?? lastPresent
+            let missed = gaps.reduce(0.0) { $0 + max(($1 * screenHz).rounded() - due, 0) }
+            let dt = now.time - previous.time
+            var sample: [String: Any] = [
+                "kind": "heat-second",
+                "scene": scene,
+                "phase": phase,
+                "t": now.time - sceneClock,
+                "dt": dt,
+                "fps": backend.fps,
+                "frames": times.count,
+                "cpuMs": (now.cpu - previous.cpu) * 1000,
+                "mainCpuMs": (now.mainCpu - previous.mainCpu) * 1000,
+                "vsyncsMissed": Int(missed),
+                "thermal": thermalName,
+                "battery": Double(UIDevice.current.batteryLevel),
+                "workElapsed": elapsed,
+                "inWindow": true,
+            ]
+            if let scale = backend.pixelScale { sample["pixelScale"] = Double(scale) }
+            if !times.isEmpty { sample["gpuMs"] = log.gpuSeconds * 1000 / Double(times.count) }
+            if let tick = next.tickMs, let before = counters.tickMs { sample["tickMs"] = tick - before }
+            if let dropped = next.droppedByGpu, let before = counters.droppedByGpu { sample["droppedByGpu"] = dropped - before }
+            if let late = next.stepsLate, let before = counters.stepsLate { sample["stepsLate"] = late - before }
+            emit(sample)
+            previous = now
+            counters = next
+        }
+    }
+
+    private func watchInterruptions() {
+        let names: [Notification.Name] = [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification]
+        for name in names {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                MainActor.assumeIsolated {
+                    guard let self else {
+                        return
+                    }
+                    self.interruptions.append("\(note.name.rawValue) at \(Int(CACurrentMediaTime() - self.sceneClock)) s")
+                }
+            }
+        }
+    }
+
+    private func deviceInfo() -> [String: Any] {
+        let screen = UIScreen.main
+        return [
+            "model": Probe.model,
+            "systemName": UIDevice.current.systemName,
+            "systemVersion": UIDevice.current.systemVersion,
+            "isSimulator": false,
+            "maximumFramesPerSecond": screen.maximumFramesPerSecond,
+            "physicalMemoryMB": Int(ProcessInfo.processInfo.physicalMemory / 1_048_576),
+            "activeProcessorCount": ProcessInfo.processInfo.activeProcessorCount,
+            "screenPoints": [Int(screen.bounds.width), Int(screen.bounds.height)],
+            "screenScale": Int(screen.scale),
+        ]
+    }
+
+    private func conditions() -> [String: Any] {
+        let states = [UIDevice.BatteryState.unplugged: "unplugged", .charging: "charging", .full: "full"]
+        return [
+            "at": iso(Date()),
+            "battery": Double(UIDevice.current.batteryLevel),
+            "batteryState": states[UIDevice.current.batteryState] ?? "unknown",
+            "brightness": Double(UIScreen.main.brightness),
+            "lowPowerMode": ProcessInfo.processInfo.isLowPowerModeEnabled,
+            "screenHeldOn": UIApplication.shared.isIdleTimerDisabled,
+            "thermal": thermalName,
+        ]
+    }
+
+    private var thermalName: String {
+        ["nominal", "fair", "serious", "critical"][min(ProcessInfo.processInfo.thermalState.rawValue, 3)]
+    }
+
+    private func iso(_ date: Date) -> String {
+        ISO8601DateFormatter().string(from: date)
     }
 
     private func switching() async {
@@ -362,7 +536,10 @@ final class BenchRunner {
         line["targetFps"] = backend.fps
         line["at"] = round1(CACurrentMediaTime() - Probe.launch)
         if let runIndex { line["run"] = runIndex }
-        line = line.mapValues { value in (value as? Double).flatMap { Decimal(string: String(round2($0))) } ?? value }
+        let scale = (fields["kind"] as? String)?.hasPrefix("heat") == true ? 1000.0 : 100.0
+        line = line.mapValues { value in
+            (value as? Double).flatMap { $0.isFinite ? Decimal(string: String(($0 * scale).rounded() / scale)) : nil } ?? value
+        }
         guard let data = try? JSONSerialization.data(withJSONObject: line, options: [.sortedKeys]) else {
             return
         }
