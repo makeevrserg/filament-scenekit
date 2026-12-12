@@ -14,6 +14,8 @@ __pycache__/
 /player/
 *.md
 !/README.md
+!/AGENTS.md
+!/.agents/**/*.md
 /scenekit-kotlin/.gradle/
 /scenekit-kotlin/.kotlin/
 /scenekit-kotlin/build/
