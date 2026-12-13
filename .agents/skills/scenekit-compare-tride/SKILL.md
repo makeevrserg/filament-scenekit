@@ -24,13 +24,15 @@ Any `FAIL` → show it with its fix, stop. It prints the `TEAM` to use (taken fr
 | same picture | `TEAM=<t> ./bench.sh both look` |
 | heat over time, or numbers in Tride Bench's report format | `TEAM=<t> ./bench.sh both heat busy` (about 2.5 h per scene) |
 
-Optional third argument limits scenes: `busy`, `busy,zen`. Default is all three.
+Optional third argument limits scenes: `busy`, `busy,zen`. Default is all three. `scenekit` or `tride` instead of `both` runs one side only (no comparison).
+
+Before a long run, a 5-minute smoke of the same scenario catches setup errors: `heat` with `REST_SECONDS=30 HEAT_WORK_SECONDS=60 RUNS=1`, `session` with `WORK_SECONDS=10`, `soak` with `SOAK_MINUTES=1`.
 
 ## 3. Run
 
 - Runs take minutes to tens of minutes: start with `nohup … > /tmp/bench.log 2>&1 &` and poll `tail /tmp/bench.log`.
 - The script ends with `results: <folder>`. No such line, or `failed` lines → show the tail of the log and the folder's `build-*.log`, stop.
-- The phone is shared: do not touch it during a run, and say when a run will take it. Both apps install as `dev.scenekit.bench`; `CLEAN=1` uninstalls only that app.
+- The phone is shared: if the shell refuses with `this agent holds no iphone`, take the lease first (`lease.sh acquire iphone-N <key>`, release after). Do not touch it during a run, and say when a run will take it. Both apps install as `dev.scenekit.bench`; `CLEAN=1` uninstalls only that app.
 
 ## 4. Read the result
 
@@ -38,7 +40,9 @@ Read `<folder>/report.md` (`python3 compare.py <folder>` rebuilds it). Report pe
 
 - Run 1 after install with `CLEAN=1` includes Metal shader compile on our side (seconds); report it apart from runs 2…N.
 - GPU ms is at the current GPU clock: read it with fps and hitches, never alone.
-- `heat` writes `<folder>/reports/<day>/<sha256>.json` (Tride Bench format); run Tride's `node tools/bench/bench-compare.mjs <folder>/reports` for the A/B table. It needs Tride's `verdict.mjs` and `summary.ts` next to it.
+- `heat` also writes `<folder>/reports/<day>/<sha256>.json` (Tride Bench format, rebuilt by `python3 heat_report.py <folder> --trd-dir reference/trd`). Tride's `node tools/bench/bench-compare.mjs <folder>/reports` gives the A/B verdict table; it needs Tride's `verdict.mjs` and `summary.ts` next to it, which this repo does not have.
+- `heat` on a cable is a charger run, and auto-brightness changes the screen load: name both in the summary (`conditionsStart` / `conditionsEnd` in the JSON).
+- `look` can log `rendered but not presented within 5 s`: the scene is paused until stepped, so only the load line misses `firstFrameMs`; the stills are fine.
 - `look` PSNR compares device screenshots; a low PSNR is not proof of a different picture. Open `look-<shot>.png` before claiming a difference, and send real look questions to `scenekit-verify-look`.
 - A difference smaller than the spread between runs is not a result.
 

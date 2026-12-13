@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 import sys
 from datetime import date
@@ -226,11 +227,49 @@ def build(out, trd_dir, args):
         "tride": infos[found[0]["lib"]],
     }
     data = (json.dumps(report, indent=2, sort_keys=True) + "\n").encode()
+    shutil.rmtree(out / "reports", ignore_errors=True)
     folder = out / "reports" / date.today().isoformat()
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{hashlib.sha256(data).hexdigest()}.json"
     path.write_bytes(data)
     print(f"report: {path} ({len(scenes)} scene runs)")
+    (out / "report.md").write_text(markdown(report, path))
+
+
+def markdown(report, path):
+    columns = [("fps", "fps"), ("frameMs", "frame ms"), ("gpuMsAvg", "GPU ms"), ("gpuMsMax", "GPU max ms"),
+               ("tickMsPerS", "tick ms/s"), ("cpuMsPerS", "CPU ms/s"), ("vsyncsMissed", "vsyncs missed"),
+               ("framesDroppedByGpu", "dropped by GPU")]
+    d = report["device"]
+    lines = [f"# heat: {d['model']}, iOS {d.get('systemVersion')}, {report['benchProtocol']['title']}", "",
+             f"Report `{path.name}`, status {report['status']}. Median over runs (n). Tride Bench format: `{path}`.", ""]
+    for err in [s for s in report["scenes"] if "error" in s]:
+        lines.append(f"- error {err['scene']['tride']['id']} {err['scene']['name']}: {err['error']}")
+    groups = {}
+    for s in report["scenes"]:
+        if "error" in s:
+            continue
+        for p in s["phases"]:
+            groups.setdefault((s["scene"]["name"], p["name"], s["scene"]["tride"]["name"]), []).append((s, p["metrics"]))
+    lines += ["| scene | phase | runtime | n | " + " | ".join(t for _, t in columns) + " | worst heat | first fair, s | load ms |",
+              "|" + "---|" * (len(columns) + 7)]
+    for (scene, phase, runtime), runs in groups.items():
+        cells = [median([m.get(k) for _, m in runs]) for k, _ in columns]
+        worst = max((m["thermalWorst"] for _, m in runs), key=THERMAL.index)
+        fair = [next((t["t"] for t in s["thermalTransitions"] if t["state"] != "nominal"), None) for s, _ in runs]
+        load = median([s.get("loadMs") for s, _ in runs])
+        lines.append(f"| {scene} | {phase} | {runtime} | {len(runs)} | " + " | ".join(cells) +
+                     f" | {worst} | {', '.join('never' if f is None else str(round(f)) for f in fair)} | {load} |")
+    return "\n".join(lines) + "\n"
+
+
+def median(values):
+    values = sorted(v for v in values if v is not None)
+    if not values:
+        return "-"
+    mid = len(values) // 2
+    value = values[mid] if len(values) % 2 else (values[mid - 1] + values[mid]) / 2
+    return f"{value:.2f}" if isinstance(value, float) else str(value)
 
 
 def main():

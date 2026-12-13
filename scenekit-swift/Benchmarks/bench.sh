@@ -126,8 +126,14 @@ use() {
         xcrun devicectl device uninstall app -d "$device" "$bundle" >/dev/null 2>&1 || true
     fi
     echo "installing $target as $bundle" >&2
-    run_logged "$out/install.log" xcrun devicectl device install app -d "$device" \
-        "$build/$target/Build/Products/Release-iphoneos/$target.app"
+    local try
+    for try in 1 2 3; do
+        xcrun devicectl device install app -d "$device" \
+            "$build/$target/Build/Products/Release-iphoneos/$target.app" >>"$out/install.log" 2>&1 && break
+        [ "$try" = 3 ] && tail -20 "$out/install.log" >&2 && exit 1
+        echo "install failed, retry $try" >&2
+        sleep 10
+    done
     installed="$1"
 }
 
