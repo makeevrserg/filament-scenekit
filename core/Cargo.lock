@@ -1053,7 +1053,7 @@ checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
 
 [[package]]
 name = "sk-api"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "prost-build",
@@ -1065,7 +1065,7 @@ dependencies = [
 
 [[package]]
 name = "sk-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rayon",
  "serde",
@@ -1075,7 +1075,7 @@ dependencies = [
 
 [[package]]
 name = "sk-ffi"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "parking_lot",
  "prost",
@@ -1087,7 +1087,7 @@ dependencies = [
 
 [[package]]
 name = "sk-godot"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "godot",
  "sk-api",
@@ -1096,7 +1096,7 @@ dependencies = [
 
 [[package]]
 name = "sk-matgen"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1106,7 +1106,7 @@ dependencies = [
 
 [[package]]
 name = "sk-pack"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "jpeg-decoder",
  "png",
