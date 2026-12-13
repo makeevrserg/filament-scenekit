@@ -5,11 +5,8 @@ plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.android.kmp.library)
     alias(libs.plugins.wire)
-    `maven-publish`
+    id("scenekit-kmp-library")
 }
-
-group = property("scenekit.group").toString()
-version = property("scenekit.version").toString()
 
 abstract class CargoTask : DefaultTask() {
     @get:Inject
@@ -164,52 +161,39 @@ wire {
 }
 
 kotlin {
-    androidLibrary {
-        namespace = "com.flipperdevices.scenekit.ffi"
-        compileSdk = property("scenekit.android.compileSdk").toString().toInt()
-        minSdk = property("scenekit.android.minSdk").toString().toInt()
+    android {
         optimization {
             consumerKeepRules.publish = true
             consumerKeepRules.files.add(project.file("consumer-rules.pro"))
         }
     }
-    jvm("desktop")
-
-    applyDefaultHierarchyTemplate {
-        common {
-            group("jvmShared") {
-                withAndroidTarget()
-                withJvm()
-            }
-        }
-    }
 
     sourceSets {
-        androidMain.get().dependsOn(getByName("jvmSharedMain"))
-
         commonMain.dependencies {
             api(libs.wire.runtime)
         }
 
-        val jvmSharedMain by getting
-        jvmSharedMain.kotlin.srcDir(generateUniffiKotlin.flatMap(UniffiKotlin::outputDirectory))
+        named("filamentJvmMain") {
+            kotlin.srcDir(generateUniffiKotlin.flatMap(UniffiKotlin::outputDirectory))
+        }
 
         androidMain.dependencies {
             api("net.java.dev.jna:jna:${libs.versions.jna.get()}@aar")
         }
 
-        val desktopMain by getting
-        desktopMain.dependencies {
-            api(libs.jna)
+        jvmMain {
+            dependencies {
+                api(libs.jna)
+            }
+            resources.srcDir(packageHostLibrary.map { layout.buildDirectory.dir("generated/scenekit/desktopResources").get() })
         }
-        desktopMain.resources.srcDir(packageHostLibrary.map { layout.buildDirectory.dir("generated/scenekit/desktopResources").get() })
     }
 }
 
 androidComponents {
     val sdk = sdkComponents.sdkDirectory
     val ndk = property("scenekit.ndk.version").toString()
-    val minSdkVersion = property("scenekit.android.minSdk").toString().toInt()
+    val minSdkVersion = property("klibs.android.sdk.min").toString().toInt()
     onVariants { variant ->
         val suffix = variant.name.replaceFirstChar(Char::uppercase)
         val cargoTask = tasks.register<CargoNdkBuild>("cargoBuildAndroid$suffix") {

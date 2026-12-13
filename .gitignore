@@ -22,6 +22,8 @@ __pycache__/
 /scenekit-kotlin/.kotlin/
 /scenekit-kotlin/build/
 /scenekit-kotlin/*/build/
+/scenekit-kotlin/build-logic/.gradle/
+/scenekit-kotlin/jvm-native/*/build/
 /scenekit-kotlin/local.properties
 /reference/
 /reports/

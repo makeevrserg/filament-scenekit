@@ -1,14 +1,16 @@
 [versions]
 agp = "9.2.1" # matches busy-app
-kotlin = "2.4.0" # matches busy-app
+kotlin = "2.5.0"
 compose-multiplatform = "1.12.1" # matches busy-app
 kotlin-coroutines = "1.11.0"
 kotlin-serialization = "1.11.0"
 wire = "7.0.4" # https://github.com/square/wire/releases
 okio = "3.18.2" # https://github.com/square/okio/releases
 jna = "5.19.1" # https://github.com/java-native-access/jna/releases
+androidx-annotation = "1.9.1"
+commons-compress = "1.27.1"
+klibs-gradleplugin = "2.12.0"
 filament = "1.81.0" # the Filament build TrideKit resolves on Android
-tridekit = "0.23.0" # brings the Filament Java classes on desktop, https://github.com/trideapp/tride-android/releases
 
 [libraries]
 kotlin-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlin-coroutines" }
@@ -17,14 +19,20 @@ wire-runtime = { module = "com.squareup.wire:wire-runtime", version.ref = "wire"
 okio = { module = "com.squareup.okio:okio", version.ref = "okio" }
 okio-assetfilesystem = { module = "com.squareup.okio:okio-assetfilesystem", version.ref = "okio" }
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
+androidx-annotation = { module = "androidx.annotation:annotation-jvm", version.ref = "androidx-annotation" }
+commons-compress = { module = "org.apache.commons:commons-compress", version.ref = "commons-compress" }
+klibs-gradleplugin-convention = { module = "ru.astrainteractive.gradleplugin:convention", version.ref = "klibs-gradleplugin" }
+gradle-kotlin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
+gradle-android = { module = "com.android.tools.build:gradle", version.ref = "agp" }
 filament-android = { module = "ws.tride.filament:filament-android", version.ref = "filament" }
 filament-utils-android = { module = "ws.tride.filament:filament-utils-android", version.ref = "filament" }
-tridekit-multiplatform = { module = "ws.tride:tridekit-multiplatform", version.ref = "tridekit" }
 compose-runtime = { module = "org.jetbrains.compose.runtime:runtime", version.ref = "compose-multiplatform" }
 compose-foundation = { module = "org.jetbrains.compose.foundation:foundation", version.ref = "compose-multiplatform" }
 compose-ui = { module = "org.jetbrains.compose.ui:ui", version.ref = "compose-multiplatform" }
 
 [plugins]
+klibs-gradle-rootinfo = { id = "ru.astrainteractive.gradleplugin.rootinfo", version.ref = "klibs-gradleplugin" }
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 android-kmp-library = { id = "com.android.kotlin.multiplatform.library", version.ref = "agp" }
