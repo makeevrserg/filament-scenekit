@@ -17,6 +17,7 @@ __pycache__/
 !/README.md
 !/AGENTS.md
 !/.agents/**/*.md
+!/core/**/README.md
 !/scenekit-tride-converter/**/README.md
 /scenekit-kotlin/.gradle/
 /scenekit-kotlin/.kotlin/
