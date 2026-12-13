@@ -65,7 +65,7 @@
         o *= gain * exp2(exposure);
         return vec4(mix(inp.rgb, o, vec3(clamp(mask, 0.0, 1.0))), inp.a);
     }
-    // mix node: bg/fg vec4 (fg of a tride_color is vec4(color, 1)), amount already scalar
+    // mix node: bg/fg vec4 (fg of a scenekit_color is vec4(color, 1)), amount already scalar
     vec4 sk_mix(vec4 bg, vec4 fg, float amount, bool multiply) {
         return mix(bg, multiply ? bg * fg : fg, vec4(clamp(amount, 0.0, 1.0)));
     }

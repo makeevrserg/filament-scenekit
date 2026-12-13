@@ -3,7 +3,7 @@ class_name SKMatNode
 extends SKParamResource
 
 const TYPES: PackedStringArray = [
-	"tride_color", "tride_image", "tride_gradient_generator", "tride_gradient", "mix", "tride_range", "tride_color_correction", "tride_noise", "tride_transform",
+	"scenekit_color", "scenekit_image", "scenekit_gradient_generator", "scenekit_gradient", "mix", "scenekit_range", "scenekit_color_correction", "scenekit_noise", "scenekit_transform",
 ]
 
 static var _schemas := {}
@@ -12,7 +12,7 @@ static var _schemas := {}
 	set(value):
 		id = value
 		emit_changed()
-@export_enum("tride_color", "tride_image", "tride_gradient_generator", "tride_gradient", "mix", "tride_range", "tride_color_correction", "tride_noise", "tride_transform") var type := "tride_color":
+@export_enum("scenekit_color", "scenekit_image", "scenekit_gradient_generator", "scenekit_gradient", "mix", "scenekit_range", "scenekit_color_correction", "scenekit_noise", "scenekit_transform") var type := "scenekit_color":
 	set(value):
 		type = value
 		notify_property_list_changed()
@@ -29,24 +29,24 @@ static func schema_for(node_type: String) -> SKSchema:
 		return _schemas[node_type]
 	var schema := SKSchema.new()
 	match node_type:
-		"tride_image":
+		"scenekit_image":
 			schema.resource("texture", "Texture2D").opt("colorSpace", ["srgb", "linear"], "srgb").opt("aspect", ["stretch", "fit", "fill"], "stretch")
 			schema.opt("borderMode", ["wrap", "clamp", "mirror"], "wrap").f("power", 1.0).f("invert", 0.0)
-		"tride_gradient_generator":
+		"scenekit_gradient_generator":
 			schema.opt("gradientType", ["linear", "radial", "polygonal"], "linear").opt("repetitionMode", ["clamp", "mirror"], "clamp")
 			schema.f("repetition", 1.0).f("gamma", 1.0).f("invert", 0.0).f("polygonSides", 5.0)
-		"tride_gradient":
+		"scenekit_gradient":
 			schema.resource("gradient", "Gradient").opt("interpolation", ["linear", "smooth"], "linear", "gradient/interpolation")
 		"mix":
 			schema.f("mix", 1.0).opt("blend", ["mix", "multiply"], "mix").color("bg").color("fg")
-		"tride_range":
+		"scenekit_range":
 			schema.f("inputMin", 0.0).f("inputMax", 1.0).f("outputMin", 0.0).f("outputMax", 1.0).b("clamp", false).opt("interpolation", ["linear", "smoothstep"], "linear")
-		"tride_color_correction":
+		"scenekit_color_correction":
 			schema.f("brightness", 1.0).f("contrast", 0.0).f("gamma", 1.0).f("gain", 1.0).f("exposure", 0.0).f("hue", 0.0).f("saturation", 1.0).f("invert", 0.0).f("mask", 1.0)
-		"tride_noise":
+		"scenekit_noise":
 			schema.opt("noiseType", ["perlin", "turbulence"], "perlin").f("power", 1.0).f("octaves", 1.0).f("omega", 0.5).f("lacunarity", 2.0).f("gamma", 1.0)
 			schema.f("contrast", 0.0).f("invert", 0.0).f("seed", 0.0).f("phase", 0.0).f("loopCells", 1.0).f("vertexOctaves", 0.0)
-		"tride_transform":
+		"scenekit_transform":
 			schema.opt("pivot", ["center"], "center").vec3("scale", Vector3.ONE).vec3("rotation").vec3("translation")
 		_:
 			schema.color("color")
@@ -110,11 +110,11 @@ func manifest_node(image_index: Callable) -> Dictionary:
 	var inputs := schema_for(type).nested(_vals, Callable(), true)
 	var out := {"type": type}
 	match type:
-		"tride_image":
+		"scenekit_image":
 			var texture = _vals.get("texture")
 			if texture is Texture2D:
 				inputs["texture"] = {"texture": image_index.call(texture)}
-		"tride_gradient":
+		"scenekit_gradient":
 			var gradient = _vals.get("gradient")
 			var packed: Dictionary = inputs.get("gradient", {})
 			if gradient is Gradient:
@@ -125,7 +125,7 @@ func manifest_node(image_index: Callable) -> Dictionary:
 				inputs.erase("gradient")
 			else:
 				inputs["gradient"] = packed
-	var node_version := version if version > 0 else int({"tride_gradient": 2, "tride_noise": 2}.get(type, 0))
+	var node_version := version if version > 0 else int({"scenekit_gradient": 2, "scenekit_noise": 2}.get(type, 0))
 	if node_version > 0:
 		out["version"] = node_version
 	if not inputs.is_empty():

@@ -755,7 +755,7 @@ func _manifest(scene: Node3D) -> Dictionary:
 		"bakedClips": [],
 		"samplers": [],
 		"listeners": [],
-		"trideRuntimeVersion": "0.78.0",
+		"scenekitRuntimeVersion": "0.78.0",
 	}
 	if not graph.is_empty():
 		manifest["bindingsGraph"] = graph
