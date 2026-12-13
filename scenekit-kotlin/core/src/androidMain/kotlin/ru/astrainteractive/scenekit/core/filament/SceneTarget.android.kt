@@ -1,0 +1,197 @@
+package ru.astrainteractive.scenekit.core.filament
+
+import android.graphics.SurfaceTexture
+import com.google.android.filament.Engine
+import com.google.android.filament.SwapChain
+import com.google.android.filament.Viewport
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import ru.astrainteractive.scenekit.core.folder.okio.SceneFolder
+import ru.astrainteractive.scenekit.core.log.api.SceneLogger
+import ru.astrainteractive.scenekit.core.model.RenderSettings
+import ru.astrainteractive.scenekit.core.pacing.memory.FrameStatsCollector
+import ru.astrainteractive.scenekit.core.pacing.memory.LoadTiming
+import ru.astrainteractive.scenekit.core.pacing.model.LoadMilestone
+import ru.astrainteractive.scenekit.core.pacing.util.formatMillis
+import kotlin.math.roundToInt
+import kotlin.time.ComparableTimeMark
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeSource
+
+internal actual class SceneTarget actual constructor(
+    sceneEngine: SceneEngine,
+    lane: RenderLane,
+    actual val timing: LoadTiming,
+    frameStats: FrameStatsCollector,
+    settingsApplierFactory: RenderSettingsApplier.Factory,
+    private val rendererFactory: SceneRenderer.Factory,
+    private val logger: SceneLogger,
+) : AutoCloseable {
+    private val engine = sceneEngine.engine
+    private val retiringQueue = RetiringOutputQueue(engine, lane)
+    private val frameShown = MutableStateFlow(false)
+    private val latestViewAttachmentState = MutableStateFlow(0)
+    private val reportedScale = FloatArray(2)
+    private var loadedRenderer: SceneRenderer? = null
+    private var boundOutput: BoundOutput? = null
+
+    actual val stage: SceneStage = SceneStage(
+        sceneEngine = sceneEngine,
+        frameStats = frameStats,
+        settingsApplierFactory = settingsApplierFactory,
+        scalesInView = true,
+    )
+    actual val renderer: SceneRenderer?
+        get() = loadedRenderer
+    actual val isFrameShown: StateFlow<Boolean> = frameShown.asStateFlow()
+    val latestViewAttachment: Int
+        get() = latestViewAttachmentState.value
+
+    private fun unbindCurrentOutput() {
+        val previous = boundOutput
+        boundOutput = null
+        frameShown.value = false
+        if (previous == null) return
+        val window = engine.destroySwapChainKeepingWindow(previous.swapChain)
+        when (val output = previous.output) {
+            is SceneOutput.Holder -> {
+                engine.flushAndWait()
+                Engine.releaseNativeWindow(window)
+                output.release()
+            }
+            is SceneOutput.Texture -> retiringQueue.retire(window, output)
+        }
+    }
+
+    actual suspend fun load(folder: SceneFolder, loadJob: Job): SceneRenderer {
+        val loaded = rendererFactory.invoke(
+            stage = stage,
+            folder = folder,
+            loadJob = loadJob,
+            timing = timing,
+        )
+        loaded.build()
+        loadedRenderer = loaded
+        timing.recordMilestone(LoadMilestone.BUILT, TimeSource.Monotonic.markNow())
+        return loaded
+    }
+
+    fun attachView(attachment: Int) {
+        latestViewAttachmentState.value = attachment
+        frameShown.value = false
+    }
+
+    fun bindOutput(
+        next: SceneOutput,
+        width: Int,
+        height: Int,
+        frameHeight: Int,
+        attachment: Int,
+    ) {
+        val current = boundOutput
+        if (current == null || !current.output.isSameTarget(next)) {
+            val started = TimeSource.Monotonic.markNow()
+            unbindCurrentOutput()
+            val unbound = TimeSource.Monotonic.markNow()
+            if (next is SceneOutput.Texture) retiringQueue.finishBlocking(next.texture)
+            val swapChain = try {
+                engine.createSwapChain(next.acquireSurface())
+            } catch (t: Throwable) {
+                next.release()
+                throw t
+            }
+            boundOutput = BoundOutput(
+                output = next,
+                swapChain = swapChain,
+                attachment = attachment,
+                isPresented = false,
+                reportedViewport = null,
+                reportedSettings = null,
+            )
+            val bound = TimeSource.Monotonic.markNow()
+            timing.recordMilestone(LoadMilestone.SWAP_CHAIN_BOUND, bound)
+            stage.setStale(true)
+            if (stage.settings.debugLogs && bound - started >= BIND_STALL_THRESHOLD) {
+                val unbindMs = unbound.minus(started).formatMillis()
+                val createMs = bound.minus(unbound).formatMillis()
+                logger.info(STALL_TAG, "bind scene=${timing.sceneName} unbind=${unbindMs}ms create=${createMs}ms")
+            }
+        } else {
+            boundOutput = current.copy(attachment = attachment)
+        }
+        stage.setFrameHeight(frameHeight)
+        stage.setViewport(width, height)
+    }
+
+    fun unbindOutput(target: SceneOutput) {
+        val current = boundOutput ?: return
+        if (current.output.isSameTarget(target)) unbindCurrentOutput()
+    }
+
+    fun releaseTexture(texture: SurfaceTexture) {
+        unbindOutput(SceneOutput.Texture(texture))
+        retiringQueue.releaseTexture(texture)
+    }
+
+    fun markFrameShown(shownAt: ComparableTimeMark, attachment: Int) {
+        val current = boundOutput ?: return
+        if (!current.isPresented || attachment != latestViewAttachmentState.value) return
+        frameShown.value = true
+        timing.recordMilestone(LoadMilestone.PRESENTED, shownAt)
+    }
+
+    actual fun draw(frameTime: Duration): Boolean {
+        val current = boundOutput ?: return false
+        if (!stage.beginFrame(current.swapChain, frameTime)) return false
+        stage.renderer.render(stage.view)
+        stage.renderer.endFrame()
+        val drawnAt = TimeSource.Monotonic.markNow()
+        timing.recordMilestone(LoadMilestone.FIRST_DRAW, drawnAt)
+        val presented = if (current.isPresented) current else current.copy(isPresented = true)
+        boundOutput = presented
+        if (presented.output is SceneOutput.Holder && !frameShown.value) markFrameShown(drawnAt, presented.attachment)
+        val viewport = stage.view.viewport
+        val settings = stage.settings
+        if (viewport !== presented.reportedViewport || settings !== presented.reportedSettings) {
+            boundOutput = presented.copy(
+                reportedViewport = viewport,
+                reportedSettings = settings,
+            )
+            stage.view.getLastDynamicResolutionScale(reportedScale)
+            val surfaceKind = if (presented.output is SceneOutput.Holder) "SurfaceView" else "TextureView"
+            val renderedWidth = viewport.width.times(reportedScale[0]).roundToInt()
+            val renderedHeight = viewport.height.times(reportedScale[1]).roundToInt()
+            val message = "render ${viewport.width}x${viewport.height} $surfaceKind, " +
+                "scale ${reportedScale[0]}x${reportedScale[1]} (requested ${settings.renderScale}) -> " +
+                "${renderedWidth}x$renderedHeight, targetFps=${settings.targetFps ?: "display"}, " +
+                "backend=${engine.backend}"
+            logger.info(LOG_TAG, message)
+        }
+        return true
+    }
+
+    actual override fun close() {
+        unbindCurrentOutput()
+        retiringQueue.finishBlocking()
+        renderer?.close()
+        stage.close()
+    }
+
+    private data class BoundOutput(
+        val output: SceneOutput,
+        val swapChain: SwapChain,
+        val attachment: Int,
+        val isPresented: Boolean,
+        val reportedViewport: Viewport?,
+        val reportedSettings: RenderSettings?,
+    )
+
+    private companion object {
+        const val LOG_TAG = "SceneKit"
+        const val STALL_TAG = "SceneKitLaneStall"
+        val BIND_STALL_THRESHOLD = 20.milliseconds
+    }
+}

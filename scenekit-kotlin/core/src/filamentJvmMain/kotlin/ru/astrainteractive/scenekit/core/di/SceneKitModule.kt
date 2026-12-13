@@ -1,0 +1,107 @@
+package ru.astrainteractive.scenekit.core.di
+
+import ru.astrainteractive.scenekit.core.filament.LaneThread
+import ru.astrainteractive.scenekit.core.filament.RenderLane
+import ru.astrainteractive.scenekit.core.filament.RenderSettingsApplier
+import ru.astrainteractive.scenekit.core.filament.SceneCapturer
+import ru.astrainteractive.scenekit.core.filament.SceneEngine
+import ru.astrainteractive.scenekit.core.filament.SceneFrameDriver
+import ru.astrainteractive.scenekit.core.filament.SceneKitRuntime
+import ru.astrainteractive.scenekit.core.filament.SceneKitScene
+import ru.astrainteractive.scenekit.core.filament.SceneLaneExecutor
+import ru.astrainteractive.scenekit.core.filament.SceneRenderer
+import ru.astrainteractive.scenekit.core.filament.SceneTarget
+import ru.astrainteractive.scenekit.core.filament.loadSceneCore
+import ru.astrainteractive.scenekit.core.image.decoder.PlatformImageDecoder
+import ru.astrainteractive.scenekit.core.log.api.SceneLogger
+import ru.astrainteractive.scenekit.core.log.logger.PlatformSceneLogger
+import ru.astrainteractive.scenekit.core.manifest.model.RenderOptions
+import ru.astrainteractive.scenekit.core.model.SceneRuntimeConfig
+import ru.astrainteractive.scenekit.core.pacing.memory.FramePacer
+import ru.astrainteractive.scenekit.core.pacing.memory.FrameStatsCollector
+import ru.astrainteractive.scenekit.core.pacing.memory.LoadTiming
+import ru.astrainteractive.scenekit.core.util.buildDefaultSceneRuntimeConfig
+import kotlin.time.TimeSource
+
+public class SceneKitModule(
+    config: SceneRuntimeConfig? = null,
+    logger: SceneLogger? = null,
+) {
+    private val resolvedConfig: SceneRuntimeConfig = config ?: buildDefaultSceneRuntimeConfig()
+    private val resolvedLogger: SceneLogger = logger ?: PlatformSceneLogger()
+    private val lane = RenderLane(LaneThread(RENDER_THREAD_NAME))
+    private val imageDecoder = PlatformImageDecoder()
+    private val settingsApplierFactory = RenderSettingsApplier.Factory(::RenderSettingsApplier)
+    private val engineFactory = SceneEngine.Factory { SceneEngine(resolvedConfig) }
+    private val capturerFactory = SceneCapturer.Factory { stage ->
+        SceneCapturer(
+            stage = stage,
+            lane = lane,
+            logger = resolvedLogger,
+        )
+    }
+    private val rendererFactory = SceneRenderer.Factory { stage, folder, loadJob, timing ->
+        val loadedCore = loadSceneCore(
+            folder = folder,
+            loadJob = loadJob,
+            timing = timing,
+        )
+        try {
+            SceneRenderer(
+                stage = stage,
+                folder = folder,
+                loadedCore = loadedCore,
+                decoder = imageDecoder,
+                compileScope = lane.laneScope,
+                timing = timing,
+                options = RenderOptions.EMPTY,
+                logger = resolvedLogger,
+            )
+        } catch (t: Throwable) {
+            loadedCore.core.close()
+            throw t
+        }
+    }
+    private val sceneFactory = SceneKitScene.Factory { engine, folder ->
+        val timing = LoadTiming(
+            sceneName = folder.name,
+            started = TimeSource.Monotonic.markNow(),
+            logger = resolvedLogger,
+        )
+        val frameStats = FrameStatsCollector(resolvedLogger)
+        val target = SceneTarget(
+            sceneEngine = engine,
+            lane = lane,
+            timing = timing,
+            frameStats = frameStats,
+            settingsApplierFactory = settingsApplierFactory,
+            rendererFactory = rendererFactory,
+            logger = resolvedLogger,
+        )
+        val executor = SceneLaneExecutor(lane)
+        val driver = SceneFrameDriver(
+            target = target,
+            executor = executor,
+            folder = folder,
+            pacer = FramePacer(),
+            logger = resolvedLogger,
+        )
+        SceneKitScene(
+            driver = driver,
+            capturerFactory = capturerFactory,
+            logger = resolvedLogger,
+        )
+    }
+
+    public val runtime: SceneKitRuntime = SceneKitRuntime(
+        config = resolvedConfig,
+        lane = lane,
+        engineFactory = engineFactory,
+        sceneFactory = sceneFactory,
+        logger = resolvedLogger,
+    )
+
+    private companion object {
+        const val RENDER_THREAD_NAME = "scenekit-render"
+    }
+}

@@ -23,7 +23,7 @@ pluginManager.apply("ru.astrainteractive.gradleplugin.java.utf8")
 pluginManager.apply("ru.astrainteractive.gradleplugin.publication")
 
 val targetId = project.name.removePrefix("scenekit-jvm-native-runtime-")
-val target = FilamentDesktopTarget.byId(targetId)
+val target = FilamentDesktopTarget.resolveById(targetId)
 
 val hostNativesDependencies = configurations.dependencyScope("hostNativesDependencies")
 val hostNatives = configurations.resolvable("hostNatives") {
@@ -31,7 +31,7 @@ val hostNatives = configurations.resolvable("hostNatives") {
 }
 
 dependencies {
-    if (target == FilamentDesktopTarget.host()) {
+    if (target == FilamentDesktopTarget.resolveHost()) {
         add(hostNativesDependencies.name, project(path = ":scenekit-jvm-native", configuration = "hostNatives"))
     }
 }
@@ -66,7 +66,7 @@ tasks.named<Jar>("jar") {
 }
 
 val jarArchive = tasks.named<Jar>("jar").flatMap(Jar::getArchiveFile)
-val isHostTarget = target == FilamentDesktopTarget.host()
+val isHostTarget = target == FilamentDesktopTarget.resolveHost()
 tasks.withType<AbstractPublishToMaven>().configureEach {
     val isRemotePublish = this !is PublishToMavenLocal
     if (!isRemotePublish && !isHostTarget) return@configureEach

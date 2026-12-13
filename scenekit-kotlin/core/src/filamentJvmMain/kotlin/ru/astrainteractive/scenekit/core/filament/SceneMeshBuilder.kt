@@ -1,0 +1,229 @@
+package ru.astrainteractive.scenekit.core.filament
+
+import com.google.android.filament.Engine
+import com.google.android.filament.EntityManager
+import com.google.android.filament.LightManager
+import com.google.android.filament.RenderableManager
+import com.google.android.filament.Scene
+import ru.astrainteractive.scenekit.core.log.api.SceneLogger
+import ru.astrainteractive.scenekit.core.manifest.model.RenderOptions
+import ru.astrainteractive.scenekit.core.manifest.util.findNumber
+import ru.astrainteractive.scenekit.core.manifest.util.isDebug
+import ru.astrainteractive.scenekit.core.manifest.util.isDrawClonerSources
+import ru.astrainteractive.scenekit.core.manifest.util.resolveLightScale
+import ru.astrainteractive.scenekit.core.manifest.util.skippedMaterials
+import ru.astrainteractive.scenekit.core.material.model.MeshKind
+import ru.astrainteractive.scenekit.core.util.shouldCastShadows
+import ru.astrainteractive.scenekit.core.util.toFilamentLightType
+import ru.astrainteractive.scenekit.core.util.toLittleEndianByteArray
+import ru.astrainteractive.scenekit.core.util.toLittleEndianFloatArray
+import sceneapi.v1.DatablockDesc
+import sceneapi.v1.DeformerState
+import sceneapi.v1.NodeDesc
+import sceneapi.v1.NodeKind
+import sceneapi.v1.PrimitiveDesc
+import sceneapi.v1.SceneDescription
+import uniffi.sk_ffi.SkCore
+
+internal class SceneMeshBuilder(
+    private val engine: Engine,
+    private val scene: Scene,
+    private val core: SkCore,
+    private val description: SceneDescription,
+    private val materials: MaterialLibrary,
+    private val geometry: SceneGeometryStore,
+    private val nodeState: SceneNodeState,
+    private val options: RenderOptions,
+    private val castsShadows: Boolean,
+    private val deformedNodeIndexes: Set<Int>,
+    private val logger: SceneLogger,
+) : AutoCloseable {
+    private val transforms = engine.transformManager
+    private val entities = EntityManager.get()
+    private val geometryByDatablock = HashMap<String, DatablockGeometry?>()
+    private val deformedNodes = mutableListOf<DeformedNode>()
+
+    val meshNodes: MutableList<MeshNode> = mutableListOf()
+    val lightNodes: MutableList<LightNode> = mutableListOf()
+
+    private fun destroyEntity(entity: Int) {
+        scene.remove(entity)
+        engine.destroyEntity(entity)
+        entities.destroy(entity)
+    }
+
+    private fun applyDeformer(revision: Long, node: DeformedNode) {
+        if (revision == node.revision) return
+        node.updateRevision(revision)
+        node.parts.forEach { part ->
+            val data = part.data
+            val sent = data.positions.toLittleEndianByteArray()
+            val sentNormals = (data.normals ?: FloatArray(0)).toLittleEndianByteArray()
+            val bent = core.deformMesh(
+                node.uid,
+                sent,
+                sentNormals,
+            )
+            geometry.reshape(
+                part = part,
+                positions = bent.positions.toLittleEndianFloatArray(),
+                normals = bent.normals.toLittleEndianFloatArray().takeIf(FloatArray::isNotEmpty),
+            )
+        }
+    }
+
+    fun isDrawnMesh(node: NodeDesc): Boolean {
+        val isHiddenSource = node.cloner_source && !options.isDrawClonerSources
+        return node.kind == NodeKind.NODE_KIND_MESH && !isHiddenSource
+    }
+
+    fun findMaterialIds(block: DatablockDesc): List<String> {
+        val procedural = block.procedural
+        val ids = if (procedural != null) {
+            listOfNotNull(procedural.material)
+        } else {
+            block.primitives?.primitives.orEmpty().mapNotNull(PrimitiveDesc::material)
+        }
+        return ids.filter { id -> id !in options.skippedMaterials }
+    }
+
+    fun resolveGeometry(block: DatablockDesc): DatablockGeometry? {
+        return geometryByDatablock.getOrPut(block.uid) { geometry.build(block) }
+    }
+
+    fun buildRenderable(drawables: List<Drawable>, instanceCount: Int?): Int {
+        val entity = entities.create()
+        transforms.create(entity)
+        val hasAdditive = drawables.any { item -> materials.catalog.resolveBlending(item.materialId) == "add" }
+        val shadows = castsShadows && !hasAdditive
+        val builder = RenderableManager.Builder(drawables.size)
+            .boundingBox(drawables.first().part.box)
+            .culling(false)
+            .castShadows(shadows)
+            .receiveShadows(shadows)
+        drawables.forEachIndexed { index, drawable ->
+            builder.geometry(
+                index,
+                RenderableManager.PrimitiveType.TRIANGLES,
+                drawable.part.vertices,
+                drawable.part.indices,
+            )
+            builder.material(index, drawable.instance)
+        }
+        instanceCount?.let(builder::instances)
+        builder.build(engine, entity)
+        return entity
+    }
+
+    fun buildMeshNode(
+        index: Int,
+        node: NodeDesc,
+        deformers: List<DeformerState>,
+    ) {
+        if (node.cloner_source && !options.isDrawClonerSources) return
+        val block = node.datablock?.let(description.datablocks::getOrNull) ?: return
+        val built = if (index in deformedNodeIndexes) {
+            geometry.build(block)?.also { created ->
+                deformedNodes += DeformedNode(
+                    node = index,
+                    uid = node.uid,
+                    parts = created.parts,
+                )
+            }
+        } else {
+            resolveGeometry(block)
+        }
+        val geo = built ?: return
+        val kind = if (geo.isProcedural) MeshKind.GENERATED else MeshKind.IMPORTED
+        val drawables = geo.parts.mapNotNull { part ->
+            val id = part.materialId?.takeIf { candidate -> candidate !in options.skippedMaterials }
+                ?: return@mapNotNull null
+            materials.resolveSharedInstance(id, kind)?.let { instance ->
+                Drawable(
+                    part = part,
+                    materialId = id,
+                    instance = instance,
+                )
+            }
+        }
+        if (drawables.isEmpty()) {
+            logger.warn(LOG_TAG, "mesh node ${node.name} has no drawable material")
+            return
+        }
+        val entity = buildRenderable(drawables, null)
+        nodeState.setWorld(entity, index)
+        meshNodes += MeshNode(index, entity)
+        val deformerState = deformers.firstOrNull { state -> state.node == index } ?: return
+        val deformed = deformedNodes.firstOrNull { target -> target.node == index } ?: return
+        applyDeformer(deformerState.revision, deformed)
+    }
+
+    fun buildLightNode(index: Int, node: NodeDesc) {
+        val light = node.light?.let(description.lights::getOrNull) ?: return
+        val type = light.toFilamentLightType()
+        val entity = entities.create()
+        transforms.create(entity)
+        val lights = engine.lightManager
+        LightManager.Builder(type)
+            .direction(
+                0f,
+                0f,
+                -1f,
+            )
+            .castShadows(light.shouldCastShadows(options))
+            .build(engine, entity)
+        val instance = lights.getInstance(entity)
+        val color = light.color
+        lights.setColor(
+            instance,
+            color?.r ?: 1f,
+            color?.g ?: 1f,
+            color?.b ?: 1f,
+        )
+        if (type == LightManager.Type.SPOT) {
+            lights.setSpotLightCone(
+                instance,
+                light.inner_cone,
+                light.outer_cone,
+            )
+        }
+        val intensity = light.intensity * options.resolveLightScale(light.id)
+        ScenePropertyRouter.applyLightIntensity(
+            lights = lights,
+            instance = instance,
+            type = type,
+            value = intensity,
+        )
+        val falloff = options.findNumber("lightrange.${light.id}") ?: light.range.takeIf { range -> range > 0f }
+        falloff?.let { value -> lights.setFalloff(instance, value) }
+        if (options.isDebug) {
+            val message = "debug light ${light.id} type=$type set=$intensity " +
+                "get=${lights.getIntensity(instance)} cone=${light.inner_cone}/${light.outer_cone}"
+            logger.info(LOG_TAG, message)
+        }
+        lightNodes += LightNode(
+            node = index,
+            entity = entity,
+            light = light,
+            initialIntensity = intensity,
+        )
+    }
+
+    fun applyDeformers(deformers: List<DeformerState>) {
+        deformers.forEach { state ->
+            val node = deformedNodes.firstOrNull { deformed -> deformed.node == state.node } ?: return@forEach
+            applyDeformer(state.revision, node)
+        }
+    }
+
+    override fun close() {
+        meshNodes.forEach { node -> destroyEntity(node.entity) }
+        lightNodes.forEach { node -> destroyEntity(node.entity) }
+        meshNodes.clear()
+        lightNodes.clear()
+    }
+
+    private companion object {
+        const val LOG_TAG = "SceneKitMesh"
+    }
+}
