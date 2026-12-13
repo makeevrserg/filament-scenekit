@@ -1,8 +1,9 @@
 /core/target/
+/scenekit-tride-converter/target/
 __pycache__/
 *.pyc
 /tools/filament/
-/reference/tride-projects/
+/reference/scenekit-projects/
 /reference/probes/in*
 /reference/probes/out*
 /reference/probes/ours*
@@ -16,6 +17,7 @@ __pycache__/
 !/README.md
 !/AGENTS.md
 !/.agents/**/*.md
+!/scenekit-tride-converter/**/README.md
 /scenekit-kotlin/.gradle/
 /scenekit-kotlin/.kotlin/
 /scenekit-kotlin/build/

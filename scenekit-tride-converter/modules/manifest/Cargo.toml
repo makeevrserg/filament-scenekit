@@ -1,0 +1,15 @@
+[package]
+name = "scenekit-tride-converter-manifest"
+edition.workspace = true
+publish.workspace = true
+readme = "README.md"
+
+[package.metadata.klibs-rules]
+role = "context"
+
+[dependencies]
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
