@@ -23,7 +23,7 @@ Repository: `github.com/makeevrserg/filament-scenekit`. Commands below run from 
 The pipeline has three stages.
 
 1. **Authoring.** Godot 4.7 with the SceneKit addon. The designer builds the scene from data nodes (`SKScene`, `SKCloner`, `SKEffector`, `SKField`, `SKLSystem`, `SKDeformer`, materials, state layers, bindings). The addon holds no evaluation logic. Its preview runs the Rust core through the `SKCore` GDExtension class.
-2. **Export.** The exporter writes a scene folder: `manifest.json` (a manifest in the Tride v8 schema, `MANIFEST_VERSION := 8` in the exporter), images and meshes. Then it runs `sk-matgen` (Filament materials) and `sk-pack` (compact runtime assets).
+2. **Export.** The exporter writes a scene folder: `manifest.json` (a manifest in the SceneKit v8 schema, `MANIFEST_VERSION := 8` in the exporter), images and meshes. Then it runs `sk-matgen` (Filament materials) and `sk-pack` (compact runtime assets).
 3. **Runtime.** The Kotlin library loads the folder. The Rust core (`sk-core`, through `sk-ffi` and UniFFI) evaluates the scene every frame: timelines, state machine, bindings graph, cloners, effectors, fields, curl and noise, deformers and L-systems. Kotlin only uploads the results to Filament and draws.
 
 ```mermaid
@@ -75,7 +75,8 @@ Tracked in git:
 | `scenekit-kotlin/ffi` | Gradle unit `:scenekit-ffi`: builds `sk-ffi` with cargo (host) and cargo-ndk (Android arm64-v8a), generates the UniFFI Kotlin bindings, generates Wire classes from `core/proto`. |
 | `scenekit-kotlin/core` | Gradle unit `:scenekit-core`: runtime, scene, Filament renderer, render settings, frame statistics. No Compose. |
 | `scenekit-kotlin/compose` | Gradle unit `:scenekit-compose`: `SceneKitSceneView` and `SceneCapture.toImageBitmap()`. |
-| `tools/build_scene.sh` | Legacy path: builds a scene folder from a reference Tride manifest under `.ignore/reference/` with sk-matgen. It does not run sk-pack. Not used for Godot exports. |
+| `scenekit-tride-converter/` | Standalone Rust CLI that converts Tride manifests (`tride_*` material nodes and `trideRuntimeVersion`) into SceneKit manifests for the iOS comparison benchmark. |
+| `tools/build_scene.sh` | Legacy path: builds a scene folder from a reference SceneKit manifest under `.ignore/reference/` with sk-matgen. It does not run sk-pack. Not used for Godot exports. |
 
 Not tracked (see `.gitignore`):
 
@@ -523,7 +524,7 @@ Known remaining drops: GPU back-pressure during a full-screen blended effect at 
 
 `scenekit-swift/Benchmarks/` holds two apps with one shared harness: `SceneKitBench` (this renderer) and `TrideBench` (TrideKit 0.24.0 from `github.com/trideapp/tride-ios`). They cannot share one Xcode project, because both packages declare a target named `Filament`. Both apps draw full screen at the screen's native scale (the default of both libraries), at 60 fps unless `FPS` is set. TrideKit draws with `renderPolicy: .continuous`.
 
-Scenes: both apps play the same `.trd` files from `reference/trd/<scene>.trd` (gitignored; `TRD_DIR` overrides it). The current set is busy, hardwork and zen of Tride 0.80.0. TrideKit bundles the `.trd` as is; its `TrideMaterials` plugin precompiles the shaders at build time. For this renderer the script unzips the same `.trd`, runs `sk-matgen --compile desktop` into `materials/` and `--compile ios` into `materials-ios/`, runs `sk-pack`, and bundles the folder without the top-level `manifest.json`, `assets/textures`, `assets/datablocks` and the material sources. The phone compiles our Metal source on the first run and caches it. It caches the folder in `/tmp/scenekit-bench/scenes/` until the `.trd` changes; it needs `matc` and `basisu` from `scenekit-swift/build-xcframework.sh`. The Godot exports in `Examples/SceneKitPlayer/Scenes` are remakes of these scenes (their exporter writes `trideRuntimeVersion` 0.78.0 as a constant), not the same files, so the benchmark does not use them.
+Scenes: both apps play the same `.trd` files from `reference/trd/<scene>.trd` (gitignored; `TRD_DIR` overrides it). The current set is busy, hardwork and zen of Tride 0.80.0. TrideKit bundles the `.trd` as is; its `TrideMaterials` plugin precompiles the shaders at build time. For this renderer the script unzips the same `.trd`, converts its manifest with `scenekit-tride-converter`, runs `sk-matgen --compile desktop` into `materials/` and `--compile ios` into `materials-ios/`, runs `sk-pack`, and bundles the folder without the top-level `manifest.json`, `assets/textures`, `assets/datablocks` and the material sources. The phone compiles our Metal source on the first run and caches it. It caches the folder in `/tmp/scenekit-bench/scenes/` until the `.trd` changes; it needs `matc` and `basisu` from `scenekit-swift/build-xcframework.sh`. The Godot exports in `Examples/SceneKitPlayer/Scenes` are remakes of these scenes (their exporter writes `scenekitRuntimeVersion` 0.78.0 as a constant), not the same files, so the benchmark does not use them.
 
 ```sh
 cd scenekit-swift/Benchmarks
