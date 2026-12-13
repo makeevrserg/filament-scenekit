@@ -1,0 +1,19 @@
+[package]
+name = "scenekit-tride-converter-cli"
+edition.workspace = true
+publish.workspace = true
+readme = "README.md"
+
+[package.metadata.klibs-rules]
+role = "entry-point"
+
+[[bin]]
+name = "scenekit-tride-converter"
+path = "src/main.rs"
+
+[dependencies]
+scenekit-tride-converter-manifest.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

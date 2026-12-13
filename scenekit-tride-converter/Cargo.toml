@@ -1,0 +1,39 @@
+[workspace]
+resolver = "3"
+members = ["modules/manifest", "instances/cli"]
+
+[workspace.package]
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+scenekit-tride-converter-manifest = { path = "modules/manifest" }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+
+[workspace.metadata.klibs-rules]
+product-kind = "app"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+unreachable_pub = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(klibs_rules)"] }
+
+[workspace.lints.clippy]
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+dbg_macro = "warn"
+enum_glob_use = "warn"
+expect_used = "deny"
+let_underscore_must_use = "warn"
+mod_module_files = "warn"
+panic = "deny"
+print_stderr = "warn"
+print_stdout = "warn"
+redundant_closure_for_method_calls = "warn"
+self_named_module_files = "warn"
+too_many_lines = "warn"
+undocumented_unsafe_blocks = "warn"
+unwrap_used = "deny"
+unused_result_ok = "warn"
+wildcard_imports = "warn"

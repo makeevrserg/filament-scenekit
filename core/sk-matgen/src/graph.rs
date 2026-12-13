@@ -125,14 +125,14 @@ const NONE: Table = &[];
 
 fn table(ty: &str) -> Table {
     match ty {
-        "tride_transform" => TRANSFORM,
-        "tride_image" => IMAGE,
-        "tride_gradient_generator" => GENERATOR,
+        "scenekit_transform" => TRANSFORM,
+        "scenekit_image" => IMAGE,
+        "scenekit_gradient_generator" => GENERATOR,
         "mix" => MIX,
-        "tride_color_correction" => CC,
-        "tride_noise" => NOISE,
-        "tride_range" => RANGE,
-        "tride_color" => COLOR,
+        "scenekit_color_correction" => CC,
+        "scenekit_noise" => NOISE,
+        "scenekit_range" => RANGE,
+        "scenekit_color" => COLOR,
         _ => NONE,
     }
 }
@@ -307,10 +307,10 @@ impl<'a> G<'a> {
         let node = self.nodes.get(id).ok_or_else(|| format!("missing node {}", id))?.clone();
         let ty = node.get("type").and_then(Value::as_str).unwrap_or("").to_string();
         let order_links: &[&str] = match ty.as_str() {
-            "tride_image" | "tride_gradient_generator" | "tride_noise" => &["transform"],
-            "tride_gradient" => &["texture"],
+            "scenekit_image" | "scenekit_gradient_generator" | "scenekit_noise" => &["transform"],
+            "scenekit_gradient" => &["texture"],
             "mix" => &["bg", "fg", "mix"],
-            "tride_color_correction" | "tride_range" => &["input"],
+            "scenekit_color_correction" | "scenekit_range" => &["input"],
             _ => &[],
         };
         for l in order_links {
@@ -326,7 +326,7 @@ impl<'a> G<'a> {
     }
 
     fn register(&mut self, id: &str, k: usize, ty: &str, node: &Value) {
-        if ty == "tride_gradient" {
+        if ty == "scenekit_gradient" {
             for (i, s) in self.stops(node).iter().enumerate() {
                 let (pos, col) = s;
                 self.uniforms.push(Uniform {
@@ -365,7 +365,7 @@ impl<'a> G<'a> {
                 continue;
             }
             let (default, was_assumed) = read_value(given, *uty, assumed);
-            let (path, kind) = if ty == "tride_image" && *name == "layer" {
+            let (path, kind) = if ty == "scenekit_image" && *name == "layer" {
                 (format!("nodes/{}/inputs/texture", id), "layer")
             } else {
                 (format!("nodes/{}/inputs/{}", id, name), if *uty == Ty::F { "number" } else { "vec3" })
@@ -373,7 +373,7 @@ impl<'a> G<'a> {
             self.uniforms.push(Uniform {
                 name: format!("n{}_{}", k, name),
                 ty: *uty,
-                high: ty == "tride_noise",
+                high: ty == "scenekit_noise",
                 path,
                 node: Some(id.to_string()),
                 input: Some(name.to_string()),
@@ -407,7 +407,7 @@ impl<'a> G<'a> {
 
     fn xf(&self, node: &Value) -> Option<usize> {
         let t = self.link(node, "transform")?;
-        if self.nodes.get(&t)?.get("type").and_then(Value::as_str) != Some("tride_transform") {
+        if self.nodes.get(&t)?.get("type").and_then(Value::as_str) != Some("scenekit_transform") {
             return None;
         }
         self.idx.get(&t).copied()
@@ -467,11 +467,11 @@ impl<'a> G<'a> {
     fn emit(&mut self, id: &str, k: usize, ty: &str, node: &Value) -> Result<(), String> {
         let input_str = |key: &str| node.pointer(&format!("/inputs/{}", key)).and_then(Value::as_str).map(String::from);
         match ty {
-            "tride_transform" => {}
-            "tride_color" => {
+            "scenekit_transform" => {}
+            "scenekit_color" => {
                 self.code.push(format!("        vec4 n{} = vec4({}, 1.0);", k, p(k, "color")));
             }
-            "tride_image" => {
+            "scenekit_image" => {
                 let tex = node.pointer("/inputs/texture/texture").and_then(Value::as_u64).unwrap_or(0);
                 let srgb = input_str("colorSpace").as_deref() != Some("linear");
                 let (w, h) = self.image_size(tex);
@@ -480,7 +480,7 @@ impl<'a> G<'a> {
                     None => {
                         let n = self.groups.len();
                         self.groups.push(Group {
-                            sampler: format!("tride_images_{}", n),
+                            sampler: format!("scenekit_images_{}", n),
                             srgb,
                             width: w,
                             height: h,
@@ -498,7 +498,7 @@ impl<'a> G<'a> {
                 }
                 let (uv, _) = self.uv(k, node);
                 self.code.push(format!(
-                    "        vec4 s{k} = texture(materialParams_tride_images_{g}, vec3({uv}, {layer}));\n        vec4 n{k} = vec4(sk_img(s{k}.rgb, {inv}, {pw}), s{k}.a);",
+                    "        vec4 s{k} = texture(materialParams_scenekit_images_{g}, vec3({uv}, {layer}));\n        vec4 n{k} = vec4(sk_img(s{k}.rgb, {inv}, {pw}), s{k}.a);",
                     k = k,
                     g = gi,
                     uv = uv,
@@ -507,7 +507,7 @@ impl<'a> G<'a> {
                     pw = p(k, "power")
                 ));
             }
-            "tride_gradient_generator" => {
+            "scenekit_gradient_generator" => {
                 let gtype = input_str("gradientType").unwrap_or_else(|| "linear".to_string());
                 let mode = input_str("repetitionMode").unwrap_or_else(|| "clamp".to_string());
                 if mode != "clamp" && mode != "mirror" {
@@ -533,7 +533,7 @@ impl<'a> G<'a> {
                     inv = p(k, "invert")
                 ));
             }
-            "tride_gradient" => {
+            "scenekit_gradient" => {
                 let stops = self.stops(node);
                 let smooth = input_str("interpolation").as_deref() == Some("smooth");
                 let tv = match self.link(node, "texture") {
@@ -582,7 +582,7 @@ impl<'a> G<'a> {
                     blend == "multiply"
                 ));
             }
-            "tride_color_correction" => {
+            "scenekit_color_correction" => {
                 let inp = match self.link(node, "input") {
                     Some(t) => self.var(&t),
                     None => "vec4(0.0, 0.0, 0.0, 1.0)".to_string(),
@@ -593,7 +593,7 @@ impl<'a> G<'a> {
                     .collect();
                 self.code.push(format!("        vec4 n{} = sk_cc({}, {});", k, inp, args.join(", ")));
             }
-            "tride_range" => {
+            "scenekit_range" => {
                 let x = match self.link(node, "input") {
                     Some(t) => format!("{}.rgb", self.var(&t)),
                     None => p(k, "input"),
@@ -611,7 +611,7 @@ impl<'a> G<'a> {
                     smooth
                 ));
             }
-            "tride_noise" => {
+            "scenekit_noise" => {
                 self.noise = true;
                 let turb = input_str("noiseType").as_deref() == Some("turbulence");
                 let pos_f = self.xf3(node, "variable_skPos.xyz");

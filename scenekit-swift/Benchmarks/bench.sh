@@ -33,6 +33,7 @@ build="${BUILD_DIR:-/tmp/scenekit-bench}"
 out="${OUT:-$repo/.ignore/bench/$(date +%Y%m%d-%H%M%S)-$scenario-${fps}fps}"
 trd_dir="${TRD_DIR:-$repo/reference/trd}"
 tools="$repo/core/target/release"
+converter="$repo/scenekit-tride-converter/target/release/scenekit-tride-converter"
 filament_bin="$repo/scenekit-swift/build/filament/mac/filament/bin"
 
 device="${DEVICE:-$(xcrun devicectl list devices --json-output - 2>/dev/null | python3 -c '
@@ -70,6 +71,7 @@ build_scene() {
     mkdir -p "$work"
     unzip -q "$trd" -d "$work"
     rm -rf "$work/assets/materials"
+    run_logged "$log" "$converter" "$work/manifest.json"
     run_logged "$log" "$tools/sk-matgen" "$work/manifest.json" "$work/materials" --compile desktop --matc "$filament_bin/matc"
     run_logged "$log" "$tools/sk-matgen" "$work/manifest.json" "$work/materials-ios" --compile ios --matc "$filament_bin/matc"
     run_logged "$log" "$tools/sk-pack" "$work" --basisu "$filament_bin/basisu"
@@ -162,6 +164,7 @@ if [ "$libs" != tride ]; then
         exit 1
     fi
     run_logged "$out/cargo.log" cargo build --release --manifest-path "$repo/core/Cargo.toml" -p sk-matgen -p sk-pack
+    run_logged "$out/cargo.log" cargo build --release --manifest-path "$repo/scenekit-tride-converter/Cargo.toml" --bin scenekit-tride-converter
 fi
 
 for lib in $libs; do

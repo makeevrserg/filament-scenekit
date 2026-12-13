@@ -208,21 +208,21 @@ func _node(id: String) -> String:
 	var type := String(node.get("type", ""))
 	var ctx := {"id": id, "variable": variable, "inputs": inputs, "links": links}
 	match type:
-		"tride_color":
+		"scenekit_color":
 			_body.append("vec4 %s = vec4(%s, 1.0);" % [variable, _vec3(ctx, "color", [1, 1, 1])])
-		"tride_image":
+		"scenekit_image":
 			_image(ctx)
-		"tride_gradient_generator":
+		"scenekit_gradient_generator":
 			_gradient_generator(ctx)
-		"tride_gradient":
+		"scenekit_gradient":
 			_gradient(ctx)
 		"mix":
 			_mix(ctx)
-		"tride_range":
+		"scenekit_range":
 			_range(ctx)
-		"tride_color_correction":
+		"scenekit_color_correction":
 			_color_correction(ctx)
-		"tride_noise":
+		"scenekit_noise":
 			_noise(ctx)
 		_:
 			_body.append("vec4 %s = vec4(1.0);" % variable)
