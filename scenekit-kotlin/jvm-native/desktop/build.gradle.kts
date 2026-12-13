@@ -37,7 +37,7 @@ tasks.withType<Javadoc>().configureEach {
     (options as StandardJavadocDocletOptions).addStringOption("Xdoclint:none", "-quiet")
 }
 
-val hostTarget = FilamentDesktopTarget.host()
+val hostTarget = FilamentDesktopTarget.resolveHost()
 val filamentVer = libs.versions.filament
 val archiveCache = rootProject.layout.projectDirectory.dir(".gradle/filament-prebuilts-cache")
 
@@ -90,7 +90,7 @@ val cmakeBuild = tasks.register<CMakeDesktopBuildTask>("cmakeBuild") {
         fetchFilamentSources.flatMap(FetchFilamentSourcesTask::nativeSourceDir)
             .map { dir -> "-DFILAMENT_SRC_DIR=${dir.asFile.invariantSeparatorsPath}" },
     )
-    arguments.addAll(hostTarget.toolchainArguments())
+    arguments.addAll(hostTarget.buildToolchainArguments())
     sources.from(
         layout.projectDirectory.file("CMakeLists.txt"),
         layout.projectDirectory.dir("src/main/cpp"),

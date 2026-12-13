@@ -47,33 +47,36 @@ abstract class CMakeDesktopBuildTask @Inject constructor(
     @get:OutputDirectory
     abstract val outputDir: DirectoryProperty
 
-    @TaskAction
-    fun build() {
-        val buildPath = buildDir.get().asFile.path
-        val outputPath = outputDir.get().asFile.invariantSeparatorsPath
-        runCmake(
-            listOf(
-                "-S", sourceDir.get().asFile.path,
-                "-B", buildPath,
-                "-DCMAKE_BUILD_TYPE=${buildType.get()}",
-                "-DFILA_OUTPUT_DIR=$outputPath",
-            ) + arguments.get(),
-        )
-        val jobs = Runtime.getRuntime().availableProcessors().toString()
-        runCmake(
-            listOf(
-                "--build", buildPath,
-                "--config", buildType.get(),
-                "--parallel", jobs,
-                "--target",
-            ) + targets.get(),
-        )
-    }
-
     private fun runCmake(args: List<String>) {
         exec.exec {
             commandLine(listOf(cmake.get()) + args)
             environment(this@CMakeDesktopBuildTask.environment.get())
         }
+    }
+
+    @TaskAction
+    fun build() {
+        val buildPath = buildDir.get().asFile.path
+        val outputPath = outputDir.get().asFile.invariantSeparatorsPath
+        val configureArgs = listOf(
+            "-S",
+            sourceDir.get().asFile.path,
+            "-B",
+            buildPath,
+            "-DCMAKE_BUILD_TYPE=${buildType.get()}",
+            "-DFILA_OUTPUT_DIR=$outputPath",
+        )
+        runCmake(configureArgs + arguments.get())
+        val jobs = Runtime.getRuntime().availableProcessors().toString()
+        val buildArgs = listOf(
+            "--build",
+            buildPath,
+            "--config",
+            buildType.get(),
+            "--parallel",
+            jobs,
+            "--target",
+        )
+        runCmake(buildArgs + targets.get())
     }
 }

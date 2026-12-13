@@ -1,0 +1,65 @@
+package ru.astrainteractive.scenekit.core.filament
+
+import com.google.android.filament.Engine
+import com.google.android.filament.Material
+import com.google.android.filament.Texture
+import com.google.android.filament.utils.KTX1Loader
+import okio.ByteString
+import okio.ByteString.Companion.toByteString
+import ru.astrainteractive.scenekit.core.model.SceneRuntimeConfig
+import ru.astrainteractive.scenekit.core.util.toDirectByteBuffer
+import ru.astrainteractive.scenekit.core.util.toFilamentBackend
+import java.nio.ByteBuffer
+
+internal class SceneEngine(config: SceneRuntimeConfig) : AutoCloseable {
+    private val materials = HashMap<String, Material>()
+    private val cubemaps = HashMap<ByteString, Texture>()
+
+    val engine: Engine = Engine.Builder()
+        .backend(config.backend.toFilamentBackend())
+        .config(
+            Engine.Config().apply {
+                enableMultipleDirectionalLights = true
+                jobSystemThreadCount = config.filamentWorkerThreads.toLong()
+            },
+        )
+        .feature("engine.color_grading.use_1d_lut", true)
+        .feature("backend.enable_priority_override_mitigation", false)
+        .applyPlatformBackend(config.backend)
+        .build()
+
+    val isAstcSupported: Boolean by lazy {
+        listOf(
+            Texture.InternalFormat.RGBA_ASTC_4x4,
+            Texture.InternalFormat.SRGB8_ALPHA8_ASTC_4x4,
+        ).all { format -> Texture.isTextureFormatSupported(engine, format) }
+    }
+
+    fun resolveMaterial(key: String, load: () -> ByteBuffer?): Material? {
+        materials[key]?.let { cached -> return cached }
+        val payload = load.invoke() ?: return null
+        val material = Material.Builder()
+            .payload(payload, payload.remaining())
+            .build(engine)
+        materials[key] = material
+        return material
+    }
+
+    fun resolveCubemap(ktx: ByteArray): Texture {
+        return cubemaps.getOrPut(ktx.toByteString().sha256()) {
+            KTX1Loader.createTexture(engine, ktx.toDirectByteBuffer())
+        }
+    }
+
+    override fun close() {
+        materials.values.forEach(engine::destroyMaterial)
+        materials.clear()
+        cubemaps.values.forEach(engine::destroyTexture)
+        cubemaps.clear()
+        engine.destroy()
+    }
+
+    fun interface Factory {
+        operator fun invoke(): SceneEngine
+    }
+}

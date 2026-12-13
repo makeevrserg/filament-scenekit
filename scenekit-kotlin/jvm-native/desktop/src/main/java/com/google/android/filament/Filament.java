@@ -1,6 +1,6 @@
 package com.google.android.filament;
 
-import com.flipperdevices.scenekit.jvm.FilamentDesktopLoader;
+import ru.astrainteractive.scenekit.jvm.FilamentDesktopLoader;
 
 public final class Filament {
     static {

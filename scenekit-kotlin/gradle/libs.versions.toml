@@ -16,7 +16,7 @@ filament = "1.81.0" # the Filament build TrideKit resolves on Android
 kotlin-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlin-coroutines" }
 kotlin-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlin-serialization" }
 wire-runtime = { module = "com.squareup.wire:wire-runtime", version.ref = "wire" }
-okio = { module = "com.squareup.okio:okio", version.ref = "okio" }
+okio-core = { module = "com.squareup.okio:okio", version.ref = "okio" }
 okio-assetfilesystem = { module = "com.squareup.okio:okio-assetfilesystem", version.ref = "okio" }
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
 androidx-annotation = { module = "androidx.annotation:annotation-jvm", version.ref = "androidx-annotation" }

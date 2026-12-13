@@ -13,51 +13,73 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.UUID
+import kotlin.time.Duration.Companion.seconds
 
-internal object FilamentArchiveCache {
-    private const val CONNECT_TIMEOUT_MS = 30_000
-    private const val READ_TIMEOUT_MS = 180_000
-    private const val BUFFER_SIZE = 1 shl 16
+private val CONNECT_TIMEOUT = 30.seconds
+private val READ_TIMEOUT = 180.seconds
+private const val BUFFER_SIZE = 1 shl 16
 
-    fun fetchRelease(cacheDir: File, version: String, asset: String, logger: Logger): File = fetch(
+private fun fetchCachedArchive(
+    cacheDir: File,
+    name: String,
+    url: String,
+    logger: Logger,
+): File {
+    val cached = cacheDir.resolve(name)
+    if (cached.isFile) {
+        logger.lifecycle("  cached: $name")
+        return cached
+    }
+    cacheDir.mkdirs()
+    logger.lifecycle("  download: $url")
+    val tmp = File(cacheDir, "$name.${ProcessHandle.current().pid()}.${UUID.randomUUID()}.part")
+    try {
+        val connection = URI(url).toURL().openConnection() as HttpURLConnection
+        connection.connectTimeout = CONNECT_TIMEOUT.inWholeMilliseconds.toInt()
+        connection.readTimeout = READ_TIMEOUT.inWholeMilliseconds.toInt()
+        connection.instanceFollowRedirects = true
+        connection.inputStream.use { input ->
+            tmp.outputStream().use { output -> input.copyTo(output, BUFFER_SIZE) }
+        }
+        try {
+            Files.move(
+                tmp.toPath(),
+                cached.toPath(),
+                StandardCopyOption.ATOMIC_MOVE,
+            )
+        } catch (t: IOException) {
+            if (!cached.isFile) throw t
+        }
+    } finally {
+        tmp.delete()
+    }
+    return cached
+}
+
+internal fun fetchFilamentRelease(
+    cacheDir: File,
+    version: String,
+    asset: String,
+    logger: Logger,
+): File {
+    return fetchCachedArchive(
         cacheDir = cacheDir,
         name = "filament-v$version-$asset.tgz",
         url = "https://github.com/google/filament/releases/download/v$version/filament-v$version-$asset.tgz",
         logger = logger,
     )
+}
 
-    fun fetchSource(cacheDir: File, version: String, logger: Logger): File = fetch(
+internal fun fetchFilamentSource(
+    cacheDir: File,
+    version: String,
+    logger: Logger,
+): File {
+    return fetchCachedArchive(
         cacheDir = cacheDir,
         name = "filament-src-v$version.tar.gz",
         url = "https://github.com/google/filament/archive/refs/tags/v$version.tar.gz",
         logger = logger,
     )
-
-    private fun fetch(cacheDir: File, name: String, url: String, logger: Logger): File {
-        val cached = cacheDir.resolve(name)
-        if (cached.isFile) {
-            logger.lifecycle("  cached: $name")
-            return cached
-        }
-        cacheDir.mkdirs()
-        logger.lifecycle("  download: $url")
-        val tmp = File(cacheDir, "$name.${ProcessHandle.current().pid()}.${System.nanoTime()}.part")
-        try {
-            val connection = URI(url).toURL().openConnection() as HttpURLConnection
-            connection.connectTimeout = CONNECT_TIMEOUT_MS
-            connection.readTimeout = READ_TIMEOUT_MS
-            connection.instanceFollowRedirects = true
-            connection.inputStream.use { input ->
-                tmp.outputStream().use { output -> input.copyTo(output, BUFFER_SIZE) }
-            }
-            try {
-                Files.move(tmp.toPath(), cached.toPath(), StandardCopyOption.ATOMIC_MOVE)
-            } catch (e: IOException) {
-                if (!cached.isFile) throw e
-            }
-        } finally {
-            tmp.delete()
-        }
-        return cached
-    }
 }

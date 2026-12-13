@@ -15,7 +15,7 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             api(libs.kotlin.coroutines.core)
-            api(libs.okio)
+            api(libs.okio.core)
             implementation(libs.kotlin.serialization.json)
             implementation(projects.scenekitFfi)
         }
