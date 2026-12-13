@@ -44,12 +44,18 @@ public final class SceneKitScene {
 
     /// Sets the binding `name` to `value`.
     public func setBinding(_ name: String, _ value: BindingValue) {
-        post { $0.renderer.setBinding(name, value) }
+        post { core in
+            core.isDirty = true
+            core.renderer.setBinding(name, value)
+        }
     }
 
     /// Fires the trigger binding `name`.
     public func fire(_ name: String) {
-        post { $0.renderer.fire(name) }
+        post { core in
+            core.isDirty = true
+            core.renderer.fire(name)
+        }
     }
 
     /// Advances the scene by `seconds` and waits until the step is done.

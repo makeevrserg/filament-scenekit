@@ -11,7 +11,10 @@ internal final class SceneCore {
 
     internal let stage: SceneStage
     internal let renderer: SceneRenderer
-    internal var isPlaying: Bool = false
+    internal var isPlaying: Bool = false {
+        didSet { isDirty = true }
+    }
+    internal var isDirty: Bool = true
     internal var targetFps: Int?
     private var lastStepTime: CFTimeInterval = 0
     private var isClosed: Bool = false
@@ -30,16 +33,22 @@ internal final class SceneCore {
     internal func reset() {
         renderer.restart()
         lastStepTime = 0
+        isDirty = true
     }
 
     internal func resumeDisplay() {
         lastStepTime = 0
+        isDirty = true
         stage.isStale = true
     }
 
     @discardableResult
     internal func advance(to time: CFTimeInterval) -> Float {
         guard !isClosed else {
+            return 0
+        }
+        if !isPlaying, !isDirty {
+            lastStepTime = 0
             return 0
         }
         let previous: CFTimeInterval = lastStepTime
@@ -53,6 +62,7 @@ internal final class SceneCore {
             step = Float(min(max(time - previous, 0), Self.maxStep))
         }
         renderer.step(step)
+        isDirty = stage.isStale
         return step
     }
 
