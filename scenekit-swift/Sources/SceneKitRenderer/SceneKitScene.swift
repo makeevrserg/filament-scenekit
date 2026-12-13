@@ -61,7 +61,10 @@ public final class SceneKitScene {
     /// Advances the scene by `seconds` and waits until the step is done.
     public func step(seconds: Float) async {
         let sceneCore: SceneCore = core
-        await RenderLane.shared.run { sceneCore.renderer.step(seconds) }
+        await RenderLane.shared.run {
+            sceneCore.renderer.step(seconds)
+            sceneCore.isDirty = true
+        }
     }
 
     /// Renders the current frame offscreen at `width` x `height` pixels.

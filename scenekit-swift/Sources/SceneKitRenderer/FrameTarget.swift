@@ -4,13 +4,19 @@ import SceneKitFilament
 internal final class FrameTarget: NSObject {
     internal var scene: SceneCore? {
         didSet {
+            oldValue?.onWake = nil
+            scene?.onWake = { [weak self] in self?.wake() }
             scene?.resumeDisplay()
+            isIdle = false
             updatePlayback()
         }
     }
 
     internal var visible: Bool = true {
-        didSet { updatePlayback() }
+        didSet {
+            isIdle = false
+            updatePlayback()
+        }
     }
 
     private let layer: CAMetalLayer
@@ -18,6 +24,7 @@ internal final class FrameTarget: NSObject {
     private var link: CADisplayLink?
     private var size: (width: Int, height: Int) = (0, 0)
     private var linkFps: Int?
+    private var isIdle: Bool = false
 
     internal init(layer: CAMetalLayer) {
         self.layer = layer
@@ -31,6 +38,7 @@ internal final class FrameTarget: NSObject {
         link?.invalidate()
         link = newLink
         linkFps = nil
+        isIdle = false
         scene?.resumeDisplay()
         updatePlayback()
         newLink?.add(to: .current, forMode: .common)
@@ -38,6 +46,7 @@ internal final class FrameTarget: NSObject {
 
     internal func resize(width: Int, height: Int) {
         size = (width, height)
+        isIdle = false
         updatePlayback()
         layer.drawableSize = CGSize(width: width, height: height)
         scene?.stage.isStale = true
@@ -68,13 +77,25 @@ internal final class FrameTarget: NSObject {
         }
         scene.advance(to: link.targetTimestamp)
         scene.draw(into: swapChain, width: size.width, height: size.height)
+        if !scene.isPlaying, !scene.isDirty, !scene.stage.isStale {
+            isIdle = true
+            link.isPaused = true
+        }
+    }
+
+    private func wake() {
+        guard isIdle else {
+            return
+        }
+        isIdle = false
+        updatePlayback()
     }
 
     private func updatePlayback() {
         guard let link else {
             return
         }
-        let paused: Bool = !visible || scene == nil || size.width <= 0 || size.height <= 0
+        let paused: Bool = isIdle || !visible || scene == nil || size.width <= 0 || size.height <= 0
         if link.isPaused, !paused {
             scene?.resumeDisplay()
         }

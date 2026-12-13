@@ -1,3 +1,4 @@
+import Foundation
 import SceneKitCore
 import SceneKitFilament
 
@@ -14,15 +15,15 @@ internal final class GeneratedMesh {
     internal let slot: Int
     internal private(set) var epoch: UInt64 = 0
 
-    private let engine: OpaquePointer
+    internal let engine: OpaquePointer
     private let stage: OpaquePointer
     private let materials: MaterialLibrary
     private let receivesShadows: Bool
-    private var vertices: OpaquePointer?
-    private var indices: OpaquePointer?
+    internal var vertices: OpaquePointer?
+    internal var indices: OpaquePointer?
     private var vertexCapacity: Int = 0
     private var indexCapacity: Int = 0
-    private var entity: UInt32 = 0
+    internal var entity: UInt32 = 0
     private var groupMaterials: [String?] = []
     private var inScene: Bool = false
     private var isEmpty: Bool = true
@@ -31,6 +32,8 @@ internal final class GeneratedMesh {
     private var pulseTexture: OpaquePointer?
     private var pulseCapacity: Int = 0
     private var appliedPulses: UInt64?
+    internal var hasContent: Bool = false
+    private var generation: UInt64 = 0
 
     internal init(
         engine: OpaquePointer,
@@ -68,53 +71,41 @@ internal final class GeneratedMesh {
         let trunk: String? = geometry.groups.first?.material
         let wanted: [String?] = geometry.groups.map { $0.material ?? trunk }
         if geometry.lines || count == 0 || indexCount == 0 || normals.count != positions.count {
+            hasContent = false
             hide()
             return
         }
+        var needsSync: Bool = !hasContent
         if count > vertexCapacity || indexCount > indexCapacity {
             allocate(count, indexCount)
+            needsSync = true
         }
         if entity == 0 || wanted != groupMaterials {
             buildRenderable(wanted)
+            needsSync = true
         }
-        guard let vertexBuffer = vertices, let indexBuffer = indices else {
+        guard vertices != nil, indices != nil else {
             return
         }
         isEmpty = false
-        let streams: MeshStreams = .init(
-            positions: Array(positions.bindMemory(to: Float.self)),
-            normals: Array(normals.bindMemory(to: Float.self)),
-            uvs: Array(region(geometry.uvs).bindMemory(to: Float.self)),
-            indices: Array(triangles.bindMemory(to: UInt32.self))
-        )
-        streams.uploadVertices(
-            engine: engine,
-            buffer: vertexBuffer,
-            positions: positions,
-            uvBytes: region(geometry.uvs),
-            flow: region(geometry.flow)
-        )
-        streams.indices.withUnsafeBufferPointer { skf_index_buffer_set(engine, indexBuffer, $0.baseAddress, $0.count) }
-        for (index, group) in geometry.groups.enumerated() {
-            let drawn: Int = wanted[index] != nil ? Int(group.indexCount) : 0
-            skf_renderable_set_geometry(engine, entity, index, vertexBuffer, indexBuffer, Int(group.indexStart), drawn)
+        generation &+= 1
+        let captured: Captured = .init(geometry: geometry, base: base, wanted: wanted)
+        if needsSync {
+            finish(captured, captured.streams.orientation())
+            return
         }
-        updateBounds(streams.positions)
+        let ticket: UInt64 = generation
+        DispatchQueue.global(qos: .userInteractive).async { [self] in
+            let quats: Data = captured.streams.orientation()
+            RenderLane.shared.post {
+                if ticket == self.generation { self.finish(captured, quats) }
+            }
+        }
     }
 
     internal func invalidate() {
         epoch = 0
         appliedPulses = nil
-    }
-
-    private func updateBounds(_ positions: [Float]) {
-        let bounds: [Float] = positions.withUnsafeBufferPointer(MeshMath.boundingBox)
-        let box: SKFBox = MeshMath.box(
-            lower: SIMD3(bounds.prefix(VertexLayout.positionComponents)),
-            upper: SIMD3(bounds.suffix(VertexLayout.positionComponents)),
-            minimumHalfExtent: 0
-        )
-        skf_renderable_set_box(engine, entity, box)
     }
 
     internal func pulses(_ table: Sceneapi_V1_Pulses?, revision: UInt64, data: UnsafeRawBufferPointer) {
@@ -166,6 +157,7 @@ internal final class GeneratedMesh {
     }
 
     internal func close() {
+        generation &+= 1
         destroyRenderable()
         if let flowInstance {
             materials.release(flowMaterial ?? "", instance: flowInstance)
@@ -188,6 +180,7 @@ internal final class GeneratedMesh {
     private func allocate(_ count: Int, _ indexCount: Int) {
         destroyRenderable()
         destroyBuffers()
+        hasContent = false
         vertexCapacity = max(Self.minimumCapacity, Int(Double(count) * Self.capacityGrowth))
         indexCapacity = max(Self.minimumCapacity, Int(Double(indexCount) * Self.capacityGrowth))
         guard

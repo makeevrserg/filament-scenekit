@@ -14,7 +14,12 @@ internal final class SceneCore {
     internal var isPlaying: Bool = false {
         didSet { isDirty = true }
     }
-    internal var isDirty: Bool = true
+    internal var isDirty: Bool = true {
+        didSet {
+            if isDirty { onWake?() }
+        }
+    }
+    internal var onWake: (() -> Void)?
     internal var targetFps: Int?
     private var lastStepTime: CFTimeInterval = 0
     private var isClosed: Bool = false
@@ -96,6 +101,7 @@ internal final class SceneCore {
             skf_stage_capture(stage.stage, UInt32(width), UInt32(height), buffer.baseAddress)
         }
         stage.isStale = true
+        isDirty = true
         guard captured else {
             return nil
         }
