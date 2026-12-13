@@ -13,9 +13,11 @@ name = "uniffi-bindgen"
 path = "src/bin/uniffi-bindgen.rs"
 
 [dependencies]
+parking_lot.workspace = true
 sk-api.workspace = true
 sk-core.workspace = true
 prost.workspace = true
+thiserror.workspace = true
 uniffi = { workspace = true, features = ["cli"] }
 
 [lints]

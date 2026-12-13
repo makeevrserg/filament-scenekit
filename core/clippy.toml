@@ -1,0 +1,30 @@
+allow-expect-in-tests = true
+allow-unwrap-in-tests = true
+await-holding-invalid-types = [
+    { path = "tokio::sync::watch::Ref", reason = "do not hold a watch Ref across await", allow-invalid = true },
+]
+check-private-items = true
+disallowed-methods = [
+    { path = "chrono::Local::now", reason = "inject a clock", allow-invalid = true },
+    { path = "chrono::Utc::now", reason = "inject a clock", allow-invalid = true },
+    { path = "jiff::Timestamp::now", reason = "inject a clock", allow-invalid = true },
+    { path = "jiff::Zoned::now", reason = "inject a clock", allow-invalid = true },
+    { path = "std::io::stderr", reason = "use structured logging instead of stderr" },
+    { path = "std::io::stdout", reason = "use structured logging instead of stdout" },
+    { path = "std::thread::Builder::spawn", reason = "avoid unmanaged threads" },
+    { path = "std::thread::spawn", reason = "avoid unmanaged threads" },
+    { path = "std::time::SystemTime::elapsed", reason = "inject a clock" },
+    { path = "std::time::SystemTime::now", reason = "inject a clock" },
+    { path = "time::OffsetDateTime::now_local", reason = "inject a clock", allow-invalid = true },
+    { path = "time::OffsetDateTime::now_utc", reason = "inject a clock", allow-invalid = true },
+    { path = "time::UtcDateTime::now", reason = "inject a clock", allow-invalid = true },
+    { path = "tokio::sync::watch::Sender::send", reason = "use send_replace instead", allow-invalid = true },
+]
+disallowed-types = [
+    { path = "std::sync::Mutex", reason = "use parking_lot::Mutex" },
+    { path = "std::sync::PoisonError", reason = "use parking_lot locks instead of std::sync" },
+    { path = "std::sync::RwLock", reason = "use parking_lot::RwLock" },
+]
+excessive-nesting-threshold = 5
+too-many-lines-threshold = 60
+warn-on-all-wildcard-imports = true
