@@ -22,6 +22,8 @@ jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
 androidx-annotation = { module = "androidx.annotation:annotation-jvm", version.ref = "androidx-annotation" }
 commons-compress = { module = "org.apache.commons:commons-compress", version.ref = "commons-compress" }
 klibs-gradleplugin-convention = { module = "ru.astrainteractive.gradleplugin:convention", version.ref = "klibs-gradleplugin" }
+gradle-kotlin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
+gradle-android = { module = "com.android.tools.build:gradle", version.ref = "agp" }
 filament-android = { module = "ws.tride.filament:filament-android", version.ref = "filament" }
 filament-utils-android = { module = "ws.tride.filament:filament-utils-android", version.ref = "filament" }
 compose-runtime = { module = "org.jetbrains.compose.runtime:runtime", version.ref = "compose-multiplatform" }
