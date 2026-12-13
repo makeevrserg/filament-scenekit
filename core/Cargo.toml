@@ -9,20 +9,40 @@ publish = false
 
 [workspace.lints.rust]
 unsafe_code = "deny"
+unreachable_pub = "warn"
 
 [workspace.lints.clippy]
-unwrap_used = "deny"
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+dbg_macro = "warn"
+enum_glob_use = "warn"
+excessive_nesting = "warn"
 expect_used = "deny"
+let_underscore_must_use = "warn"
+mod_module_files = "warn"
 panic = "deny"
+print_stderr = "warn"
+print_stdout = "warn"
+redundant_closure_for_method_calls = "warn"
+self_named_module_files = "warn"
+too_many_lines = "warn"
+undocumented_unsafe_blocks = "warn"
+unwrap_used = "deny"
+unused_result_ok = "warn"
+wildcard_imports = "warn"
 
 [workspace.dependencies]
 sk-core = { path = "sk-core" }
 sk-api = { path = "sk-api" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+thiserror = "2.0.21"
+parking_lot = "0.12.5"
 godot = { version = "0.5.6", features = ["api-4-7"] }
 uniffi = "0.33.0"
 prost = "0.14"
 rayon = "1"
 prost-build = "0.14"
 protox = "0.9"
+png = "0.18"
+jpeg-decoder = { version = "0.3", default-features = false }

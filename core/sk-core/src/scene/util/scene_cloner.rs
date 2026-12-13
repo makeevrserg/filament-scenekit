@@ -1,0 +1,225 @@
+use crate::cloner::util::write_selection;
+use crate::effector::model::EffectorCache;
+use crate::effector::util::{apply_effector, build_empty_effector_cache};
+use crate::manifest::model::ClonerDef;
+use crate::math::model::Mat4;
+use crate::math::util::{build_mat4_from_trs, build_quat_from_euler_xyz_degrees};
+use crate::motion::model::{ModuleSlot, MotionInput};
+use crate::motion::util::{build_empty_motion_state, update_motion_output};
+use crate::scene::model::{
+    ClonerScratch, ClonerTarget, Context, CurlSlotKey, GeneratorOutput, Instance, MeshTraversal,
+    SourceMesh,
+};
+use crate::scene::util::{
+    build_empty_module_output, collect_ancestors, compute_local_matrix, replace_text,
+};
+use std::collections::HashMap;
+
+fn collect_source_meshes<'a>(
+    ctx: &Context<'a>,
+    cloner: usize,
+    source: usize,
+) -> Vec<SourceMesh<'a>> {
+    let manifest = ctx.manifest;
+    let cloner_line = collect_ancestors(ctx.index, cloner);
+    let mut frame = Mat4::IDENTITY;
+    for node in collect_ancestors(ctx.index, source)
+        .into_iter()
+        .take_while(|ancestor| !cloner_line.contains(ancestor))
+    {
+        frame = compute_local_matrix(&manifest.nodes[node]) * frame;
+    }
+    frame.0[12..15].fill(0.0);
+    let mut out = Vec::new();
+    let mut stack = vec![MeshTraversal {
+        node: source,
+        matrix: frame,
+    }];
+    while let Some(entry) = stack.pop() {
+        let node = &manifest.nodes[entry.node];
+        match node.datablock.as_deref() {
+            Some(datablock) => out.push(SourceMesh {
+                datablock,
+                orientation: entry.matrix,
+            }),
+            None if node.kind == "group" || entry.node == source => {
+                for &child in node
+                    .children
+                    .iter()
+                    .rev()
+                    .filter(|&&child_index| child_index < manifest.nodes.len())
+                {
+                    let matrix = entry.matrix * compute_local_matrix(&manifest.nodes[child]);
+                    stack.push(MeshTraversal {
+                        node: child,
+                        matrix,
+                    });
+                }
+            }
+            None => {}
+        }
+    }
+    out
+}
+
+fn prepare_cloner_slots<'a>(
+    ctx: &Context<'a>,
+    node_index: usize,
+    def: &ClonerDef,
+    output: &mut GeneratorOutput,
+) -> Vec<Vec<ModuleSlot>> {
+    let slot_meshes: Vec<Vec<SourceMesh<'a>>> = def
+        .sources
+        .iter()
+        .map(|uid| {
+            ctx.find_node_index(uid)
+                .map(|source| collect_source_meshes(ctx, node_index, source))
+                .unwrap_or_default()
+        })
+        .collect();
+    let mut symbols: Vec<&str> = slot_meshes
+        .iter()
+        .flatten()
+        .map(|mesh| mesh.datablock)
+        .collect();
+    symbols.sort_unstable();
+    symbols.dedup();
+    output
+        .modules
+        .resize_with(symbols.len(), build_empty_module_output);
+    for (module, &symbol) in output.modules.iter_mut().zip(&symbols) {
+        replace_text(&mut module.symbol, symbol);
+        replace_text(&mut module.datablock, symbol);
+        module.transforms.clear();
+        module.scale_slot = None;
+    }
+    slot_meshes
+        .iter()
+        .map(|meshes| {
+            meshes
+                .iter()
+                .filter_map(|mesh| {
+                    let module = symbols.binary_search(&mesh.datablock).ok()?;
+                    Some(ModuleSlot {
+                        module,
+                        orientation: mesh.orientation,
+                    })
+                })
+                .collect()
+        })
+        .collect()
+}
+
+fn apply_cloner_effectors(
+    ctx: &Context<'_>,
+    node_index: usize,
+    def: &ClonerDef,
+    cloner_world: &Mat4,
+    instances: &mut [Instance],
+    curl_paths: &mut HashMap<CurlSlotKey, EffectorCache>,
+) {
+    for (slot, reference) in def.effectors.iter().enumerate() {
+        if !reference.enabled {
+            continue;
+        }
+        let Some(effector_node) = ctx.find_node_index(&reference.node) else {
+            continue;
+        };
+        let Some(effector) = ctx.manifest.nodes[effector_node]
+            .effector
+            .as_deref()
+            .and_then(|id| ctx.find_effector(id))
+        else {
+            continue;
+        };
+        let key = CurlSlotKey {
+            node: node_index,
+            slot,
+        };
+        let cache = curl_paths
+            .entry(key)
+            .or_insert_with(build_empty_effector_cache);
+        apply_effector(ctx, effector, cloner_world, instances, cache, slot);
+    }
+}
+
+fn write_cloner_transforms(
+    instances: &[Instance],
+    selection: &[usize],
+    slots: &[Vec<ModuleSlot>],
+    output: &mut GeneratorOutput,
+) {
+    for (instance, &slot) in instances.iter().zip(selection.iter()) {
+        let rotation = build_quat_from_euler_xyz_degrees(instance.euler) * instance.rotation;
+        let clone = build_mat4_from_trs(instance.position, rotation, instance.scale);
+        for slot_entry in slots.get(slot).into_iter().flatten() {
+            output.modules[slot_entry.module]
+                .transforms
+                .push((clone * slot_entry.orientation).0);
+        }
+    }
+}
+
+pub(crate) fn update_cloner_output(
+    ctx: &Context<'_>,
+    target: ClonerTarget<'_>,
+    id: &str,
+    def: &ClonerDef,
+    scratch: &mut ClonerScratch,
+    curl_paths: &mut HashMap<CurlSlotKey, EffectorCache>,
+    output: &mut GeneratorOutput,
+) {
+    let node_index = target.node;
+    let slots = prepare_cloner_slots(ctx, node_index, def, output);
+    let ClonerScratch {
+        layout,
+        instances,
+        selection,
+        motion,
+    } = scratch;
+    instances.clear();
+    instances.extend(
+        layout
+            .iter()
+            .enumerate()
+            .map(|(index, transform)| Instance {
+                index,
+                euler: [0.0; 3],
+                rest: transform.position,
+                position: transform.position,
+                rotation: transform.rotation,
+                scale: transform.scale,
+            }),
+    );
+    write_selection(def, instances.len(), selection);
+    let cloner_world = ctx.worlds[node_index];
+    if let Some(program) = target.motion {
+        let input = MotionInput {
+            program,
+            cloner: def,
+            cloner_world: &cloner_world,
+            instances,
+            selection,
+            slots: &slots,
+        };
+        let key = CurlSlotKey {
+            node: node_index,
+            slot: program.select_curl_slot(),
+        };
+        let caches = curl_paths
+            .entry(key)
+            .or_insert_with(build_empty_effector_cache);
+        let state = motion
+            .entry(node_index)
+            .or_insert_with(build_empty_motion_state);
+        update_motion_output(ctx, &input, caches, state, &mut output.modules);
+    } else {
+        for module in &mut output.modules {
+            module.motion = None;
+        }
+        apply_cloner_effectors(ctx, node_index, def, &cloner_world, instances, curl_paths);
+        write_cloner_transforms(instances, selection, &slots, output);
+    }
+    replace_text(&mut output.id, id);
+    replace_text(&mut output.node, &ctx.manifest.nodes[node_index].uid);
+}

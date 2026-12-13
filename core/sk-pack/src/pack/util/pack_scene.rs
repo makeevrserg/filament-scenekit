@@ -1,0 +1,67 @@
+use crate::astc::model::Basisu;
+use crate::pack::model::PackError;
+use crate::pack::util::{
+    ASTC_DIR, MANIFEST_FILE, MESHES_DIR, PACKED_DIR, STAGING_DIR, TEXTURES_DIR, WORK_DIR,
+    bake_meshes, bake_textures, collect_used_images, create_dir, format_texture_report,
+    pack_material_params, remove_dir, write_bytes,
+};
+use crate::verify::util::verify_same_scene;
+use serde_json::Value;
+use sk_core::manifest::model::Manifest;
+use std::path::Path;
+
+fn parse_manifest(source: &str, path: &Path) -> Result<Manifest, PackError> {
+    serde_json::from_str(source).map_err(|error| PackError::ParseJson {
+        path: path.to_path_buf(),
+        source: Box::new(error),
+    })
+}
+
+fn parse_tree(source: &str, path: &Path) -> Result<Value, PackError> {
+    serde_json::from_str(source).map_err(|error| PackError::ParseJson {
+        path: path.to_path_buf(),
+        source: Box::new(error),
+    })
+}
+
+pub(crate) fn pack_scene(folder: &Path, basisu: &Basisu) -> Result<String, PackError> {
+    let source_path = folder.join(MANIFEST_FILE);
+    let source = std::fs::read_to_string(&source_path).map_err(|error| PackError::Io {
+        path: source_path.clone(),
+        source: Box::new(error),
+    })?;
+    let manifest = parse_manifest(&source, &source_path)?;
+    let mut tree = parse_tree(&source, &source_path)?;
+    let staging = folder.join(STAGING_DIR);
+    remove_dir(&staging)?;
+    create_dir(&staging.join(TEXTURES_DIR))?;
+    create_dir(&staging.join(ASTC_DIR))?;
+    create_dir(&staging.join(MESHES_DIR))?;
+    let used = collect_used_images(folder, &manifest)?;
+    let textures = bake_textures(folder, &staging, &manifest, &used, basisu, &mut tree)?;
+    remove_dir(&staging.join(WORK_DIR))?;
+    let meshes = bake_meshes(folder, &staging, &manifest, &mut tree)?;
+    let params = pack_material_params(folder, &staging)?;
+    let packed = serde_json::to_string(&tree).map_err(|error| PackError::SerializeJson {
+        source: Box::new(error),
+    })?;
+    verify_same_scene(&source, &packed)?;
+    write_bytes(&staging.join(MANIFEST_FILE), packed.as_bytes())?;
+    let target = folder.join(PACKED_DIR);
+    remove_dir(&target)?;
+    std::fs::rename(&staging, &target).map_err(|error| PackError::Io {
+        path: target,
+        source: Box::new(error),
+    })?;
+    let summary = format!(
+        "packed {}: manifest {} -> {} bytes, {} textures, {meshes} meshes, {params} material params",
+        folder.display(),
+        source.len(),
+        packed.len(),
+        textures.len()
+    );
+    let lines: Vec<String> = std::iter::once(summary)
+        .chain(format_texture_report(&textures))
+        .collect();
+    Ok(lines.join("\n"))
+}
