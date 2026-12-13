@@ -7,7 +7,7 @@ kotlin-serialization = "1.11.0"
 wire = "7.0.4" # https://github.com/square/wire/releases
 okio = "3.18.2" # https://github.com/square/okio/releases
 jna = "5.19.1" # https://github.com/java-native-access/jna/releases
-filament = "1.81.0" # the Filament build TrideKit resolves on Android
+filament = "1.81.0" # https://github.com/google/filament/releases
 tridekit = "0.23.0" # brings the Filament Java classes on desktop, https://github.com/trideapp/tride-android/releases
 
 [libraries]
@@ -17,8 +17,8 @@ wire-runtime = { module = "com.squareup.wire:wire-runtime", version.ref = "wire"
 okio = { module = "com.squareup.okio:okio", version.ref = "okio" }
 okio-assetfilesystem = { module = "com.squareup.okio:okio-assetfilesystem", version.ref = "okio" }
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
-filament-android = { module = "ws.tride.filament:filament-android", version.ref = "filament" }
-filament-utils-android = { module = "ws.tride.filament:filament-utils-android", version.ref = "filament" }
+filament-android = { module = "com.google.android.filament:filament-android", version.ref = "filament" }
+filament-utils-android = { module = "com.google.android.filament:filament-utils-android", version.ref = "filament" }
 tridekit-multiplatform = { module = "ws.tride:tridekit-multiplatform", version.ref = "tridekit" }
 compose-runtime = { module = "org.jetbrains.compose.runtime:runtime", version.ref = "compose-multiplatform" }
 compose-foundation = { module = "org.jetbrains.compose.foundation:foundation", version.ref = "compose-multiplatform" }
