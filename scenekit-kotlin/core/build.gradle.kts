@@ -48,7 +48,7 @@ kotlin {
 
         val desktopMain by getting
         desktopMain.dependencies {
-            implementation(libs.tridekit.multiplatform)
+            implementation(projects.scenekitJvmNative)
         }
     }
 }

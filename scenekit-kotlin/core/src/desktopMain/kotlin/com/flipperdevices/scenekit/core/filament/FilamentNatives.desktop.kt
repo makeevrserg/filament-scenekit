@@ -1,7 +1,7 @@
 package com.flipperdevices.scenekit.core.filament
 
-import studio.tride.kit.TrideKitScene
+import com.google.android.filament.Filament
 
 internal actual fun ensureFilamentNatives() {
-    check(TrideKitScene.buildInfo.version.isNotEmpty())
+    Filament.init()
 }

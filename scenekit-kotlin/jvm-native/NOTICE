@@ -1,0 +1,27 @@
+Third-Party Notices for scenekit-jvm-native
+===========================================
+
+This module includes and adapts components licensed under the Apache License, Version 2.0
+(see LICENSE-APACHE-2.0):
+
+1. Google Filament (https://github.com/google/filament)
+   Copyright The Android Open Source Project
+   Licensed under the Apache License, Version 2.0.
+   Used for:
+   - Official Filament prebuilt static libraries and headers
+   - Upstream Java/Kotlin bindings (com.google.android.filament.*, KTX1Loader)
+   - Upstream JNI C++ bindings and VirtualMachineEnv
+
+2. Filament KMP (https://github.com/Erkko68/filament-kmp)
+   Copyright Filament KMP contributors (Erkko68)
+   Licensed under the Apache License, Version 2.0.
+   Modified and adapted for scenekit-jvm-native:
+   - Native library extraction, caching, locking, and loading pattern in FilamentDesktopLoader.java
+     (adapted from desktop/src/main/java/io/github/erkko68/filament/desktop/FilamentLoader.java)
+   - Desktop OS/CRT floor verification in CheckOsFloorTask.kt
+     (adapted from build-logic/src/main/kotlin/buildlogic/platform/CheckOsFloorTask.kt)
+   - Prebuilt archive caching and tar extraction helpers in FilamentArchiveCache.kt and TarArchive.kt
+     (adapted from build-logic/src/main/kotlin/buildlogic/prebuilts/ArchiveCache.kt and TarExtraction.kt)
+   - Per-platform Gradle runtime variant selection and runtime jar packaging in
+     jvm-native/desktop/build.gradle.kts and build-logic/src/main/kotlin/scenekit-jvm-runtime.gradle.kts
+     (adapted from desktop/build.gradle.kts and build-logic/src/main/kotlin/filament-desktop-runtime.gradle.kts)
