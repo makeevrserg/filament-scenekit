@@ -12,11 +12,7 @@ internal class RenderBench(
     private val compareNanos = LongArray(WINDOW_FRAMES)
     private val applyNanos = LongArray(WINDOW_FRAMES)
     private val kotlinNanos = LongArray(WINDOW_FRAMES)
-    private var frames = 0
-
-    var uploads: Int = 0
-    var uploadBytes: Long = 0L
-    var transforms: Int = 0
+    private var counters = FrameCounters.EMPTY
 
     private fun formatSummary(values: LongArray): String {
         values.sort()
@@ -26,6 +22,17 @@ internal class RenderBench(
         return "$mean/$p95/${values.last() / NANOS_PER_MICRO}us"
     }
 
+    fun recordUpload(bytes: Int) {
+        counters = counters.copy(
+            uploads = counters.uploads + 1,
+            uploadBytes = counters.uploadBytes + bytes,
+        )
+    }
+
+    fun recordTransform() {
+        counters = counters.copy(transforms = counters.transforms + 1)
+    }
+
     fun recordFrame(
         tick: Duration,
         receive: Duration,
@@ -33,29 +40,48 @@ internal class RenderBench(
         apply: Duration,
         isDebugLogs: Boolean,
     ) {
-        tickNanos[frames] = tick.inWholeNanoseconds
-        receiveNanos[frames] = receive.inWholeNanoseconds
-        compareNanos[frames] = compare.inWholeNanoseconds
-        applyNanos[frames] = apply.inWholeNanoseconds
+        val current = counters
+        val index = current.frames
+        tickNanos[index] = tick.inWholeNanoseconds
+        receiveNanos[index] = receive.inWholeNanoseconds
+        compareNanos[index] = compare.inWholeNanoseconds
+        applyNanos[index] = apply.inWholeNanoseconds
         val kotlinDuration = receive + compare + apply
-        kotlinNanos[frames] = kotlinDuration.inWholeNanoseconds
-        frames++
-        if (frames < WINDOW_FRAMES) return
+        kotlinNanos[index] = kotlinDuration.inWholeNanoseconds
+        val nextFrames = index + 1
+        if (nextFrames < WINDOW_FRAMES) {
+            counters = current.copy(frames = nextFrames)
+            return
+        }
         if (isDebugLogs) {
-            val message = "scene=$sceneName frames=$frames tick=${formatSummary(tickNanos)} " +
+            val message = "scene=$sceneName frames=$nextFrames tick=${formatSummary(tickNanos)} " +
                 "receive=${formatSummary(receiveNanos)} compare=${formatSummary(compareNanos)} " +
                 "apply=${formatSummary(applyNanos)} kotlin=${formatSummary(kotlinNanos)} " +
-                "uploads=$uploads uploadKb=${uploadBytes / BYTES_PER_KB} transforms=$transforms"
+                "uploads=${current.uploads} uploadKb=${current.uploadBytes / BYTES_PER_KB} " +
+                "transforms=${current.transforms}"
             logger.info(COST_TAG, message)
         }
-        frames = 0
-        uploads = 0
-        uploadBytes = 0L
-        transforms = 0
+        counters = FrameCounters.EMPTY
     }
 
     fun recordReset(elapsed: Duration) {
         logger.info(RESET_TAG, "scene=$sceneName restart=${elapsed.inWholeMicroseconds}us")
+    }
+
+    private data class FrameCounters(
+        val frames: Int,
+        val uploads: Int,
+        val uploadBytes: Long,
+        val transforms: Int,
+    ) {
+        companion object {
+            val EMPTY = FrameCounters(
+                frames = 0,
+                uploads = 0,
+                uploadBytes = 0L,
+                transforms = 0,
+            )
+        }
     }
 
     private companion object {

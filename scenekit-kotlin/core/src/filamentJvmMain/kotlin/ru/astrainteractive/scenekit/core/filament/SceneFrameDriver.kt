@@ -122,18 +122,22 @@ internal class SceneFrameDriver(
         val stage = target.stage
         if (current.renderOnlyVisible && !visibility.value) {
             lastStepFrameTime = null
-            if (frameTime != null) stage.frameStats.recordUnchanged(frameTime) else stage.frameStats.resetLastDrawn()
+            if (frameTime != null) {
+                stage.frameStats.recordUnchanged(frameTime, stage)
+            } else {
+                stage.frameStats.resetLastDrawn()
+            }
             return
         }
         val measuredVsync = vsyncPeriodNanos.get()
-        if (measuredVsync > 0L) stage.frameStats.vsyncPeriod = measuredVsync.nanoseconds
+        if (measuredVsync > 0L) stage.frameStats.updateVsyncPeriod(measuredVsync.nanoseconds)
         stage.frameStats.recordCapped(cappedFrames.getAndSet(0))
         val started = TimeSource.Monotonic.markNow()
         stage.updateSettings(current)
         renderer.step(computeStepSeconds(frameTime))
         val stepped = TimeSource.Monotonic.markNow()
         if (!stage.isStale) {
-            if (frameTime != null) stage.frameStats.recordUnchanged(frameTime)
+            if (frameTime != null) stage.frameStats.recordUnchanged(frameTime, stage)
             reportLaneStall(
                 started = started,
                 stepped = stepped,
@@ -156,12 +160,13 @@ internal class SceneFrameDriver(
                     frameTime = frameTime,
                     renderThreadDuration = drawn - started,
                     targetFps = current.targetFps,
+                    gpuMetrics = stage,
                 )
             }
             isFramePresented = true
             renderer.buildDeferred(DEFERRED_BUDGET)
         } else if (frameTime != null) {
-            stage.frameStats.flushWindow(frameTime)
+            stage.frameStats.flushWindow(frameTime, stage)
         }
     }
 

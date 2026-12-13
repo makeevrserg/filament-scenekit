@@ -18,20 +18,16 @@ internal class MaterialCompileTracker(
     private val timing: LoadTiming,
 ) {
     private val runInline = Executor(Runnable::run)
-    private var drawnCount = 0
-    private var drawnLastAt: ComparableTimeMark? = null
-    private var allCount = 1
-    private var allLastAt: ComparableTimeMark? = null
-    private var loadedAt: ComparableTimeMark? = null
-    private var isTrackingCompiles = true
+    private var progress = CompileProgress.INITIAL
 
     private fun reportCompiles() {
-        val loaded = loadedAt ?: return
-        if (drawnCount == 0) {
-            timing.recordMilestone(LoadMilestone.DRAWN_COMPILED, drawnLastAt ?: loaded)
+        val current = progress
+        val loaded = current.loadedAt ?: return
+        if (current.drawnRemaining == 0) {
+            timing.recordMilestone(LoadMilestone.DRAWN_COMPILED, current.drawnLastAt ?: loaded)
         }
-        if (allCount == 0) {
-            timing.recordMilestone(LoadMilestone.ALL_COMPILED, allLastAt ?: loaded)
+        if (current.allRemaining == 0) {
+            timing.recordMilestone(LoadMilestone.ALL_COMPILED, current.allLastAt ?: loaded)
         }
     }
 
@@ -40,7 +36,7 @@ internal class MaterialCompileTracker(
         priority: CompilerPriorityQueue,
         variants: Int,
     ) {
-        if (!isTrackingCompiles) {
+        if (!progress.isTracking) {
             material.compile(
                 priority,
                 variants,
@@ -49,8 +45,11 @@ internal class MaterialCompileTracker(
             )
             return
         }
-        allCount++
-        if (priority == CompilerPriorityQueue.HIGH) drawnCount++
+        val isHighPriority = priority == CompilerPriorityQueue.HIGH
+        progress = progress.copy(
+            allRemaining = progress.allRemaining + 1,
+            drawnRemaining = if (isHighPriority) progress.drawnRemaining + 1 else progress.drawnRemaining,
+        )
         material.compile(
             priority,
             variants,
@@ -58,12 +57,20 @@ internal class MaterialCompileTracker(
         ) {
             val compiledAt = TimeSource.Monotonic.markNow()
             compileScope.launch {
-                allCount--
-                allLastAt = allLastAt?.let { previous -> maxOf(compiledAt, previous) } ?: compiledAt
-                if (priority == CompilerPriorityQueue.HIGH) {
-                    drawnCount--
-                    drawnLastAt = drawnLastAt?.let { previous -> maxOf(compiledAt, previous) } ?: compiledAt
+                val current = progress
+                val nextAllLastAt = current.allLastAt?.let { previous -> maxOf(compiledAt, previous) } ?: compiledAt
+                val nextDrawnRemaining = if (isHighPriority) current.drawnRemaining - 1 else current.drawnRemaining
+                val nextDrawnLastAt = if (isHighPriority) {
+                    current.drawnLastAt?.let { previous -> maxOf(compiledAt, previous) } ?: compiledAt
+                } else {
+                    current.drawnLastAt
                 }
+                progress = current.copy(
+                    allRemaining = current.allRemaining - 1,
+                    allLastAt = nextAllLastAt,
+                    drawnRemaining = nextDrawnRemaining,
+                    drawnLastAt = nextDrawnLastAt,
+                )
                 reportCompiles()
             }
         }
@@ -119,7 +126,7 @@ internal class MaterialCompileTracker(
     }
 
     fun finishLoading(hasDeferredWork: Boolean) {
-        loadedAt = TimeSource.Monotonic.markNow()
+        progress = progress.copy(loadedAt = TimeSource.Monotonic.markNow())
         if (hasDeferredWork) {
             reportCompiles()
         } else {
@@ -128,9 +135,31 @@ internal class MaterialCompileTracker(
     }
 
     fun finishDeferredLoading() {
-        isTrackingCompiles = false
-        allCount--
+        progress = progress.copy(
+            isTracking = false,
+            allRemaining = progress.allRemaining - 1,
+        )
         reportCompiles()
+    }
+
+    private data class CompileProgress(
+        val drawnRemaining: Int,
+        val drawnLastAt: ComparableTimeMark?,
+        val allRemaining: Int,
+        val allLastAt: ComparableTimeMark?,
+        val loadedAt: ComparableTimeMark?,
+        val isTracking: Boolean,
+    ) {
+        companion object {
+            val INITIAL = CompileProgress(
+                drawnRemaining = 0,
+                drawnLastAt = null,
+                allRemaining = 1,
+                allLastAt = null,
+                loadedAt = null,
+                isTracking = true,
+            )
+        }
     }
 
     private companion object {

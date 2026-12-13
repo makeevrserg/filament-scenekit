@@ -16,7 +16,6 @@ internal fun loadSceneCore(
     timing: LoadTiming,
 ): LoadedCore {
     loadJob.ensureActive()
-    timing.sceneName = folder.name
     val packed = timing.measure(LoadStage.MANIFEST_READ) { folder.readOrNull(PACKED_MANIFEST) { readByteArray() } }
     val manifest = packed ?: timing.measure(LoadStage.MANIFEST_READ) { folder.readBytes(SOURCE_MANIFEST) }
     val loaded = timing.measure(LoadStage.RUST_LOAD) { SkCore.loadBytes(manifest, false) }

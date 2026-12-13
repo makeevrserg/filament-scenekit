@@ -79,11 +79,10 @@ internal class SceneModuleRenderer(
                 val length = chunk.rows * motion.width * TEXEL_BYTES
                 if (offset + length > end) return@forEach
                 materials.instanceUploader.uploadInstances(chunk.texture, data.sliceRegion(offset, length))
-                bench.uploads++
-                bench.uploadBytes += length
+                bench.recordUpload(length)
                 offset += length
             }
-            module.tableRevision = motion.table_revision
+            module.updateTableRevision(motion.table_revision)
         }
         val uniforms = motion.uniforms ?: return
         val floats = uniforms.length / Float.SIZE_BYTES
@@ -100,38 +99,34 @@ internal class SceneModuleRenderer(
 
     private fun uploadChunk(chunk: ModuleChunk, rows: ByteBuffer) {
         val values = rows.duplicate().order(ByteOrder.nativeOrder()).asLongBuffer()
-        val basis = chunk.basis
+        val basis = (chunk.basisCache as? ModuleChunk.BasisCache.Captured)?.values
         val isStaticBasis = basis != null && isBasisUnchanged(
             basis = basis,
             values = values,
             rows = chunk.rows,
         )
         if (isStaticBasis) {
-            bench.uploadBytes += materials.instanceUploader.uploadInstancePositions(
+            val uploaded = materials.instanceUploader.uploadInstancePositions(
                 texture = chunk.texture,
                 rows = rows,
                 count = chunk.rows,
             )
-            bench.uploads++
+            bench.recordUpload(uploaded)
             return
         }
         materials.instanceUploader.uploadInstances(chunk.texture, rows)
-        bench.uploads++
-        bench.uploadBytes += rows.remaining()
-        when {
-            basis != null -> {
-                chunk.basis = null
-                chunk.basisRetryIn = BASIS_RETRY_FRAMES
-            }
-            chunk.basisRetryIn > 0 -> chunk.basisRetryIn--
-            else -> {
+        bench.recordUpload(rows.remaining())
+        when (chunk.basisCache) {
+            is ModuleChunk.BasisCache.Captured -> chunk.invalidateBasis(BASIS_RETRY_FRAMES)
+            is ModuleChunk.BasisCache.Cooldown -> chunk.stepBasisCooldown()
+            ModuleChunk.BasisCache.Uncaptured -> {
                 val captured = LongArray(chunk.rows * BASIS_LONGS)
                 for (row in 0 until chunk.rows) {
                     for (index in 0 until BASIS_LONGS) {
                         captured[row * BASIS_LONGS + index] = values.get(row * ROW_LONGS + index)
                     }
                 }
-                chunk.basis = captured
+                chunk.captureBasis(captured)
             }
         }
     }
@@ -187,7 +182,7 @@ internal class SceneModuleRenderer(
         val isNew = reused == null
         val isMoved = isNew || nodeState.nodeChanged.getOrElse(node) { false }
         val wasCollapsed = target.isCollapsed
-        if (isMoved) target.isCollapsed = nodeState.isCollapsed(node)
+        if (isMoved) target.updateCollapsed(nodeState.isCollapsed(node))
         val isToggled = isNew || isVisibilityPass || wasCollapsed != target.isCollapsed
         val shouldShow = nodeState.isVisible(node) && !target.isCollapsed
         val isBuilt = target.chunks != null
@@ -198,15 +193,17 @@ internal class SceneModuleRenderer(
                 module = module,
                 data = data,
             )
-            target.revision = module.revision
+            target.updateRevision(module.revision)
         }
         chunks.forEach { chunk ->
             if (isMoved && isBuilt) nodeState.setWorld(chunk.entity, node)
             if (isToggled) {
-                chunk.isInScene = nodeState.toggleEntity(
-                    entity = chunk.entity,
-                    isCurrentlyShown = chunk.isInScene,
-                    shouldShow = shouldShow,
+                chunk.updateInScene(
+                    nodeState.toggleEntity(
+                        entity = chunk.entity,
+                        isCurrentlyShown = chunk.isInScene,
+                        shouldShow = shouldShow,
+                    ),
                 )
             }
         }
@@ -259,8 +256,7 @@ internal class SceneModuleRenderer(
             val message = "generator module datablock=${module.datablock} count=${module.count} has nothing to draw"
             logger.warn(LOG_TAG, message)
         }
-        module.chunks = chunks
-        module.tableRevision = ModuleInstances.UNSET_REVISION
+        module.attachChunks(chunks)
         chunks.forEach { chunk -> nodeState.setWorld(chunk.entity, node) }
         return chunks
     }

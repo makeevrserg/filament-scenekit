@@ -4,6 +4,10 @@ import com.google.android.filament.Engine
 import com.google.android.filament.Scene
 import okio.ByteString
 import ru.astrainteractive.scenekit.core.pacing.memory.RenderBench
+import ru.astrainteractive.scenekit.core.util.sliceRegion
+import sceneapi.v1.Span
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.FloatBuffer
 
 internal class SceneNodeState(
@@ -14,10 +18,10 @@ internal class SceneNodeState(
 ) {
     private val transforms = engine.transformManager
     private var visible = ByteArray(0)
+    private var nodeWorlds: FloatBuffer = FloatBuffer.allocate(0)
 
     val matrix: FloatArray = FloatArray(MATRIX_SIZE)
     val nodeChanged: BooleanArray = BooleanArray(nodeCount)
-    var nodeWorlds: FloatBuffer = FloatBuffer.allocate(0)
 
     fun isVisibleIn(flags: ByteArray, node: Int): Boolean = node < flags.size && flags[node].toInt() != 0
 
@@ -33,6 +37,17 @@ internal class SceneNodeState(
             flags.size,
         )
         return true
+    }
+
+    fun updateNodeWorlds(data: ByteBuffer, span: Span?) {
+        nodeWorlds = if (span == null) {
+            FloatBuffer.allocate(0)
+        } else {
+            data
+                .sliceRegion(span.offset, span.length)
+                .order(ByteOrder.LITTLE_ENDIAN)
+                .asFloatBuffer()
+        }
     }
 
     fun markChangedNodes(changedNodes: List<Int>, isFull: Boolean) {
@@ -51,7 +66,7 @@ internal class SceneNodeState(
     fun setWorld(entity: Int, node: Int) {
         if (!readWorld(node)) return
         transforms.setTransform(transforms.getInstance(entity), matrix)
-        bench.transforms++
+        bench.recordTransform()
     }
 
     fun isCollapsed(node: Int): Boolean {

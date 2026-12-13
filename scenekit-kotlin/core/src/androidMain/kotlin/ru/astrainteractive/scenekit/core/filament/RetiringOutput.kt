@@ -9,12 +9,16 @@ internal class RetiringOutput(
     val output: SceneOutput.Texture,
     val fence: Fence,
 ) {
-    var texture: SurfaceTexture? = null
+    private var textureToRelease: SurfaceTexture? = null
+
+    fun scheduleTextureRelease(texture: SurfaceTexture) {
+        textureToRelease = texture
+    }
 
     fun finish(engine: Engine) {
         Engine.releaseNativeWindow(window)
         output.release()
-        texture?.release()
+        textureToRelease?.release()
         engine.destroyFence(fence)
     }
 }

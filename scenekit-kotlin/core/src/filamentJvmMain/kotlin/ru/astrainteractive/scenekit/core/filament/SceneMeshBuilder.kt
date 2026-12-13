@@ -54,7 +54,7 @@ internal class SceneMeshBuilder(
 
     private fun applyDeformer(revision: Long, node: DeformedNode) {
         if (revision == node.revision) return
-        node.revision = revision
+        node.updateRevision(revision)
         node.parts.forEach { part ->
             val data = part.data
             val sent = data.positions.toLittleEndianByteArray()
@@ -205,7 +205,7 @@ internal class SceneMeshBuilder(
             node = index,
             entity = entity,
             light = light,
-            intensity = intensity,
+            initialIntensity = intensity,
         )
     }
 

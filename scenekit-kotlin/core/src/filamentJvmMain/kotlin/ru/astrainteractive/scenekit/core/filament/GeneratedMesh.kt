@@ -36,17 +36,10 @@ internal class GeneratedMesh(
     val node: Int,
     val slot: Int,
 ) : AutoCloseable {
-    private var vertices: VertexBuffer? = null
-    private var indices: IndexBuffer? = null
-    private var vertexCapacity = 0
-    private var indexCapacity = 0
-    private var entity = 0
-    private var groupMaterials: List<String?> = emptyList()
-    private var isInScene = false
-    private var flowInstance: MaterialInstance? = null
-    private var flowMaterial: String? = null
-    private var pulseTexture: Texture? = null
-    private var pulseCapacity = 0
+    private var buffers: MeshBuffers? = null
+    private var renderable: MeshRenderable? = null
+    private var flowBinding: FlowBinding? = null
+    private var pulseBuffer: PulseBuffer? = null
     private var appliedPulses = UNSET_PULSES
     private val pulseSampler = TextureSampler(
         TextureSampler.MinFilter.NEAREST,
@@ -58,45 +51,57 @@ internal class GeneratedMesh(
         private set
 
     private fun destroyRenderable() {
-        if (entity == 0) return
-        if (isInScene) scene.remove(entity)
-        isInScene = false
-        engine.destroyEntity(entity)
-        EntityManager.get().destroy(entity)
-        entity = 0
+        val current = renderable ?: return
+        renderable = null
+        if (current.isInScene) scene.remove(current.entity)
+        engine.destroyEntity(current.entity)
+        EntityManager.get().destroy(current.entity)
     }
 
     private fun allocate(count: Int, indexCount: Int) {
         destroyRenderable()
-        vertices?.let(engine::destroyVertexBuffer)
-        indices?.let(engine::destroyIndexBuffer)
-        vertexCapacity = maxOf(MIN_VERTICES, count.times(GROWTH).toInt())
-        indexCapacity = maxOf(MIN_VERTICES, indexCount.times(GROWTH).toInt())
+        val previous = buffers
+        buffers = null
+        previous?.let { existing ->
+            engine.destroyVertexBuffer(existing.vertices)
+            engine.destroyIndexBuffer(existing.indices)
+        }
+        val vertexCapacity = maxOf(MIN_VERTICES, count.times(GROWTH).toInt())
+        val indexCapacity = maxOf(MIN_VERTICES, indexCount.times(GROWTH).toInt())
         val vertexBuffer = buildMeshVertexBuffer(
             engine = engine,
             vertexCount = vertexCapacity,
             includeFlowAttribute = true,
         )
-        val colors = ByteBuffer.allocateDirect(vertexCapacity * Int.SIZE_BYTES).order(ByteOrder.nativeOrder())
-        repeat(vertexCapacity) { colors.putInt(WHITE) }
-        colors.flip()
-        vertexBuffer.setBufferAt(
-            engine,
-            2,
-            colors,
+        val indexBuffer = try {
+            val colors = ByteBuffer.allocateDirect(vertexCapacity * Int.SIZE_BYTES).order(ByteOrder.nativeOrder())
+            repeat(vertexCapacity) { colors.putInt(WHITE) }
+            colors.flip()
+            vertexBuffer.setBufferAt(
+                engine,
+                2,
+                colors,
+            )
+            IndexBuffer.Builder()
+                .indexCount(indexCapacity)
+                .bufferType(IndexBuffer.Builder.IndexType.UINT)
+                .build(engine)
+        } catch (t: Throwable) {
+            engine.destroyVertexBuffer(vertexBuffer)
+            throw t
+        }
+        buffers = MeshBuffers(
+            vertices = vertexBuffer,
+            indices = indexBuffer,
+            vertexCapacity = vertexCapacity,
+            indexCapacity = indexCapacity,
         )
-        vertices = vertexBuffer
-        indices = IndexBuffer.Builder()
-            .indexCount(indexCapacity)
-            .bufferType(IndexBuffer.Builder.IndexType.UINT)
-            .build(engine)
     }
 
     private fun buildRenderable(wanted: List<String?>) {
         destroyRenderable()
-        val vertexBuffer = vertices ?: return
-        val indexBuffer = indices ?: return
-        entity = EntityManager.get().create()
+        val allocated = buffers ?: return
+        val entity = EntityManager.get().create()
         engine.transformManager.create(entity)
         val builder = RenderableManager.Builder(wanted.size)
             .boundingBox(
@@ -115,28 +120,20 @@ internal class GeneratedMesh(
             builder.geometry(
                 index,
                 RenderableManager.PrimitiveType.TRIANGLES,
-                vertexBuffer,
-                indexBuffer,
+                allocated.vertices,
+                allocated.indices,
                 0,
                 0,
             )
             val instance = if (materialId == null) {
                 null
             } else if (index == 0 && materials.catalog.hasFlow(materialId)) {
-                val existing = flowInstance
-                if (existing != null) {
-                    existing
-                } else {
-                    val created = materials.instantiate(
-                        id = materialId,
-                        kind = MeshKind.FLOW,
-                        instanceTransforms = null,
-                    )
-                    if (created != null) {
-                        flowInstance = created
-                        flowMaterial = materialId
-                    }
-                    created
+                flowBinding?.instance ?: materials.instantiate(
+                    id = materialId,
+                    kind = MeshKind.FLOW,
+                    instanceTransforms = null,
+                )?.also { created ->
+                    flowBinding = FlowBinding(materialId = materialId, instance = created)
                 }
             } else {
                 materials.resolveSharedInstance(materialId, MeshKind.GENERATED)
@@ -144,7 +141,11 @@ internal class GeneratedMesh(
             if (instance != null) builder.material(index, instance)
         }
         builder.build(engine, entity)
-        groupMaterials = wanted
+        renderable = MeshRenderable(
+            entity = entity,
+            materials = wanted,
+            isInScene = false,
+        )
     }
 
     private fun uploadVertexData(
@@ -211,16 +212,21 @@ internal class GeneratedMesh(
         }
         val isEmptyGeometry = geometry.lines || count == 0 || !triangles.hasRemaining()
         if (isEmptyGeometry || normals.remaining() != positions.remaining()) {
-            if (isInScene) scene.remove(entity)
-            isInScene = false
+            renderable?.takeIf(MeshRenderable::isInScene)?.let { current ->
+                scene.remove(current.entity)
+                renderable = current.copy(isInScene = false)
+            }
             return
         }
-        if (count > vertexCapacity || triangles.remaining() > indexCapacity) allocate(count, triangles.remaining())
-        if (entity == 0 || wanted != groupMaterials) buildRenderable(wanted)
-        val vertexBuffer = vertices ?: return
-        val indexBuffer = indices ?: return
+        val currentBuffers = buffers
+        val fitsVertices = currentBuffers != null && count <= currentBuffers.vertexCapacity
+        val fitsIndices = currentBuffers != null && triangles.remaining() <= currentBuffers.indexCapacity
+        if (!fitsVertices || !fitsIndices) allocate(count, triangles.remaining())
+        if (renderable == null || renderable?.materials != wanted) buildRenderable(wanted)
+        val allocated = buffers ?: return
+        val currentRenderable = renderable ?: return
         uploadVertexData(
-            vertexBuffer = vertexBuffer,
+            vertexBuffer = allocated.vertices,
             geometry = geometry,
             data = data,
             count = count,
@@ -229,17 +235,17 @@ internal class GeneratedMesh(
             uvs = uvs,
             triangles = triangles,
         )
-        indexBuffer.setBuffer(engine, data.sliceLittleEndianRegion(geometry.indices).copyToDirectBuffer())
+        allocated.indices.setBuffer(engine, data.sliceLittleEndianRegion(geometry.indices).copyToDirectBuffer())
         val renderables = engine.renderableManager
-        val instance = renderables.getInstance(entity)
+        val instance = renderables.getInstance(currentRenderable.entity)
         geometry.groups.forEachIndexed { index, group ->
             val drawn = if (wanted[index] != null) group.indexCount.toInt() else 0
             renderables.setGeometryAt(
                 instance,
                 index,
                 RenderableManager.PrimitiveType.TRIANGLES,
-                vertexBuffer,
-                indexBuffer,
+                allocated.vertices,
+                allocated.indices,
                 group.indexStart.toInt(),
                 drawn,
             )
@@ -252,21 +258,24 @@ internal class GeneratedMesh(
         revision: Long,
         data: ByteBuffer,
     ) {
-        val instance = flowInstance ?: return
+        val instance = flowBinding?.instance ?: return
         if (revision == appliedPulses) return
         appliedPulses = revision
-        val capacity = (table?.capacity ?: pulseCapacity).coerceIn(1, PULSE_CAPACITY_MAX)
-        if (pulseTexture == null || capacity != pulseCapacity) {
-            val previous = pulseTexture
+        val currentPulse = pulseBuffer
+        val capacity = (table?.capacity ?: currentPulse?.capacity ?: 0).coerceIn(1, PULSE_CAPACITY_MAX)
+        val activePulse = if (currentPulse == null || capacity != currentPulse.capacity) {
             val created = materials.instanceUploader.buildInstanceTexture(capacity, PULSE_COLUMNS)
             instance.setParameter(
                 PULSES,
                 created,
                 pulseSampler,
             )
-            pulseTexture = created
-            pulseCapacity = capacity
-            previous?.let(materials.instanceUploader::releaseTexture)
+            val next = PulseBuffer(texture = created, capacity = capacity)
+            pulseBuffer = next
+            currentPulse?.let { previous -> materials.instanceUploader.releaseTexture(previous.texture) }
+            next
+        } else {
+            currentPulse
         }
         val count = minOf(
             table?.count ?: 0,
@@ -275,13 +284,11 @@ internal class GeneratedMesh(
         )
         val filled = count * PULSE_ROW_BYTES
         val rows = table?.rows?.let { span -> data.sliceRegion(span.offset, filled) } ?: ByteBuffer.allocate(0)
-        pulseTexture?.let { texture ->
-            materials.instanceUploader.uploadInstances(
-                texture = texture,
-                rows = rows,
-                bytes = capacity * PULSE_ROW_BYTES,
-            )
-        }
+        materials.instanceUploader.uploadInstances(
+            texture = activePulse.texture,
+            rows = rows,
+            bytes = capacity * PULSE_ROW_BYTES,
+        )
         instance.setParameter("pulseCount", count.toFloat())
         instance.setParameter("pulseLength", table?.length ?: 0f)
         instance.setParameter("pulseTail", table?.tail ?: 0f)
@@ -312,29 +319,54 @@ internal class GeneratedMesh(
             revision = state?.pulses_revision ?: 0L,
             data = data,
         )
+        val currentRenderable = renderable ?: return
         val isPlaced = isReshaped || isVisibilityPass || nodeState.nodeChanged.getOrElse(node) { false }
-        if (isPlaced && nodeState.readWorld(node) && entity != 0) {
+        if (isPlaced && nodeState.readWorld(node)) {
             val transforms = engine.transformManager
-            transforms.setTransform(transforms.getInstance(entity), nodeState.matrix)
+            transforms.setTransform(transforms.getInstance(currentRenderable.entity), nodeState.matrix)
             val isShown = nodeState.isVisible(node)
-            if (isShown != isInScene) {
-                if (isShown) scene.addEntity(entity) else scene.remove(entity)
-                isInScene = isShown
+            if (isShown != currentRenderable.isInScene) {
+                if (isShown) scene.addEntity(currentRenderable.entity) else scene.remove(currentRenderable.entity)
+                renderable = currentRenderable.copy(isInScene = isShown)
             }
         }
     }
 
     override fun close() {
         destroyRenderable()
-        flowInstance?.let { instance -> materials.release(flowMaterial.orEmpty(), instance) }
-        flowInstance = null
-        pulseTexture?.let(materials.instanceUploader::releaseTexture)
-        pulseTexture = null
-        vertices?.let(engine::destroyVertexBuffer)
-        indices?.let(engine::destroyIndexBuffer)
-        vertices = null
-        indices = null
+        flowBinding?.let { binding -> materials.release(binding.materialId, binding.instance) }
+        flowBinding = null
+        pulseBuffer?.let { pulse -> materials.instanceUploader.releaseTexture(pulse.texture) }
+        pulseBuffer = null
+        buffers?.let { allocated ->
+            engine.destroyVertexBuffer(allocated.vertices)
+            engine.destroyIndexBuffer(allocated.indices)
+        }
+        buffers = null
     }
+
+    private data class MeshBuffers(
+        val vertices: VertexBuffer,
+        val indices: IndexBuffer,
+        val vertexCapacity: Int,
+        val indexCapacity: Int,
+    )
+
+    private data class MeshRenderable(
+        val entity: Int,
+        val materials: List<String?>,
+        val isInScene: Boolean,
+    )
+
+    private data class FlowBinding(
+        val materialId: String,
+        val instance: MaterialInstance,
+    )
+
+    private data class PulseBuffer(
+        val texture: Texture,
+        val capacity: Int,
+    )
 
     private companion object {
         const val GROWTH = 1.5

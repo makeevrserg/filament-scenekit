@@ -102,7 +102,7 @@ internal class SceneStage(
     fun updateSettings(value: RenderSettings) {
         if (value == settings) return
         settings = value
-        frameStats.isDebugLogs = value.debugLogs
+        frameStats.updateDebugLogs(value.debugLogs)
         isStale = true
     }
 
@@ -180,7 +180,6 @@ internal class SceneStage(
                 1f,
             ),
         )
-        frameStats.attachGpuMetricsProvider(this)
     }
 
     private companion object {

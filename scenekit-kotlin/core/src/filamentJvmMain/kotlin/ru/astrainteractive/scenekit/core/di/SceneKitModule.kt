@@ -63,7 +63,11 @@ public class SceneKitModule(
         }
     }
     private val sceneFactory = SceneKitScene.Factory { engine, folder ->
-        val timing = LoadTiming(TimeSource.Monotonic.markNow(), resolvedLogger)
+        val timing = LoadTiming(
+            sceneName = folder.name,
+            started = TimeSource.Monotonic.markNow(),
+            logger = resolvedLogger,
+        )
         val frameStats = FrameStatsCollector(resolvedLogger)
         val target = SceneTarget(
             sceneEngine = engine,

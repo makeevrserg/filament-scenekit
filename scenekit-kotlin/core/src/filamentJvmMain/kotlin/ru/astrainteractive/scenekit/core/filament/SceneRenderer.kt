@@ -26,7 +26,6 @@ import ru.astrainteractive.scenekit.core.pacing.memory.RenderBench
 import ru.astrainteractive.scenekit.core.pacing.model.LoadStage
 import ru.astrainteractive.scenekit.core.util.buildCompileVariants
 import ru.astrainteractive.scenekit.core.util.shouldCastShadows
-import ru.astrainteractive.scenekit.core.util.sliceRegion
 import sceneapi.v1.BindingDesc
 import sceneapi.v1.CameraDesc
 import sceneapi.v1.DatablockDesc
@@ -39,8 +38,6 @@ import sceneapi.v1.SceneDescription
 import uniffi.sk_ffi.FrameView
 import uniffi.sk_ffi.SkCore
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.nio.FloatBuffer
 import kotlin.time.Duration
 import kotlin.time.TimeSource
 
@@ -214,35 +211,31 @@ internal class SceneRenderer(
         isFullApplyPending = false
         propertyRouter.applyProperties(frame.properties)
         meshBuilder.applyDeformers(frame.deformers)
-        val worldsSpan = frame.node_worlds
-        nodeState.nodeWorlds = if (worldsSpan == null) {
-            FloatBuffer.allocate(0)
-        } else {
-            data
-                .sliceRegion(worldsSpan.offset, worldsSpan.length)
-                .order(ByteOrder.LITTLE_ENDIAN)
-                .asFloatBuffer()
-        }
+        nodeState.updateNodeWorlds(data, frame.node_worlds)
         nodeState.markChangedNodes(frame.changed_nodes, isFull)
         val isVisibilityPass = nodeState.readVisibility(frame.node_visible) || isFull
         if (isVisibilityPass) deferredBuilder.buildVisiblePendingMeshes(frame)
         meshBuilder.meshNodes.forEach { mesh ->
             if (nodeState.nodeChanged[mesh.node]) nodeState.setWorld(mesh.entity, mesh.node)
             if (isVisibilityPass) {
-                mesh.isInScene = nodeState.toggleEntity(
-                    entity = mesh.entity,
-                    isCurrentlyShown = mesh.isInScene,
-                    shouldShow = nodeState.isVisible(mesh.node),
+                mesh.updateInScene(
+                    nodeState.toggleEntity(
+                        entity = mesh.entity,
+                        isCurrentlyShown = mesh.isInScene,
+                        shouldShow = nodeState.isVisible(mesh.node),
+                    ),
                 )
             }
         }
         meshBuilder.lightNodes.forEach { light ->
             if (nodeState.nodeChanged[light.node]) nodeState.setWorld(light.entity, light.node)
             if (isVisibilityPass) {
-                light.isInScene = nodeState.toggleEntity(
-                    entity = light.entity,
-                    isCurrentlyShown = light.isInScene,
-                    shouldShow = nodeState.isVisible(light.node),
+                light.updateInScene(
+                    nodeState.toggleEntity(
+                        entity = light.entity,
+                        isCurrentlyShown = light.isInScene,
+                        shouldShow = nodeState.isVisible(light.node),
+                    ),
                 )
             }
         }

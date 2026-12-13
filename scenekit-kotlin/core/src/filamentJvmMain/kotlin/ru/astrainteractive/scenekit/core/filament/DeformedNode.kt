@@ -6,4 +6,9 @@ internal class DeformedNode(
     val parts: List<GeometryPart>,
 ) {
     var revision: Long = ModuleInstances.UNSET_REVISION
+        private set
+
+    fun updateRevision(value: Long) {
+        revision = value
+    }
 }

@@ -29,10 +29,7 @@ internal class SceneDeferredBuilder(
 ) {
     private val deferredTasks = LinkedHashSet<DeferredTask>()
     private val pendingMeshes = LinkedHashMap<Int, NodeDesc>()
-    private var deferredStepCount = 0
-    private var deferredCallCount = 0
-    private var deferredTotal: Duration = Duration.ZERO
-    private var deferredMaxStep: Duration = Duration.ZERO
+    private var stats = DeferredStats.EMPTY
 
     val pendingLsystems: LinkedHashSet<GeneratedMesh> = LinkedHashSet()
     var isDeferring: Boolean = false
@@ -168,7 +165,7 @@ internal class SceneDeferredBuilder(
     ) {
         if (!isDeferring) return
         val deadline = TimeSource.Monotonic.markNow() + budget
-        deferredCallCount++
+        stats = stats.copy(calls = stats.calls + 1)
         do {
             val task = deferredTasks.first()
             deferredTasks.remove(task)
@@ -198,18 +195,36 @@ internal class SceneDeferredBuilder(
                 is DeferredTask.BuildLsystem -> if (pendingLsystems.remove(task.mesh)) applyLsystem.invoke(task.mesh)
             }
             val spent = started.elapsedNow()
-            deferredStepCount++
-            deferredTotal += spent
-            deferredMaxStep = maxOf(deferredMaxStep, spent)
+            stats = stats.copy(
+                steps = stats.steps + 1,
+                total = stats.total + spent,
+                maxStep = maxOf(stats.maxStep, spent),
+            )
         } while (deferredTasks.isNotEmpty() && !deadline.hasPassedNow())
         engine.flush()
         if (deferredTasks.isEmpty()) {
             isDeferring = false
             geometry.finishPreparing()
             materials.compileTracker.finishDeferredLoading()
-            val message = "scene=$sceneName steps=$deferredStepCount calls=$deferredCallCount " +
-                "total=${deferredTotal.formatMillis()}ms maxStep=${deferredMaxStep.formatMillis()}ms"
+            val message = "scene=$sceneName steps=${stats.steps} calls=${stats.calls} " +
+                "total=${stats.total.formatMillis()}ms maxStep=${stats.maxStep.formatMillis()}ms"
             logger.info(LOG_TAG, message)
+        }
+    }
+
+    private data class DeferredStats(
+        val steps: Int,
+        val calls: Int,
+        val total: Duration,
+        val maxStep: Duration,
+    ) {
+        companion object {
+            val EMPTY = DeferredStats(
+                steps = 0,
+                calls = 0,
+                total = Duration.ZERO,
+                maxStep = Duration.ZERO,
+            )
         }
     }
 

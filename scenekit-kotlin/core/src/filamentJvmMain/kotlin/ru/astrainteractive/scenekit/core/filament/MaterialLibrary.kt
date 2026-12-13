@@ -125,13 +125,7 @@ internal class MaterialLibrary(
     }
 
     fun setUniform(uniform: MaterialUniform, value: FloatArray) {
-        if (uniform.stored.contentEquals(value)) return
-        if (uniform.stored.size == value.size) {
-            value.copyInto(uniform.stored)
-        } else {
-            uniform.stored = value.copyOf()
-            uniform.state.values[uniform.spec.name] = uniform.stored
-        }
+        if (!uniform.update(value)) return
         uniform.state.instances.forEach { instance ->
             writeUniform(
                 instance = instance,

@@ -12,18 +12,17 @@ import kotlin.time.Duration
 import kotlin.time.TimeSource
 
 internal class LoadTiming(
+    val sceneName: String,
     private val started: ComparableTimeMark,
     private val logger: SceneLogger,
 ) {
     private val allProgramsCompiled = MutableStateFlow(false)
     private val stageDurations = Array(LoadStage.entries.size) { Duration.ZERO }
     private val milestones = arrayOfNulls<ComparableTimeMark>(LoadMilestone.entries.size)
-    private var engineWait: Duration? = null
-    private var permitWait: Duration? = null
+    private var queueWaits: QueueWaits? = null
     private var isReported = false
 
     val areProgramsCompiled: StateFlow<Boolean> = allProgramsCompiled.asStateFlow()
-    var sceneName: String = UNNAMED_SCENE
 
     private fun formatOffset(milestone: LoadMilestone): String {
         val mark = milestones[milestone.ordinal] ?: return "-"
@@ -63,8 +62,7 @@ internal class LoadTiming(
     }
 
     fun recordQueueWaits(engineWait: Duration, permitWait: Duration) {
-        this.engineWait = engineWait
-        this.permitWait = permitWait
+        queueWaits = QueueWaits(engine = engineWait, permit = permitWait)
     }
 
     fun recordMilestone(milestone: LoadMilestone, at: ComparableTimeMark) {
@@ -75,9 +73,10 @@ internal class LoadTiming(
             val stages = LoadStage.entries.joinToString(" ") { stage ->
                 "${stage.label}=${stageDurations[stage.ordinal].formatMillis()}ms"
             }
+            val waits = queueWaits
             val message = "scene=$sceneName " +
-                "engineWait=${engineWait?.formatMillis() ?: "-"}ms " +
-                "permitWait=${permitWait?.formatMillis() ?: "-"}ms " +
+                "engineWait=${waits?.engine?.formatMillis() ?: "-"}ms " +
+                "permitWait=${waits?.permit?.formatMillis() ?: "-"}ms " +
                 "$stages build=${at.minus(started).formatMillis()}ms"
             logger.info(LOAD_TAG, message)
         }
@@ -85,9 +84,13 @@ internal class LoadTiming(
         reportWhenComplete()
     }
 
+    private data class QueueWaits(
+        val engine: Duration,
+        val permit: Duration,
+    )
+
     private companion object {
         const val LOAD_TAG = "SceneKitLoad"
         const val TIMING_TAG = "SceneKitTiming"
-        const val UNNAMED_SCENE = "-"
     }
 }

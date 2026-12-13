@@ -28,24 +28,22 @@ internal class SceneCapturer(
     private val engine = stage.engine
     private val renderer = engine.createRenderer()
     private val toLane = Executor(lane::post)
-    private var swapChain: SwapChain? = null
-    private var chainWidth = 0
-    private var chainHeight = 0
-    private var pixels: ByteBuffer = ByteBuffer.allocateDirect(0)
-    private var isPixelsInUse = false
+    private var surface: CaptureSurface? = null
+    private var pixelSlot: PixelSlot? = null
     private var isClosed = false
 
     private fun resolveSwapChain(size: CaptureSize): SwapChain {
-        val current = swapChain
-        if (current != null && chainWidth == size.width && chainHeight == size.height) return current
-        current?.let(engine::destroySwapChain)
-        chainWidth = size.width
-        chainHeight = size.height
-        return engine.createSwapChain(
+        val current = surface
+        if (current != null && current.size == size) return current.swapChain
+        surface = null
+        current?.let { previous -> engine.destroySwapChain(previous.swapChain) }
+        val created = engine.createSwapChain(
             size.width,
             size.height,
             SwapChainFlags.CONFIG_READABLE,
-        ).also { created -> swapChain = created }
+        )
+        surface = CaptureSurface(swapChain = created, size = size)
+        return created
     }
 
     private fun renderOnce(
@@ -67,7 +65,8 @@ internal class SceneCapturer(
             size.width,
             toLane,
             Runnable {
-                if (pixels === buffer) isPixelsInUse = false
+                val current = pixelSlot
+                if (current != null && current.buffer === buffer) pixelSlot = current.copy(isInUse = false)
                 read.complete(Unit)
             },
         )
@@ -132,12 +131,14 @@ internal class SceneCapturer(
         val scaledFrameHeight = stage.frameHeight.toLong() * size.height / viewport.height
         val frameHeight = scaledFrameHeight.toInt().coerceAtLeast(1)
         val byteCount = size.width * size.height * BYTES_PER_PIXEL
-        if (isPixelsInUse || pixels.capacity() != byteCount) {
-            pixels = ByteBuffer.allocateDirect(byteCount).order(ByteOrder.nativeOrder())
+        val existingSlot = pixelSlot
+        val buffer = if (existingSlot == null || existingSlot.isInUse || existingSlot.buffer.capacity() != byteCount) {
+            ByteBuffer.allocateDirect(byteCount).order(ByteOrder.nativeOrder())
+        } else {
+            existingSlot.buffer
         }
-        isPixelsInUse = true
-        pixels.clear()
-        val buffer = pixels
+        pixelSlot = PixelSlot(buffer = buffer, isInUse = true)
+        buffer.clear()
         val read = CompletableDeferred<Unit>()
         val isAccepted = renderWhenAccepted(
             size = size,
@@ -145,7 +146,8 @@ internal class SceneCapturer(
             read = read,
         )
         if (!isAccepted) {
-            if (pixels === buffer) isPixelsInUse = false
+            val current = pixelSlot
+            if (current != null && current.buffer === buffer) pixelSlot = current.copy(isInUse = false)
             return null
         }
         val deadline = TimeSource.Monotonic.markNow() + READ_TIMEOUT
@@ -167,14 +169,24 @@ internal class SceneCapturer(
 
     override fun close() {
         isClosed = true
-        swapChain?.let(engine::destroySwapChain)
-        swapChain = null
+        surface?.let { current -> engine.destroySwapChain(current.swapChain) }
+        surface = null
         engine.destroyRenderer(renderer)
     }
 
     fun interface Factory {
         operator fun invoke(stage: SceneStage): SceneCapturer
     }
+
+    private data class CaptureSurface(
+        val swapChain: SwapChain,
+        val size: CaptureSize,
+    )
+
+    private data class PixelSlot(
+        val buffer: ByteBuffer,
+        val isInUse: Boolean,
+    )
 
     private companion object {
         const val LOG_TAG = "SceneKitLaneStall"

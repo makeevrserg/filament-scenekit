@@ -84,7 +84,7 @@ internal class ScenePropertyRouter(
             if (intensity != null) {
                 val scaled = intensity * target.scale
                 if (scaled != node.intensity) {
-                    node.intensity = scaled
+                    node.updateIntensity(scaled)
                     applyLightIntensity(
                         lights = lights,
                         instance = instance,
@@ -98,8 +98,7 @@ internal class ScenePropertyRouter(
             val hasConeUpdate = target.inner != null || target.outer != null
             val hasConeChanged = inner != node.innerCone || outer != node.outerCone
             if (hasConeUpdate && hasConeChanged) {
-                node.innerCone = inner
-                node.outerCone = outer
+                node.updateCone(inner, outer)
                 lights.setSpotLightCone(
                     instance,
                     node.innerCone,

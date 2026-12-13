@@ -41,7 +41,7 @@ internal class RetiringOutputQueue(
 
     fun releaseTexture(texture: SurfaceTexture) {
         val pending = retiring.firstOrNull { item -> item.output.texture === texture }
-        if (pending == null) texture.release() else pending.texture = texture
+        if (pending == null) texture.release() else pending.scheduleTextureRelease(texture)
     }
 
     fun finishBlocking(texture: SurfaceTexture? = null) {

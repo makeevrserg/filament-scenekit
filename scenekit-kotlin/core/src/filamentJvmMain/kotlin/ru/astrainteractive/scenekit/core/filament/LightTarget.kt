@@ -5,8 +5,11 @@ internal class LightTarget(
     val scale: Float,
 ) {
     var intensity: Float? = null
+        private set
     var inner: Float? = null
+        private set
     var outer: Float? = null
+        private set
 
     fun updateField(field: LightField, value: Float) {
         when (field) {

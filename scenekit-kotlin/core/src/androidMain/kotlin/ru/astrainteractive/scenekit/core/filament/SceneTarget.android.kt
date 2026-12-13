@@ -32,16 +32,11 @@ internal actual class SceneTarget actual constructor(
 ) : AutoCloseable {
     private val engine = sceneEngine.engine
     private val retiringQueue = RetiringOutputQueue(engine, lane)
-    private var loadedRenderer: SceneRenderer? = null
-    private var output: SceneOutput? = null
-    private var swapChain: SwapChain? = null
-    private var isPresentedSinceBind = false
     private val frameShown = MutableStateFlow(false)
     private val latestViewAttachmentState = MutableStateFlow(0)
-    private var outputAttachment = 0
-    private var reportedViewport: Viewport? = null
-    private var reportedSettings: RenderSettings? = null
     private val reportedScale = FloatArray(2)
+    private var loadedRenderer: SceneRenderer? = null
+    private var boundOutput: BoundOutput? = null
 
     actual val stage: SceneStage = SceneStage(
         sceneEngine = sceneEngine,
@@ -56,27 +51,18 @@ internal actual class SceneTarget actual constructor(
         get() = latestViewAttachmentState.value
 
     private fun unbindCurrentOutput() {
-        val chain = swapChain
-        val previous = output
-        swapChain = null
-        output = null
-        reportedViewport = null
-        reportedSettings = null
-        isPresentedSinceBind = false
+        val previous = boundOutput
+        boundOutput = null
         frameShown.value = false
-        if (chain == null) {
-            previous?.release()
-            return
-        }
-        val window = engine.destroySwapChainKeepingWindow(chain)
-        when (previous) {
-            null -> Engine.releaseNativeWindow(window)
+        if (previous == null) return
+        val window = engine.destroySwapChainKeepingWindow(previous.swapChain)
+        when (val output = previous.output) {
             is SceneOutput.Holder -> {
                 engine.flushAndWait()
                 Engine.releaseNativeWindow(window)
-                previous.release()
+                output.release()
             }
-            is SceneOutput.Texture -> retiringQueue.retire(window, previous)
+            is SceneOutput.Texture -> retiringQueue.retire(window, output)
         }
     }
 
@@ -105,14 +91,26 @@ internal actual class SceneTarget actual constructor(
         frameHeight: Int,
         attachment: Int,
     ) {
-        val current = output
-        if (current == null || !current.isSameTarget(next)) {
+        val current = boundOutput
+        if (current == null || !current.output.isSameTarget(next)) {
             val started = TimeSource.Monotonic.markNow()
             unbindCurrentOutput()
             val unbound = TimeSource.Monotonic.markNow()
             if (next is SceneOutput.Texture) retiringQueue.finishBlocking(next.texture)
-            output = next
-            swapChain = engine.createSwapChain(next.acquireSurface())
+            val swapChain = try {
+                engine.createSwapChain(next.acquireSurface())
+            } catch (t: Throwable) {
+                next.release()
+                throw t
+            }
+            boundOutput = BoundOutput(
+                output = next,
+                swapChain = swapChain,
+                attachment = attachment,
+                isPresented = false,
+                reportedViewport = null,
+                reportedSettings = null,
+            )
             val bound = TimeSource.Monotonic.markNow()
             timing.recordMilestone(LoadMilestone.SWAP_CHAIN_BOUND, bound)
             stage.setStale(true)
@@ -121,15 +119,16 @@ internal actual class SceneTarget actual constructor(
                 val createMs = bound.minus(unbound).formatMillis()
                 logger.info(STALL_TAG, "bind scene=${timing.sceneName} unbind=${unbindMs}ms create=${createMs}ms")
             }
+        } else {
+            boundOutput = current.copy(attachment = attachment)
         }
-        outputAttachment = attachment
         stage.setFrameHeight(frameHeight)
         stage.setViewport(width, height)
     }
 
     fun unbindOutput(target: SceneOutput) {
-        val current = output ?: return
-        if (current.isSameTarget(target)) unbindCurrentOutput()
+        val current = boundOutput ?: return
+        if (current.output.isSameTarget(target)) unbindCurrentOutput()
     }
 
     fun releaseTexture(texture: SurfaceTexture) {
@@ -138,28 +137,31 @@ internal actual class SceneTarget actual constructor(
     }
 
     fun markFrameShown(shownAt: ComparableTimeMark, attachment: Int) {
-        if (!isPresentedSinceBind || attachment != latestViewAttachmentState.value) return
+        val current = boundOutput ?: return
+        if (!current.isPresented || attachment != latestViewAttachmentState.value) return
         frameShown.value = true
         timing.recordMilestone(LoadMilestone.PRESENTED, shownAt)
     }
 
     actual fun draw(frameTime: Duration): Boolean {
-        val bound = output ?: return false
-        val chain = swapChain ?: return false
-        if (!stage.beginFrame(chain, frameTime)) return false
+        val current = boundOutput ?: return false
+        if (!stage.beginFrame(current.swapChain, frameTime)) return false
         stage.renderer.render(stage.view)
         stage.renderer.endFrame()
         val drawnAt = TimeSource.Monotonic.markNow()
         timing.recordMilestone(LoadMilestone.FIRST_DRAW, drawnAt)
-        isPresentedSinceBind = true
-        if (bound is SceneOutput.Holder && !frameShown.value) markFrameShown(drawnAt, outputAttachment)
+        val presented = if (current.isPresented) current else current.copy(isPresented = true)
+        boundOutput = presented
+        if (presented.output is SceneOutput.Holder && !frameShown.value) markFrameShown(drawnAt, presented.attachment)
         val viewport = stage.view.viewport
         val settings = stage.settings
-        if (viewport !== reportedViewport || settings !== reportedSettings) {
-            reportedViewport = viewport
-            reportedSettings = settings
+        if (viewport !== presented.reportedViewport || settings !== presented.reportedSettings) {
+            boundOutput = presented.copy(
+                reportedViewport = viewport,
+                reportedSettings = settings,
+            )
             stage.view.getLastDynamicResolutionScale(reportedScale)
-            val surfaceKind = if (bound is SceneOutput.Holder) "SurfaceView" else "TextureView"
+            val surfaceKind = if (presented.output is SceneOutput.Holder) "SurfaceView" else "TextureView"
             val renderedWidth = viewport.width.times(reportedScale[0]).roundToInt()
             val renderedHeight = viewport.height.times(reportedScale[1]).roundToInt()
             val message = "render ${viewport.width}x${viewport.height} $surfaceKind, " +
@@ -177,6 +179,15 @@ internal actual class SceneTarget actual constructor(
         renderer?.close()
         stage.close()
     }
+
+    private data class BoundOutput(
+        val output: SceneOutput,
+        val swapChain: SwapChain,
+        val attachment: Int,
+        val isPresented: Boolean,
+        val reportedViewport: Viewport?,
+        val reportedSettings: RenderSettings?,
+    )
 
     private companion object {
         const val LOG_TAG = "SceneKit"

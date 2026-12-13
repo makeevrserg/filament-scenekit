@@ -5,4 +5,9 @@ internal class MeshNode(
     val entity: Int,
 ) {
     var isInScene: Boolean = false
+        private set
+
+    fun updateInScene(shown: Boolean) {
+        isInScene = shown
+    }
 }
