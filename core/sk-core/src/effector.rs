@@ -41,7 +41,7 @@ pub(crate) fn apply(
             } else {
                 let size = instances.len().div_ceil(workers * CHUNKS_PER_WORKER).max(1);
                 let chunks = instances.chunks_mut(size).zip(weights.chunks(size)).zip(samples.chunks_mut(size));
-                parallel::drain(workers, chunks, |((chunk, chunk_weights), chunk_samples)| pass.apply(chunk, chunk_weights, chunk_samples));
+                parallel::drain(chunks, |((chunk, chunk_weights), chunk_samples)| pass.apply(chunk, chunk_weights, chunk_samples));
             }
         }
         EffectorParams::Attract(attract) => {

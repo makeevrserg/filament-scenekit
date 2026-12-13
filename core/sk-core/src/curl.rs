@@ -147,7 +147,7 @@ impl CurlPaths {
             return;
         }
         let segments = whole.split_by_work(missing.div_ceil(tracers * SEGMENTS_PER_TRACER));
-        parallel::drain(tracers, segments.into_iter(), |segment| segment.extend(noise, params));
+        parallel::drain(segments.into_iter(), |segment| segment.extend(noise, params));
     }
 }
 
