@@ -30,6 +30,9 @@ func _init() -> void:
 		return
 	var out := positional[1] if positional.size() > 1 else ""
 	var report := SKExporter.export_scene(scene, out, run_matgen)
+	var audit: Dictionary = report.get("audit", {})
+	if not audit.is_empty():
+		print("mobile budget: ", SKPerfAudit.format_summary(audit.get("summary", {})))
 	for warning in report.warnings:
 		print("warning: ", warning)
 	print("exported to ", report.dir, ": ", "ok" if report.ok else "FAILED")

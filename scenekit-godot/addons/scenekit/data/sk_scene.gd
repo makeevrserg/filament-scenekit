@@ -52,6 +52,7 @@ const DEBOUNCE_MS := 250
 @export_range(0.0, 8.0, 0.01, "or_greater") var preview_speed := 1.0
 
 var last_warnings := PackedStringArray()
+var last_audit := {}
 var preview_values := {}
 var force_preview := false
 
@@ -101,6 +102,9 @@ func _exit_tree() -> void:
 func mark_dirty() -> void:
 	_dirty = true
 	_dirty_at = Time.get_ticks_msec()
+	last_audit = {}
+	if is_inside_tree() and Engine.is_editor_hint() and not preview_enabled:
+		update_configuration_warnings()
 
 
 func preview_active() -> bool:
@@ -133,11 +137,40 @@ func rebuild_preview() -> bool:
 	_scrub_clip = _current_clip() if preview_mode == "animation" else ""
 	var built := SKExporter.new().build(self, _scrub_clip)
 	last_warnings = built.warnings
+	last_audit = built.get("audit", {})
+	refresh_configuration_warnings()
 	if _preview == null:
 		_preview = SKPreview.new()
 	_seed_values()
 	_scrub_at = -1.0
 	return _preview.load_built(self, built, _scrub_clip, preview_values)
+
+
+func cached_node_warnings(node: Node) -> Variant:
+	if last_audit.is_empty() or not last_audit.has("by_node"):
+		return null
+	var by_node: Dictionary = last_audit.by_node
+	return by_node.get(node, [])
+
+
+func _get_configuration_warnings() -> PackedStringArray:
+	if last_audit.is_empty():
+		last_audit = SKPerfAudit.audit_scene(self)
+	var by_node: Dictionary = last_audit.get("by_node", {})
+	return SKPerfAudit.format_node_warnings(by_node.get(self, []))
+
+
+func refresh_configuration_warnings() -> void:
+	if not is_inside_tree() or not Engine.is_editor_hint():
+		return
+	update_configuration_warnings()
+	var stack: Array[Node] = [self]
+	while not stack.is_empty():
+		var node := stack.pop_back()
+		for child in node.get_children():
+			stack.append(child)
+			if child is SKBlock:
+				child.update_configuration_warnings()
 
 
 func preview() -> SKPreview:

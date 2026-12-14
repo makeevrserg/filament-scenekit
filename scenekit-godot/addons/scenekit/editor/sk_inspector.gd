@@ -30,14 +30,34 @@ func _parse_begin(object: Object) -> void:
 	export_button.text = "Export"
 	var status := Label.new()
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var budget_summary := Label.new()
+	budget_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var findings_box := VBoxContainer.new()
+	var refresh_audit := func(audit_override := {}):
+		var audit: Dictionary = audit_override if not audit_override.is_empty() else SKPerfAudit.audit_scene(scene)
+		scene.last_audit = audit
+		_render_audit(scene, audit, budget_summary, findings_box)
+	var check_button := Button.new()
+	check_button.text = "Check perf"
+	check_button.pressed.connect(func():
+		refresh_audit.call()
+		scene.refresh_configuration_warnings())
 	export_button.pressed.connect(func():
 		var report := scene.export_now()
 		status.text = "%s -> %s\nwarnings: %d" % ["ok" if report.ok else "FAILED", report.dir, report.warnings.size()]
+		refresh_audit.call(report.get("audit", {}))
 		for warning in report.warnings:
 			push_warning("SceneKit: " + warning))
 	row.add_child(export_button)
+	row.add_child(check_button)
 	box.add_child(row)
 	box.add_child(status)
+	var budget_title := Label.new()
+	budget_title.text = "Mobile budget"
+	box.add_child(budget_title)
+	box.add_child(budget_summary)
+	box.add_child(findings_box)
+	refresh_audit.call(scene.last_audit)
 	var triggers := HBoxContainer.new()
 	for binding in scene.bindings:
 		if binding == null or binding.id == "":
@@ -112,3 +132,49 @@ func _enum_row(scene: SKScene, binding: SKBinding) -> Control:
 	picker.item_selected.connect(func(i: int): scene.set_preview_value(binding.id, binding.options[i]))
 	row.add_child(picker)
 	return row
+
+
+func _render_audit(scene: SKScene, audit: Dictionary, summary_label: Label, list_box: VBoxContainer) -> void:
+	for child in list_box.get_children():
+		list_box.remove_child(child)
+		child.queue_free()
+	summary_label.text = SKPerfAudit.format_summary(audit.get("summary", {}))
+	var findings: Array = audit.get("findings", [])
+	if findings.is_empty():
+		var ok := Label.new()
+		ok.text = "No mobile performance warnings."
+		ok.modulate = Color(0.55, 0.85, 0.55)
+		list_box.add_child(ok)
+		return
+	for entry in findings:
+		var item := HBoxContainer.new()
+		var severity := String(entry.get("severity", SKPerfAudit.SEVERITY_LOW))
+		var message := String(entry.get("message", ""))
+		var hint := String(entry.get("hint", ""))
+		var text := Label.new()
+		text.text = "[%s] %s" % [severity, message]
+		text.tooltip_text = hint
+		text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		text.modulate = _severity_color(severity)
+		item.add_child(text)
+		var target = entry.get("node")
+		if is_instance_valid(target) and target is Node and target != scene and (target as Node).is_inside_tree():
+			var jump := Button.new()
+			jump.text = String((target as Node).name)
+			jump.tooltip_text = "Select %s\n%s" % [(target as Node).name, hint]
+			jump.pressed.connect(func():
+				if is_instance_valid(target) and (target as Node).is_inside_tree():
+					EditorInterface.edit_node(target as Node))
+			item.add_child(jump)
+		list_box.add_child(item)
+
+
+func _severity_color(severity: String) -> Color:
+	match severity:
+		SKPerfAudit.SEVERITY_HIGH:
+			return Color(1.0, 0.45, 0.38)
+		SKPerfAudit.SEVERITY_MED:
+			return Color(1.0, 0.8, 0.35)
+		_:
+			return Color(0.68, 0.8, 0.95)
