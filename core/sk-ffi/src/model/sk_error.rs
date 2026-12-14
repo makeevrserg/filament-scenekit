@@ -4,4 +4,6 @@ pub enum SkError {
     InvalidJson { reason: String },
     #[error("command: {reason}")]
     Command { reason: String },
+    #[error("bundle: {reason}")]
+    Bundle { reason: String },
 }

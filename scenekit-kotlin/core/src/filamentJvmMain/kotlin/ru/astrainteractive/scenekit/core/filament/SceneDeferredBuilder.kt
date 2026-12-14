@@ -3,6 +3,7 @@ package ru.astrainteractive.scenekit.core.filament
 import com.google.android.filament.Engine
 import com.google.android.filament.Material
 import kotlinx.coroutines.CoroutineDispatcher
+import ru.astrainteractive.scenekit.core.folder.okio.SceneFolder
 import ru.astrainteractive.scenekit.core.log.api.SceneLogger
 import ru.astrainteractive.scenekit.core.manifest.model.RenderOptions
 import ru.astrainteractive.scenekit.core.manifest.util.skippedMaterials
@@ -18,7 +19,7 @@ import kotlin.time.TimeSource
 
 internal class SceneDeferredBuilder(
     private val engine: Engine,
-    private val sceneName: String,
+    private val folder: SceneFolder,
     private val description: SceneDescription,
     private val materials: MaterialLibrary,
     private val geometry: SceneGeometryStore,
@@ -160,7 +161,10 @@ internal class SceneDeferredBuilder(
             }
         }
         isDeferring = deferredTasks.isNotEmpty()
-        if (!isDeferring) geometry.finishPreparing()
+        if (!isDeferring) {
+            geometry.finishPreparing()
+            folder.releaseCache()
+        }
         materials.compileTracker.finishLoading(hasDeferredWork = isDeferring)
     }
 
@@ -211,8 +215,9 @@ internal class SceneDeferredBuilder(
         if (deferredTasks.isEmpty()) {
             isDeferring = false
             geometry.finishPreparing()
+            folder.releaseCache()
             materials.compileTracker.finishDeferredLoading()
-            val message = "scene=$sceneName steps=${stats.steps} calls=${stats.calls} " +
+            val message = "scene=${folder.name} steps=${stats.steps} calls=${stats.calls} " +
                 "total=${stats.total.formatMillis()}ms maxStep=${stats.maxStep.formatMillis()}ms"
             logger.info(LOG_TAG, message)
         }

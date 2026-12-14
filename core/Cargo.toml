@@ -50,3 +50,5 @@ prost-build = "0.14"
 protox = "0.9"
 png = "0.18"
 jpeg-decoder = { version = "0.3", default-features = false }
+ruzstd = { version = "0.8", default-features = false, features = ["std"] }
+zstd = "0.13"

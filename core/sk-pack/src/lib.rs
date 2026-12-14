@@ -17,6 +17,26 @@ pub(crate) mod astc {
     }
 }
 
+pub(crate) mod bundle {
+    pub(crate) mod model {
+        pub(crate) use bundle_options::BundleOptions;
+        pub(crate) use bundle_profile::BundleProfile;
+        pub(crate) use bundle_report::BundleReport;
+        pub(crate) use staged_file::StagedFile;
+        pub(crate) use stream_group::StreamGroup;
+        mod bundle_options;
+        mod bundle_profile;
+        mod bundle_report;
+        mod staged_file;
+        mod stream_group;
+    }
+
+    pub(crate) mod util {
+        pub(crate) use bundle_write::{format_bundle_report, write_scene_bundle};
+        mod bundle_write;
+    }
+}
+
 pub mod cli {
     pub(crate) mod model {
         pub(crate) use cli_args::CliArgs;

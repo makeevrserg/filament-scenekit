@@ -15,6 +15,33 @@ pub mod binding {
     }
 }
 
+pub mod bundle {
+    pub mod model {
+        pub use bundle_compression::BundleCompression;
+        pub use bundle_entry::BundleEntry;
+        pub use bundle_error::BundleError;
+        pub use bundle_index::BundleIndex;
+        pub use bundle_stream::BundleStream;
+        pub use encoded_stream::EncodedStream;
+        mod bundle_compression;
+        mod bundle_entry;
+        mod bundle_error;
+        mod bundle_index;
+        mod bundle_stream;
+        mod encoded_stream;
+    }
+
+    pub mod util {
+        pub use bundle_encode::encode_bundle;
+        pub use bundle_read::{
+            BUNDLE_MAGIC, BUNDLE_VERSION, HEADER_BYTES, MAX_STREAM_BYTES, STREAM_RECORD_BYTES,
+            decompress_zstd, parse_bundle_index, read_bundle_stream,
+        };
+        mod bundle_encode;
+        mod bundle_read;
+    }
+}
+
 pub(crate) mod cloner {
     pub(crate) mod model {
         pub(crate) use radial_point::RadialPoint;

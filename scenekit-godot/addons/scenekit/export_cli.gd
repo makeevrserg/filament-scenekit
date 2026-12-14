@@ -36,8 +36,12 @@ func _init() -> void:
 	for warning in report.warnings:
 		print("warning: ", warning)
 	print("exported to ", report.dir, ": ", "ok" if report.ok else "FAILED")
+	if String(report.get("bundle", "")) != "":
+		print("bundle: ", report.bundle)
 	if report.matgen.size() > 0:
 		print("matgen exit ", report.matgen.get("code"), " ", report.matgen.get("output", ""))
+	if report.get("matgen_mobile", {}).size() > 0:
+		print("matgen mobile exit ", report.matgen_mobile.get("code"), " ", report.matgen_mobile.get("output", ""))
 	if report.pack.size() > 0:
 		print("pack exit ", report.pack.get("code"), " ", report.pack.get("output", ""))
 	quit(0 if report.ok else 1)

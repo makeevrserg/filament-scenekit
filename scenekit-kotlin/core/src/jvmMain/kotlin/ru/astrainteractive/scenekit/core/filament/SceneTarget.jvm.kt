@@ -34,16 +34,21 @@ internal actual class SceneTarget actual constructor(
         get() = offscreen.isFrameShown
 
     actual suspend fun load(folder: SceneFolder, loadJob: Job): SceneRenderer {
-        val loaded = rendererFactory.invoke(
-            stage = stage,
-            folder = folder,
-            loadJob = loadJob,
-            timing = timing,
-        )
-        loaded.build()
-        loadedRenderer = loaded
-        timing.recordMilestone(LoadMilestone.BUILT, TimeSource.Monotonic.markNow())
-        return loaded
+        return try {
+            val loaded = rendererFactory.invoke(
+                stage = stage,
+                folder = folder,
+                loadJob = loadJob,
+                timing = timing,
+            )
+            loaded.build()
+            loadedRenderer = loaded
+            timing.recordMilestone(LoadMilestone.BUILT, TimeSource.Monotonic.markNow())
+            loaded
+        } catch (t: Throwable) {
+            folder.releaseCache()
+            throw t
+        }
     }
 
     actual fun draw(frameTime: Duration): Boolean {

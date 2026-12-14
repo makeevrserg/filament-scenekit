@@ -5,6 +5,7 @@ extends RefCounted
 const ROOT_ENV := "SCENEKIT_ROOT"
 const ROOT_HINT := "set SCENEKIT_ROOT to the filament-scenekit checkout, or symlink res://addons/scenekit to <checkout>/scenekit-godot/addons/scenekit"
 const PACKED_MANIFEST := "packed/manifest.json"
+const BUNDLE_EXTENSION := ".sks"
 const MANIFEST_VERSION := 8
 const SCRUB_BINDING := "__scrub"
 const SCRUB_LAYER := "__scrub"
@@ -58,13 +59,21 @@ static func output_dir(scene_name: String) -> String:
 
 
 static func export_scene(scene: Node3D, out_dir := "", run_matgen := true) -> Dictionary:
-	var dir := out_dir if out_dir != "" else output_dir(String(scene.name))
-	if dir == "":
-		return {"ok": false, "dir": "", "warnings": PackedStringArray(["no output dir: " + ROOT_HINT]), "matgen": {}, "pack": {}}
+	var target := (out_dir if out_dir != "" else output_dir(String(scene.name))).rstrip("/")
+	if target == "":
+		return {"ok": false, "dir": "", "bundle": "", "warnings": PackedStringArray(["no output dir: " + ROOT_HINT]), "matgen": {}, "pack": {}}
+	var is_bundle_target := target.ends_with(BUNDLE_EXTENSION)
+	if is_bundle_target and not run_matgen:
+		return {"ok": false, "dir": target, "bundle": "", "warnings": PackedStringArray(["cannot write .sks bundle with --no-matgen"]), "matgen": {}, "pack": {}}
 	var exporter := SKExporter.new()
 	var built := exporter.build(scene)
-	var report := exporter.write(built, dir, run_matgen)
-	report["dir"] = dir
+	var work_dir := target + ".staging" if is_bundle_target else target
+	var bundle_path := target if is_bundle_target else target + BUNDLE_EXTENSION
+	var report := exporter.write(built, work_dir, run_matgen, bundle_path)
+	if is_bundle_target:
+		_remove_dir_recursive(work_dir)
+	report["dir"] = target
+	report["bundle"] = bundle_path if run_matgen and report.ok else ""
 	report["warnings"] = built.warnings
 	report["audit"] = built.get("audit", {})
 	return report
@@ -102,8 +111,8 @@ func build(scene: Node3D, scrub_clip := "") -> Dictionary:
 	}
 
 
-func write(built: Dictionary, dir: String, run_matgen: bool) -> Dictionary:
-	var report := {"ok": true, "matgen": {}, "pack": {}}
+func write(built: Dictionary, dir: String, run_matgen: bool, bundle_path := "") -> Dictionary:
+	var report := {"ok": true, "matgen": {}, "matgen_mobile": {}, "pack": {}}
 	DirAccess.make_dir_recursive_absolute(dir)
 	var manifest: Dictionary = built.manifest
 	for i in manifest.images.size():
@@ -138,18 +147,69 @@ func write(built: Dictionary, dir: String, run_matgen: bool) -> Dictionary:
 	out.store_string(JSON.stringify(manifest, "\t"))
 	out.close()
 	if run_matgen:
-		report["matgen"] = _run_matgen(manifest_path, dir + "/materials")
+		report["matgen"] = _run_matgen_desktop(manifest_path, dir + "/materials")
 		if report.matgen.get("code", 1) != 0:
 			report.ok = false
 			return report
-		report["pack"] = _run_tool("sk-pack", [dir])
+		report["matgen_mobile"] = _run_matgen_mobile(manifest_path, dir + "/materials-mobile")
+		if report.matgen_mobile.get("code", 1) != 0:
+			report.ok = false
+			return report
+		var pack_args: PackedStringArray = [dir]
+		if bundle_path != "":
+			pack_args.append_array(PackedStringArray([
+				"--bundle",
+				bundle_path,
+				"--profile",
+				"universal",
+				"--mobile-materials",
+				dir + "/materials-mobile",
+				"--desktop-materials",
+				dir + "/materials",
+			]))
+		report["pack"] = _run_tool("sk-pack", pack_args)
 		if report.pack.get("code", 1) != 0:
 			report.ok = false
 	return report
 
 
-func _run_matgen(manifest_path: String, out_dir: String) -> Dictionary:
-	return _run_tool("sk-matgen", [manifest_path, out_dir, "--compile", "desktop"])
+func _run_matgen_mobile(manifest_path: String, out_dir: String) -> Dictionary:
+	return _run_tool("sk-matgen", [manifest_path, out_dir, "--compile", "android"])
+
+
+func _run_matgen_desktop(manifest_path: String, out_dir: String) -> Dictionary:
+	return _run_tool("sk-matgen", [
+		manifest_path,
+		out_dir,
+		"--compile",
+		"desktop",
+		"--matc-arg",
+		"-a",
+		"--matc-arg",
+		"opengl",
+		"--matc-arg",
+		"-a",
+		"--matc-arg",
+		"vulkan",
+	])
+
+
+static func _remove_dir_recursive(path: String) -> void:
+	var dir := DirAccess.open(path)
+	if dir == null:
+		return
+	dir.list_dir_begin()
+	var name := dir.get_next()
+	while name != "":
+		if name != "." and name != "..":
+			var child := path.path_join(name)
+			if dir.current_is_dir():
+				_remove_dir_recursive(child)
+			else:
+				DirAccess.remove_absolute(child)
+		name = dir.get_next()
+	dir.list_dir_end()
+	DirAccess.remove_absolute(path)
 
 
 func _run_tool(name: String, arguments: PackedStringArray) -> Dictionary:
