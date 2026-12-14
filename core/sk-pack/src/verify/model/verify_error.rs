@@ -17,6 +17,6 @@ pub(crate) enum VerifyError {
     DescriptionMismatch,
     #[error("trigger {name} answers differently")]
     TriggerMismatch { name: String },
-    #[error("frame {tick} differs between the source and the packed manifest")]
-    FrameMismatch { tick: usize },
+    #[error("frame {tick} differs between the source and the packed manifest (motion: {motion})")]
+    FrameMismatch { tick: usize, motion: bool },
 }
