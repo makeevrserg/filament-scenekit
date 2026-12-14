@@ -135,3 +135,60 @@ pub(crate) fn scan_usage(manifest: &Value) -> Usage {
     }
     usage
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn names(set: &HashSet<String>) -> Vec<&str> {
+        let mut out: Vec<&str> = set.iter().map(String::as_str).collect();
+        out.sort_unstable();
+        out
+    }
+
+    #[test]
+    fn splits_procedural_and_mesh_materials() {
+        let usage = scan_usage(&json!({
+            "datablocks": [
+                {"uid": "a", "procedural": {"material": "gen"}},
+                {"uid": "b", "primitives": [{"material": "mesh"}]}
+            ]
+        }));
+        assert_eq!(names(&usage.generated), ["gen"]);
+        assert_eq!(names(&usage.mesh), ["mesh"]);
+    }
+
+    #[test]
+    fn lsystem_pens_are_generated() {
+        let usage = scan_usage(&json!({
+            "generators": [{"kind": "lsystem", "pens": [{"material": "pen"}]}]
+        }));
+        assert_eq!(names(&usage.generated), ["pen"]);
+        assert!(usage.flow.is_empty());
+    }
+
+    #[test]
+    fn pulsed_lsystem_uses_flow_and_inherited_pen_adds_generated() {
+        let usage = scan_usage(&json!({
+            "generators": [{
+                "kind": "lsystem",
+                "pulse": {"enabled": true},
+                "pens": [{}],
+                "render": {"material": "m"}
+            }]
+        }));
+        assert_eq!(names(&usage.flow), ["m"]);
+        assert_eq!(names(&usage.generated), ["m"]);
+    }
+
+    #[test]
+    fn cloner_sources_mark_instanced() {
+        let usage = scan_usage(&json!({
+            "datablocks": [{"uid": "d", "primitives": [{"material": "x"}]}],
+            "nodes": [{"uid": "n", "datablock": "d"}],
+            "generators": [{"cloner": {"sources": ["n"]}}]
+        }));
+        assert_eq!(names(&usage.instanced), ["x"]);
+    }
+}

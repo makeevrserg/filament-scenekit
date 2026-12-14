@@ -8,7 +8,7 @@ impl CompilePreset {
                 &["-p", "mobile", "-a", "metal", "-O", "-V", "motionVectors"]
             }
             CompilePreset::Ios => &["-p", "mobile", "-a", "metal"],
-            CompilePreset::Android => &["-p", "mobile", "-a", "opengl", "-a", "vulkan", "-S", "-1"],
+            CompilePreset::Android => &["-p", "mobile", "-a", "opengl", "-a", "vulkan", "-S"],
             CompilePreset::Validate => &[
                 "-p",
                 "mobile",

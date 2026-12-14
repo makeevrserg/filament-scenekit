@@ -1,6 +1,5 @@
 package ru.astrainteractive.scenekit.core.filament
 
-import com.google.android.filament.Box
 import com.google.android.filament.Engine
 import com.google.android.filament.EntityManager
 import com.google.android.filament.LightManager
@@ -54,34 +53,6 @@ internal class SceneMeshBuilder(
         entities.destroy(entity)
     }
 
-    private fun computeUnionBox(drawables: List<Drawable>): Box {
-        if (drawables.size == 1) return drawables.first().part.box
-        var minX = Float.POSITIVE_INFINITY
-        var minY = Float.POSITIVE_INFINITY
-        var minZ = Float.POSITIVE_INFINITY
-        var maxX = Float.NEGATIVE_INFINITY
-        var maxY = Float.NEGATIVE_INFINITY
-        var maxZ = Float.NEGATIVE_INFINITY
-        drawables.forEach { drawable ->
-            val center = drawable.part.box.center
-            val extent = drawable.part.box.halfExtent
-            minX = minOf(minX, center[0] - extent[0])
-            minY = minOf(minY, center[1] - extent[1])
-            minZ = minOf(minZ, center[2] - extent[2])
-            maxX = maxOf(maxX, center[0] + extent[0])
-            maxY = maxOf(maxY, center[1] + extent[1])
-            maxZ = maxOf(maxZ, center[2] + extent[2])
-        }
-        return Box(
-            (minX + maxX) * 0.5f,
-            (minY + maxY) * 0.5f,
-            (minZ + maxZ) * 0.5f,
-            (maxX - minX) * 0.5f,
-            (maxY - minY) * 0.5f,
-            (maxZ - minZ) * 0.5f,
-        )
-    }
-
     private fun applyDeformer(revision: Long, node: DeformedNode) {
         if (revision == node.revision) return
         node.updateRevision(revision)
@@ -130,15 +101,13 @@ internal class SceneMeshBuilder(
     fun buildRenderable(
         drawables: List<Drawable>,
         instanceCount: Int?,
-        isDeformed: Boolean = false,
     ): Int {
         val entity = entities.create()
         transforms.create(entity)
         val hasAdditive = drawables.any { item -> materials.catalog.resolveBlending(item.materialId) == "add" }
         val shadows = castsShadows && !hasAdditive
         val builder = RenderableManager.Builder(drawables.size)
-            .boundingBox(computeUnionBox(drawables))
-            .culling(instanceCount == null && !isDeformed)
+            .culling(false)
             .castShadows(shadows)
             .receiveShadows(shadows)
         drawables.forEachIndexed { index, drawable ->
@@ -205,7 +174,6 @@ internal class SceneMeshBuilder(
         val entity = buildRenderable(
             drawables = drawables,
             instanceCount = null,
-            isDeformed = isDeformed,
         )
         nodeState.setWorld(entity, index)
         meshNodes += MeshNode(index, entity)

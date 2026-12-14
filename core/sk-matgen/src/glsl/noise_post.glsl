@@ -7,7 +7,12 @@
         float om = clamp(omega, 0.0, 1.0);
         float r = om * om;
         if (r <= 0.0) return 1.0;
-        if (r >= 0.999) return float(n) * (1.0 - 0.5 * float(n - 1) * (1.0 - r));
+        if (r >= 0.999) {
+            float sum = 0.0;
+            float term = 1.0;
+            for (int i = 0; i < n; i++) { sum += term; term *= r; }
+            return sum;
+        }
         return (1.0 - pow(r, float(n))) / (1.0 - r);
     }
     float sk_noise_post(float v, float gamma, float contrast, float invert, float power, bool turbulence) {

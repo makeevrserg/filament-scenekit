@@ -56,10 +56,6 @@ fn select_motion_materials(
 
 fn resolve_scene_variants(manifest: &Value) -> SceneVariants {
     let settings = manifest.get("renderSettings");
-    let shadowing = settings
-        .and_then(|value| value.get("shadowingEnabled"))
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
     let lights_cast = manifest
         .get("lights")
         .and_then(Value::as_array)
@@ -75,30 +71,16 @@ fn resolve_scene_variants(manifest: &Value) -> SceneVariants {
                     .unwrap_or(is_directional)
             })
         });
-    let has_shadows = shadowing && lights_cast;
-    let shadow_type = settings
-        .and_then(|value| value.get("shadowType"))
-        .and_then(Value::as_str);
-    let has_vsm = has_shadows
-        && shadow_type.is_some_and(|value| value.eq_ignore_ascii_case("vsm"));
+    let has_shadows = lights_cast;
+    let has_vsm = has_shadows;
     let has_ssr = settings
         .and_then(|value| value.pointer("/screenSpaceReflections/enabled"))
-        .and_then(Value::as_bool)
-        == Some(true);
-    let has_fog = settings
-        .and_then(|value| value.pointer("/fog/enabled"))
-        .and_then(Value::as_bool)
-        == Some(true);
-    let has_taa = settings
-        .and_then(|value| value.pointer("/taa/enabled"))
         .and_then(Value::as_bool)
         == Some(true);
     SceneVariants {
         has_shadows,
         has_vsm,
         has_ssr,
-        has_fog,
-        has_taa,
     }
 }
 
