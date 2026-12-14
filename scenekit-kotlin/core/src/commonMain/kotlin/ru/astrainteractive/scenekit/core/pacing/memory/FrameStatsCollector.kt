@@ -3,7 +3,6 @@ package ru.astrainteractive.scenekit.core.pacing.memory
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import ru.astrainteractive.scenekit.core.log.api.SceneLogger
 import ru.astrainteractive.scenekit.core.pacing.api.GpuFrameMetricsProvider
 import ru.astrainteractive.scenekit.core.pacing.model.FrameStats
@@ -34,6 +33,8 @@ internal class FrameStatsCollector(
     private var windowMissed = 0
     private var windowRenderSum: Duration = Duration.ZERO
     private var windowRenderMax: Duration = Duration.ZERO
+    private var totalFramesDrawn = 0L
+    private var totalVsyncsMissed = 0L
     private var lastDrawn: Duration? = null
     private var isDebugLogs = false
 
@@ -123,6 +124,10 @@ internal class FrameStatsCollector(
         windowMissed = 0
         windowRenderSum = Duration.ZERO
         windowRenderMax = Duration.ZERO
+        totalsState.value = FrameTotals(
+            framesDrawn = totalFramesDrawn,
+            vsyncsMissed = totalVsyncsMissed,
+        )
         latest.value = snapshot
     }
 
@@ -161,12 +166,8 @@ internal class FrameStatsCollector(
         windowMissed += skipped
         windowRenderSum += renderThreadDuration
         windowRenderMax = maxOf(windowRenderMax, renderThreadDuration)
-        totalsState.update { totals ->
-            totals.copy(
-                framesDrawn = totals.framesDrawn + 1,
-                vsyncsMissed = totals.vsyncsMissed + skipped,
-            )
-        }
+        totalFramesDrawn += 1L
+        totalVsyncsMissed += skipped
         lastDrawn = frameTime
         flushWindow(frameTime, gpuMetrics)
     }

@@ -26,6 +26,7 @@ internal class SceneLook(
     viewDesc: ViewDesc?,
     environment: EnvironmentDesc?,
     castsShadows: Boolean,
+    hasRefraction: Boolean,
     private val folder: SceneFolder,
     preloadedEnvironment: Map<String, PreloadedCubemap>,
     private val options: RenderOptions,
@@ -67,13 +68,16 @@ internal class SceneLook(
     ) {
         val file = "assets/ibl/${ibl.uid}_ibl.ktx"
         val preloaded = preloadedEnvironment[file]
-        val buffer = preloaded?.buffer ?: run {
+        val fallbackBytes = if (preloaded == null) {
             if (!folder.exists(file)) {
                 logger.warn(LOG_TAG, "environment file missing: $file")
                 return
             }
-            folder.readBytes(file).toDirectByteBuffer()
+            folder.readBytes(file)
+        } else {
+            null
         }
+        val buffer = preloaded?.buffer ?: fallbackBytes?.toDirectByteBuffer() ?: return
         val harmonics = KTX1Loader.getSphericalHarmonics(buffer.duplicate())
         if (harmonics == null) {
             logger.warn(LOG_TAG, "environment $file has no spherical harmonics")
@@ -82,7 +86,7 @@ internal class SceneLook(
         val cube = if (preloaded != null) {
             stage.sceneEngine.resolveCubemap(preloaded.hash, preloaded.buffer)
         } else {
-            stage.sceneEngine.resolveCubemap(folder.readBytes(file))
+            stage.sceneEngine.resolveCubemap(fallbackBytes ?: return)
         }
         val light = IndirectLight.Builder()
             .reflections(cube)
@@ -157,6 +161,7 @@ internal class SceneLook(
         try {
             viewDesc?.let { desc -> stage.view.applyViewDesc(desc, options) }
             if (!castsShadows) stage.view.isShadowingEnabled = false
+            stage.view.setScreenSpaceRefractionEnabled(hasRefraction)
             applyToneMapping()
             environment?.let { desc -> applyEnvironment(desc, preloadedEnvironment) }
         } catch (t: Throwable) {

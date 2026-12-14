@@ -43,7 +43,7 @@ internal class SceneStage(
         created.scene = scene
         created.camera = camera
         created.isPostProcessingEnabled = true
-        created.setScreenSpaceRefractionEnabled(true)
+        created.setScreenSpaceRefractionEnabled(false)
     }
     private val settingsApplier: RenderSettingsApplier = settingsApplierFactory.invoke(
         view = view,
@@ -154,6 +154,7 @@ internal class SceneStage(
         isStale = true
         val options = Renderer.ClearOptions()
         options.clear = true
+        options.discard = true
         options.clearColor = doubleArrayOf(
             rgba[0].toDouble(),
             rgba[1].toDouble(),

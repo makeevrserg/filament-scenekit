@@ -1,5 +1,6 @@
 package ru.astrainteractive.scenekit.core.filament
 
+import com.google.android.filament.Box
 import com.google.android.filament.Engine
 import com.google.android.filament.EntityManager
 import com.google.android.filament.LightManager
@@ -14,7 +15,6 @@ import ru.astrainteractive.scenekit.core.manifest.util.isDrawClonerSources
 import ru.astrainteractive.scenekit.core.manifest.util.resolveLightScale
 import ru.astrainteractive.scenekit.core.manifest.util.skippedMaterials
 import ru.astrainteractive.scenekit.core.material.model.MeshKind
-import ru.astrainteractive.scenekit.core.util.copyToDirectBuffer
 import ru.astrainteractive.scenekit.core.util.shouldCastShadows
 import ru.astrainteractive.scenekit.core.util.sliceLittleEndianRegion
 import ru.astrainteractive.scenekit.core.util.toFilamentLightType
@@ -54,15 +54,48 @@ internal class SceneMeshBuilder(
         entities.destroy(entity)
     }
 
+    private fun computeUnionBox(drawables: List<Drawable>): Box {
+        if (drawables.size == 1) return drawables.first().part.box
+        var minX = Float.POSITIVE_INFINITY
+        var minY = Float.POSITIVE_INFINITY
+        var minZ = Float.POSITIVE_INFINITY
+        var maxX = Float.NEGATIVE_INFINITY
+        var maxY = Float.NEGATIVE_INFINITY
+        var maxZ = Float.NEGATIVE_INFINITY
+        drawables.forEach { drawable ->
+            val center = drawable.part.box.center
+            val extent = drawable.part.box.halfExtent
+            minX = minOf(minX, center[0] - extent[0])
+            minY = minOf(minY, center[1] - extent[1])
+            minZ = minOf(minZ, center[2] - extent[2])
+            maxX = maxOf(maxX, center[0] + extent[0])
+            maxY = maxOf(maxY, center[1] + extent[1])
+            maxZ = maxOf(maxZ, center[2] + extent[2])
+        }
+        return Box(
+            (minX + maxX) * 0.5f,
+            (minY + maxY) * 0.5f,
+            (minZ + maxZ) * 0.5f,
+            (maxX - minX) * 0.5f,
+            (maxY - minY) * 0.5f,
+            (maxZ - minZ) * 0.5f,
+        )
+    }
+
     private fun applyDeformer(revision: Long, node: DeformedNode) {
         if (revision == node.revision) return
         node.updateRevision(revision)
         node.parts.forEachIndexed { partIndex, part ->
             val bent = core.deformCachedPart(node.uid, partIndex.toUInt()) ?: return@forEachIndexed
             val buffer = Pointer(bent.address.toLong()).getByteBuffer(0, bent.length.toLong())
-            val positions = buffer.sliceLittleEndianRegion(bent.positions).copyToDirectBuffer()
+            val positions = buffer.sliceLittleEndianRegion(bent.positions)
             val normals = if (bent.normals.length > 0u) {
                 buffer.sliceLittleEndianRegion(bent.normals).asFloatBuffer()
+            } else {
+                null
+            }
+            val tangents = if (bent.tangents.length > 0u) {
+                buffer.sliceLittleEndianRegion(bent.tangents)
             } else {
                 null
             }
@@ -70,6 +103,7 @@ internal class SceneMeshBuilder(
                 part = part,
                 positions = positions,
                 normals = normals,
+                tangents = tangents,
             )
         }
     }
@@ -93,14 +127,18 @@ internal class SceneMeshBuilder(
         return geometryByDatablock.getOrPut(block.uid) { geometry.build(block) }
     }
 
-    fun buildRenderable(drawables: List<Drawable>, instanceCount: Int?): Int {
+    fun buildRenderable(
+        drawables: List<Drawable>,
+        instanceCount: Int?,
+        isDeformed: Boolean = false,
+    ): Int {
         val entity = entities.create()
         transforms.create(entity)
         val hasAdditive = drawables.any { item -> materials.catalog.resolveBlending(item.materialId) == "add" }
         val shadows = castsShadows && !hasAdditive
         val builder = RenderableManager.Builder(drawables.size)
-            .boundingBox(drawables.first().part.box)
-            .culling(false)
+            .boundingBox(computeUnionBox(drawables))
+            .culling(instanceCount == null && !isDeformed)
             .castShadows(shadows)
             .receiveShadows(shadows)
         drawables.forEachIndexed { index, drawable ->
@@ -124,7 +162,8 @@ internal class SceneMeshBuilder(
     ) {
         if (node.cloner_source && !options.isDrawClonerSources) return
         val block = node.datablock?.let(description.datablocks::getOrNull) ?: return
-        val built = if (index in deformedNodeIndexes) {
+        val isDeformed = index in deformedNodeIndexes
+        val built = if (isDeformed) {
             geometry.build(block)?.also { created ->
                 created.parts.forEachIndexed { partIndex, part ->
                     val data = part.data
@@ -133,6 +172,8 @@ internal class SceneMeshBuilder(
                         partIndex.toUInt(),
                         data.positions.toLittleEndianByteArray(),
                         (data.normals ?: FloatArray(0)).toLittleEndianByteArray(),
+                        (data.uvs ?: FloatArray(0)).toLittleEndianByteArray(),
+                        data.indices.toLittleEndianByteArray(),
                     )
                 }
                 deformedNodes += DeformedNode(
@@ -161,7 +202,11 @@ internal class SceneMeshBuilder(
             logger.warn(LOG_TAG, "mesh node ${node.name} has no drawable material")
             return
         }
-        val entity = buildRenderable(drawables, null)
+        val entity = buildRenderable(
+            drawables = drawables,
+            instanceCount = null,
+            isDeformed = isDeformed,
+        )
         nodeState.setWorld(entity, index)
         meshNodes += MeshNode(index, entity)
         val deformerState = deformers.firstOrNull { state -> state.node == index } ?: return
