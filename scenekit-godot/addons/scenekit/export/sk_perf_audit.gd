@@ -137,22 +137,12 @@ static func audit_scene_level(scene: SKScene, summary := {}) -> Array[Dictionary
 	return findings
 
 
-static func audit_mesh(mesh: SKMesh, scene: SKScene = null) -> Array[Dictionary]:
-	var context := _collect_scene_context(scene) if scene != null else _empty_scene_context()
-	return _audit_mesh_with_context(mesh, context, _estimate_mesh_tris(mesh), {}, {})
-
-
-static func audit_cloner(cloner: SKCloner, scene: SKScene = null) -> Array[Dictionary]:
-	var context := _collect_scene_context(scene) if scene != null else _empty_scene_context()
-	return _audit_cloner_with_stats(cloner, _compute_cloner_stats(cloner, context))
-
-
 static func audit_light(light: SKLight) -> Array[Dictionary]:
 	var findings: Array[Dictionary] = []
 	if light == null:
 		return findings
 	if light.lightType == "point" or light.lightType == "spot":
-		if light.range >= LARGE_LIGHT_RANGE or light.range <= 0.0:
+		if light.range >= LARGE_LIGHT_RANGE:
 			findings.append(_finding(SEVERITY_MED, light, "infinite_light_range", "Light '%s' (%s) has range %.1f which disables Filament froxel culling" % [light.name, light.lightType, light.range], "Set a finite falloff range covering only the illuminated area"))
 	if light.castShadows:
 		findings.append(_finding(SEVERITY_LOW, light, "shadow_casting_light", "Light '%s' casts shadows (adds shadow pass and shadowReceiver shader variants)" % light.name, "Disable castShadows unless real-time shadows are visibly required"))
@@ -345,7 +335,7 @@ static func _audit_material_on_node(owner: Node, material: SKMaterial, is_plane:
 		var plane := (owner as SKMesh).datablock as SKPlane
 		if plane.segments.x < PLANE_VERTEX_NOISE_MIN_SEGMENTS or plane.segments.y < PLANE_VERTEX_NOISE_MIN_SEGMENTS:
 			findings.append(_finding(SEVERITY_MED, owner, "coarse_plane_vertex_noise", "Plane '%s' uses vertexOctaves with coarse segments=%s" % [owner.name, str(plane.segments)], "Increase plane segments to >= 32x32 (e.g. 48x48) for smooth vertex noise interpolation"))
-	if material.materialType == "lit" and no_lights_or_ibl:
+	if material.materialType == "lit" and no_lights_or_ibl and material.link_baseColor == "" and not material.useRim and material.baseColor.r == 0.0 and material.baseColor.g == 0.0 and material.baseColor.b == 0.0:
 		findings.append(_finding(SEVERITY_MED, owner, "lit_without_lights", "Material '%s' on '%s' is 'lit' in a scene with no lights or IBL" % [label, owner.name], "Switch materialType to 'unlit' to shrink shader size and speed up GPU"))
 	var include_intrinsic := not reported_intrinsic.has(material)
 	if include_intrinsic:
@@ -427,7 +417,7 @@ static func _compute_cloner_stats(cloner: SKCloner, context: Dictionary) -> Dict
 		"avg_source_tris": avg_source_tris,
 		"total_tris": count * avg_source_tris,
 		"gpu_eligible": motion.eligible,
-		"is_static": motion.is_static,
+		"is_static": motion.is_static or (not motion.eligible and not _cloner_is_dynamic(cloner, context)),
 		"cpu_reason": motion.reason,
 		"has_overtessellated_micro_sphere": has_overtessellated_micro_sphere,
 		"max_micro_segments": max_micro_segments,
@@ -523,6 +513,39 @@ static func _check_gpu_motion(cloner: SKCloner, count: int, context: Dictionary)
 	for eff in effectors:
 		types.append(eff.type)
 	return {"eligible": false, "is_static": false, "reason": "effector chain [%s] does not match GPU motion patterns" % ", ".join(types)}
+
+
+static func _is_node_animated(node: Node, context: Dictionary) -> bool:
+	var current := node
+	while current != null:
+		if context.animated_nodes.has(current):
+			return true
+		current = current.get_parent()
+	return false
+
+
+static func _cloner_is_dynamic(cloner: SKCloner, context: Dictionary) -> bool:
+	if _is_node_animated(cloner, context):
+		return true
+	for ref in cloner.effectors:
+		if ref == null or not ref.enabled or String(ref.node) == "":
+			continue
+		var eff := cloner.get_node_or_null(ref.node) as SKEffector
+		if eff == null:
+			continue
+		if eff.type == "curl" or _is_node_animated(eff, context):
+			return true
+		for field_ref in eff.fields:
+			if field_ref == null or not field_ref.enabled or String(field_ref.node) == "":
+				continue
+			var field := eff.get_node_or_null(field_ref.node) as SKField
+			if field == null:
+				continue
+			if _is_node_animated(field, context):
+				return true
+			if field.shape_type == "random" and String(field.get("shape/drive")) == "auto":
+				return true
+	return false
 
 
 static func _first_disallowed_prop(context: Dictionary, node: Node, allow: Callable) -> String:
@@ -654,13 +677,13 @@ static func _collect_scene_context(scene: SKScene) -> Dictionary:
 			if (target is SKCloner or target is SKEffector) and graph_node.type == "property" and graph_node.target_resource == "":
 				for port in graph_node.ports:
 					var prop := String(port)
-					if prop != "" and not _is_node_transform_prop(prop):
+					if prop != "":
 						_record_animated_prop(ctx.animated_props, target, prop)
 				for port in graph_node.links.keys():
 					if String(graph_node.links[port]) == "":
 						continue
 					var prop := String(port)
-					if prop != "" and not _is_node_transform_prop(prop):
+					if prop != "":
 						_record_animated_prop(ctx.animated_props, target, prop)
 	return ctx
 
@@ -689,21 +712,6 @@ static func _record_animated_prop(animated_props: Dictionary, target: Node, prop
 	if not list.has(prop):
 		list.append(prop)
 		animated_props[target] = list
-
-
-static func _empty_scene_context() -> Dictionary:
-	return {
-		"has_scene": false,
-		"has_ibl": false,
-		"meshes": [] as Array[SKMesh],
-		"cloners": [] as Array[SKCloner],
-		"lights": [] as Array[SKLight],
-		"lsystems": [] as Array[SKLSystem],
-		"cloner_source_meshes": {},
-		"lsystem_module_datablocks": {},
-		"animated_nodes": {},
-		"animated_props": {},
-	}
 
 
 static func _collect_mesh_materials(mesh: SKMesh) -> Array[SKMaterial]:
@@ -787,7 +795,12 @@ static func _count_imported_tris(imported: SKImportedMesh) -> int:
 	if imported == null or imported.mesh == null:
 		return 0
 	var tris := 0
+	var array_mesh := imported.mesh as ArrayMesh
 	for surface in imported.mesh.get_surface_count():
+		if array_mesh != null:
+			var index_len := array_mesh.surface_get_array_index_len(surface)
+			tris += (index_len if index_len > 0 else array_mesh.surface_get_array_len(surface)) / 3
+			continue
 		var arrays := imported.mesh.surface_get_arrays(surface)
 		if arrays.size() <= Mesh.ARRAY_INDEX:
 			continue

@@ -103,8 +103,8 @@ func mark_dirty() -> void:
 	_dirty = true
 	_dirty_at = Time.get_ticks_msec()
 	last_audit = {}
-	if is_inside_tree() and Engine.is_editor_hint() and not preview_enabled:
-		update_configuration_warnings()
+	if not preview_enabled:
+		refresh_configuration_warnings.call_deferred()
 
 
 func preview_active() -> bool:
@@ -146,17 +146,14 @@ func rebuild_preview() -> bool:
 	return _preview.load_built(self, built, _scrub_clip, preview_values)
 
 
-func cached_node_warnings(node: Node) -> Variant:
-	if last_audit.is_empty() or not last_audit.has("by_node"):
-		return null
-	var by_node: Dictionary = last_audit.by_node
-	return by_node.get(node, [])
+func audit() -> Dictionary:
+	if last_audit.is_empty():
+		last_audit = SKPerfAudit.audit_scene(self)
+	return last_audit
 
 
 func _get_configuration_warnings() -> PackedStringArray:
-	if last_audit.is_empty():
-		last_audit = SKPerfAudit.audit_scene(self)
-	var by_node: Dictionary = last_audit.get("by_node", {})
+	var by_node: Dictionary = audit().get("by_node", {})
 	return SKPerfAudit.format_node_warnings(by_node.get(self, []))
 
 

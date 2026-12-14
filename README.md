@@ -185,6 +185,7 @@ A scene is a `.tscn` with one `SKScene` node (`extends Node3D`). Its inspector h
 ### Export
 
 ```sh
+/Applications/Godot.app/Contents/MacOS/Godot --headless --path <project> --import
 /Applications/Godot.app/Contents/MacOS/Godot --headless   --path <project>   --script res://addons/scenekit/export_cli.gd --   res://scenes/busy_6_1.tscn "$PWD/build/scenes/godot_busy_6.1"
 ```
 

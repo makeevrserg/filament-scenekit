@@ -95,6 +95,14 @@ func _find_scene() -> SKScene:
 	return null
 
 
+func _get_configuration_warnings() -> PackedStringArray:
+	var scene := _find_scene()
+	if scene == null:
+		return PackedStringArray()
+	var by_node: Dictionary = scene.audit().get("by_node", {})
+	return SKPerfAudit.format_node_warnings(by_node.get(self, []))
+
+
 func _changed() -> void:
 	var parent := get_parent()
 	while parent != null:
