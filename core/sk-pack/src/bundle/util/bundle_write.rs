@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 const ASSETS_DIR: &str = "assets";
 const IBL_DIR: &str = "ibl";
+const DATABLOCKS_DIR: &str = "datablocks";
 const MOBILE_MATERIALS_DIR: &str = "materials-mobile";
 const DESKTOP_MATERIALS_DIR: &str = "materials-desktop";
 const FILAMAT_SUFFIX: &str = ".filamat";
@@ -102,8 +103,8 @@ fn collect_core_group(folder: &Path) -> Result<StreamGroup, PackError> {
             &mut files,
         )?;
         collect_files_recursive(
-            &folder.join(ASSETS_DIR).join(MESHES_DIR),
-            &format!("{ASSETS_DIR}/{MESHES_DIR}"),
+            &folder.join(ASSETS_DIR).join(DATABLOCKS_DIR),
+            &format!("{ASSETS_DIR}/{DATABLOCKS_DIR}"),
             None,
             &mut files,
         )?;
@@ -136,15 +137,11 @@ fn resolve_mobile_materials_dir(folder: &Path, options: &BundleOptions) -> PathB
     if let Some(custom) = &options.mobile_materials {
         return custom.clone();
     }
-    let default_dir = folder.join(MATERIALS_DIR);
-    if default_dir.is_dir() {
-        return default_dir;
-    }
     let dedicated = folder.join(MOBILE_MATERIALS_DIR);
     if dedicated.is_dir() {
         return dedicated;
     }
-    default_dir
+    folder.join(MATERIALS_DIR)
 }
 
 fn resolve_desktop_materials_dir(folder: &Path, options: &BundleOptions) -> PathBuf {
@@ -194,18 +191,24 @@ fn collect_stream_groups(
     let has_astc = !astc_files.is_empty();
     groups.push(StreamGroup { files: astc_files });
     let include_source_textures = options.profile != BundleProfile::Mobile || !has_astc;
+    let mut texture_files = Vec::new();
+    collect_files_recursive(
+        &folder.join(PACKED_DIR).join(TEXTURES_DIR),
+        &format!("{PACKED_DIR}/{TEXTURES_DIR}"),
+        Some(KTX2_SUFFIX),
+        &mut texture_files,
+    )?;
     if include_source_textures {
-        let mut texture_files = Vec::new();
         collect_files_recursive(
             &folder.join(ASSETS_DIR).join(TEXTURES_DIR),
             &format!("{ASSETS_DIR}/{TEXTURES_DIR}"),
             None,
             &mut texture_files,
         )?;
-        groups.push(StreamGroup {
-            files: texture_files,
-        });
     }
+    groups.push(StreamGroup {
+        files: texture_files,
+    });
     groups.retain(|group| !group.files.is_empty());
     Ok(groups)
 }
@@ -356,4 +359,67 @@ pub(crate) fn format_bundle_report(report: &BundleReport) -> String {
         report.raw_bytes,
         report.bundle_bytes
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn write(root: &Path, relative: &str, bytes: &[u8]) {
+        let path = root.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+
+    fn options(output: PathBuf) -> BundleOptions {
+        BundleOptions {
+            output,
+            profile: BundleProfile::Mobile,
+            compression_level: 3,
+            mobile_materials: None,
+            desktop_materials: None,
+        }
+    }
+
+    #[test]
+    fn bundle_round_trips_and_rejects_truncation() {
+        let streams = [EncodedStream {
+            compression: BundleCompression::Raw,
+            payload: b"hello".to_vec(),
+            uncompressed_len: 5,
+        }];
+        let entries = [BundleEntry {
+            path: "a.txt".to_string(),
+            stream_index: 0,
+            offset: 0,
+            length: 5,
+        }];
+        let bytes = encode_bundle(&streams, &entries).unwrap();
+        let parsed = parse_bundle_index(&bytes).unwrap();
+        assert_eq!(parsed.entries.len(), 1);
+        assert_eq!(parsed.entries[0].path, "a.txt");
+        assert!(parse_bundle_index(&bytes[..bytes.len() / 2]).is_err());
+    }
+
+    #[test]
+    fn bundle_includes_baked_textures_and_datablocks() {
+        let root = &std::env::temp_dir().join(format!("sk-pack-bundle-{}", std::process::id()));
+        fs::remove_dir_all(root).unwrap_or_default();
+        write(root, "materials/a.filamat", b"mat");
+        write(root, "packed/textures/0.ktx2", b"ktx");
+        write(root, "assets/datablocks/uid.bin", b"mesh");
+        let output = root.join("out.skbundle");
+        write_scene_bundle(root, &options(output.clone())).unwrap();
+        let bytes = fs::read(output).unwrap();
+        let paths: Vec<String> = parse_bundle_index(&bytes)
+            .unwrap()
+            .entries
+            .into_iter()
+            .map(|entry| entry.path)
+            .collect();
+        fs::remove_dir_all(root).unwrap_or_default();
+        assert!(paths.contains(&"packed/textures/0.ktx2".to_string()));
+        assert!(paths.contains(&"assets/datablocks/uid.bin".to_string()));
+    }
 }

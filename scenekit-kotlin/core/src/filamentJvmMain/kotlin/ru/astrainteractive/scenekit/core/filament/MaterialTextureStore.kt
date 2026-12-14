@@ -137,7 +137,11 @@ internal class MaterialTextureStore(
 
     private fun readBakedLayer(sampler: SamplerSpec, textureIndex: Int): ByteBuffer? {
         val uri = bakedTextureUris.getOrNull(textureIndex)?.takeIf(String::isNotEmpty) ?: return null
-        val file = folder.readDirectOrNull(uri)?.order(ByteOrder.LITTLE_ENDIAN) ?: return null
+        val file = folder.readDirectOrNull(uri)?.order(ByteOrder.LITTLE_ENDIAN)
+        if (file == null) {
+            logger.warn(LOG_TAG, "baked image $uri does not fit ${sampler.width}x${sampler.height} RGBA8")
+            return null
+        }
         val hasSize = file.remaining() > Ktx2Header.LEVEL_LENGTH_AT
         val hasHeader = hasSize && Ktx2Header.IDENTIFIER.indices.all { at -> file.get(at) == Ktx2Header.IDENTIFIER[at] }
         val isUncompressed = hasHeader && file.getInt(Ktx2Header.SUPERCOMPRESSION_AT) == 0
