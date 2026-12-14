@@ -21,7 +21,9 @@ pub mod cli {
 
 pub(crate) mod emit {
     pub(crate) mod model {
+        pub(crate) use scene_variants::SceneVariants;
         pub(crate) use shader_mode::ShaderMode;
+        mod scene_variants;
         mod shader_mode;
     }
 
@@ -32,10 +34,12 @@ pub(crate) mod emit {
         };
         pub(crate) use motion_glsl::build_motion_library;
         pub(crate) use source_emit::emit_material_source;
+        pub(crate) use variant_filter::format_variant_filter;
         mod flow_emit;
         mod material_props;
         mod motion_glsl;
         mod source_emit;
+        mod variant_filter;
     }
 }
 

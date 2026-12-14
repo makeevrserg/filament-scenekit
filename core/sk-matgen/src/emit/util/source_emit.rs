@@ -1,6 +1,7 @@
-use crate::emit::model::ShaderMode;
+use crate::emit::model::{SceneVariants, ShaderMode};
 use crate::emit::util::{
-    build_motion_library, format_uniform_decl, resolve_blending, resolve_shading_model,
+    build_motion_library, format_uniform_decl, format_variant_filter, resolve_blending,
+    resolve_shading_model,
 };
 use crate::graph::model::Compiled;
 use serde_json::Value;
@@ -8,20 +9,17 @@ use sk_core::motion::util::UNIFORM_SLOTS;
 
 const BASE: &str = include_str!("../../glsl/base.glsl");
 const NOISE_LATTICE: &str = include_str!("../../glsl/noise_lattice.glsl");
+const NOISE_POST: &str = include_str!("../../glsl/noise_post.glsl");
 const NOISE_FBM: &str = include_str!("../../glsl/noise.glsl");
 const NOISE_OCTAVE: &str = include_str!("../../glsl/noise_octave.glsl");
 const NOISE_TURBULENCE: &str = include_str!("../../glsl/noise_turbulence.glsl");
 const BUMP: &str = include_str!("../../glsl/bump.glsl");
-const VARIANT_FILTER: &str = "[ skinning, stereo ]";
-const UNLIT_VARIANT_FILTER: &str = "[ skinning, stereo, shadowReceiver, vsm, ssr ]";
 
 fn build_mediump_lattice() -> String {
     let renamed = [NOISE_LATTICE, NOISE_OCTAVE]
         .concat()
         .replace("sk_", "skm_");
-    format!(
-        "    precision mediump float;\n    precision mediump int;\n{renamed}    precision highp float;\n    precision highp int;\n"
-    )
+    format!("    precision mediump float;\n{renamed}    precision highp float;\n")
 }
 
 fn build_header_params(compiled: &Compiled, instanced: bool, moving: bool) -> String {
@@ -76,6 +74,7 @@ fn build_material_header(
     material: &Value,
     compiled: &Compiled,
     mode: ShaderMode,
+    variants: SceneVariants,
 ) -> String {
     let model = resolve_shading_model(material);
     let blend = resolve_blending(material);
@@ -97,11 +96,7 @@ fn build_material_header(
         head.push("    postLightingBlending : multiply,".to_string());
     }
     head.push("    culling : back,".to_string());
-    let filter = if lit {
-        VARIANT_FILTER
-    } else {
-        UNLIT_VARIANT_FILTER
-    };
+    let filter = format_variant_filter(variants, lit);
     head.push(format!("    variantFilter : {filter},"));
     if material.get("doubleSided").and_then(Value::as_bool) == Some(true) {
         head.push("    doubleSided : true,".to_string());
@@ -129,8 +124,12 @@ fn build_vertex_section(compiled: &Compiled, mode: ShaderMode, lit: bool) -> Str
     let mut out = String::from("vertex {\n");
     if vertex_noise {
         out.push_str(BASE);
-        out.push_str(NOISE_LATTICE);
-        out.push_str(NOISE_FBM);
+        let needs_fbm = compiled.vtx.iter().any(|line| line.contains("sk_fbm_acc("));
+        if needs_fbm {
+            out.push_str(NOISE_LATTICE);
+            out.push_str(NOISE_POST);
+            out.push_str(NOISE_FBM);
+        }
         if compiled.vertex_octaves {
             out.push_str(&build_mediump_lattice());
         }
@@ -225,8 +224,14 @@ fn build_fragment_section(material: &Value, compiled: &Compiled, mode: ShaderMod
     let mut out = String::from("fragment {\n");
     out.push_str(BASE);
     if compiled.noise {
-        out.push_str(NOISE_LATTICE);
-        out.push_str(NOISE_FBM);
+        let needs_fbm = compiled.frag.contains("sk_fbm_acc(");
+        if needs_fbm {
+            out.push_str(NOISE_LATTICE);
+        }
+        out.push_str(NOISE_POST);
+        if needs_fbm {
+            out.push_str(NOISE_FBM);
+        }
         if compiled.vertex_octaves {
             out.push_str(NOISE_TURBULENCE);
         }
@@ -258,13 +263,14 @@ pub(crate) fn emit_material_source(
     material: &Value,
     compiled: &Compiled,
     mode: ShaderMode,
+    variants: SceneVariants,
 ) -> String {
     let lit = resolve_shading_model(material) != "unlit";
     let instanced = matches!(
         mode,
         ShaderMode::Instanced | ShaderMode::Motion | ShaderMode::MotionRandom
     );
-    let mut out = build_material_header(name, material, compiled, mode);
+    let mut out = build_material_header(name, material, compiled, mode, variants);
     if compiled.noise || instanced {
         out.push_str(&build_vertex_section(compiled, mode, lit));
     }

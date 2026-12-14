@@ -30,8 +30,7 @@
         uvec3 ic = uvec3(ivec3(fl));
         float tf = floor(t);
         float ft = t - tf;
-        uint w0 = uint(tf) % cells;
-        uint w1 = (w0 + 1u) % cells;
+        uint w0 = (tf == 0.0) ? 0u : (uint(tf) % cells);
         uint hx0 = sk_pcg(hOct + ic.x);
         uint hx1 = sk_pcg(hOct + ic.x + 1u);
         uint hxy00 = sk_pcg(hx0 + ic.y);
@@ -45,6 +44,7 @@
         if (ft == 0.0) {
             return a;
         }
+        uint w1 = (w0 + 1u) % cells;
         float b = sk_cube(hz0, hz1, w1, f, ft - 1.0, u);
         return mix(a, b, sk_fade(ft));
     }

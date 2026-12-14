@@ -1,4 +1,4 @@
-use crate::emit::model::ShaderMode;
+use crate::emit::model::{SceneVariants, ShaderMode};
 use crate::emit::util::{build_shader_name, emit_flow_source, emit_material_source};
 use crate::graph::model::Compiled;
 use crate::graph::util::compile_graph;
@@ -54,8 +54,59 @@ fn select_motion_materials(
     Ok(MotionMaterials { all, with_curl })
 }
 
+fn resolve_scene_variants(manifest: &Value) -> SceneVariants {
+    let settings = manifest.get("renderSettings");
+    let shadowing = settings
+        .and_then(|value| value.get("shadowingEnabled"))
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let lights_cast = manifest
+        .get("lights")
+        .and_then(Value::as_array)
+        .is_some_and(|lights| {
+            lights.iter().any(|light| {
+                let is_directional = !matches!(
+                    light.get("lightType").and_then(Value::as_str),
+                    None | Some("point" | "spot")
+                );
+                light
+                    .get("castShadows")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(is_directional)
+            })
+        });
+    let has_shadows = shadowing && lights_cast;
+    let shadow_type = settings
+        .and_then(|value| value.get("shadowType"))
+        .and_then(Value::as_str);
+    let has_vsm = has_shadows
+        && shadow_type.is_some_and(|value| value.eq_ignore_ascii_case("vsm"));
+    let has_ssr = settings
+        .and_then(|value| value.pointer("/screenSpaceReflections/enabled"))
+        .and_then(Value::as_bool)
+        == Some(true);
+    let has_fog = settings
+        .and_then(|value| value.pointer("/fog/enabled"))
+        .and_then(Value::as_bool)
+        == Some(true);
+    let has_taa = settings
+        .and_then(|value| value.pointer("/taa/enabled"))
+        .and_then(Value::as_bool)
+        == Some(true);
+    SceneVariants {
+        has_shadows,
+        has_vsm,
+        has_ssr,
+        has_fog,
+        has_taa,
+    }
+}
+
 fn collect_material_kinds(id: &str, usage: &Usage, motion: &[String]) -> Vec<Kind> {
-    let mut kinds = vec![Kind::Generated];
+    let mut kinds = Vec::new();
+    if usage.generated.contains(id) {
+        kinds.push(Kind::Generated);
+    }
     if usage.mesh.contains(id) {
         kinds.push(Kind::Mesh);
     }
@@ -68,6 +119,9 @@ fn collect_material_kinds(id: &str, usage: &Usage, motion: &[String]) -> Vec<Kin
     if motion.iter().any(|entry| entry == id) {
         kinds.push(Kind::Motion);
     }
+    if kinds.is_empty() {
+        kinds.push(Kind::Generated);
+    }
     kinds
 }
 
@@ -77,63 +131,55 @@ fn render_variant_source(
     compiled: &Compiled,
     kind: Kind,
     has_curl: bool,
+    variants: SceneVariants,
 ) -> String {
     let mode = match kind {
-        Kind::Flow => return emit_flow_source(name, compiled),
+        Kind::Flow => return emit_flow_source(name, compiled, variants),
         Kind::Generated => ShaderMode::Generated,
         Kind::Mesh => ShaderMode::Mesh,
         Kind::Instanced => ShaderMode::Instanced,
         Kind::Motion if has_curl => ShaderMode::Motion,
         Kind::Motion => ShaderMode::MotionRandom,
     };
-    emit_material_source(name, material, compiled, mode)
+    emit_material_source(name, material, compiled, mode, variants)
 }
 
-fn build_material_variants(
+fn register_shader_variant(
     id: &str,
-    material: &Value,
-    compiled: &Compiled,
-    kinds: Vec<Kind>,
-    has_curl: bool,
+    kind: Kind,
+    content: String,
+    source_builder: impl FnOnce(&str) -> String,
     shader_files: &mut HashMap<String, Variant>,
     shaders: &mut Vec<Shader>,
-) -> Vec<Variant> {
-    let mut variants = Vec::new();
-    for kind in kinds {
-        let content = render_variant_source("", material, compiled, kind, has_curl);
-        let variant = match shader_files.get(&content) {
-            Some(known) => Variant {
-                kind,
-                shader: known.shader.clone(),
-                key: known.key.clone(),
-            },
-            None => {
-                let file = format!("{id}{}", kind.as_suffix());
-                let shader_name = build_shader_name(&file);
-                let source = render_variant_source(&shader_name, material, compiled, kind, has_curl);
-                let key = build_shader_key(&source);
-                shaders.push(Shader {
-                    file: file.clone(),
-                    source,
-                });
-                shader_files.insert(
-                    content,
-                    Variant {
-                        kind,
-                        shader: file.clone(),
-                        key: key.clone(),
-                    },
-                );
-                Variant {
-                    kind,
-                    shader: file,
-                    key,
-                }
-            }
+) -> Variant {
+    if let Some(known) = shader_files.get(&content) {
+        return Variant {
+            kind,
+            shader: known.shader.clone(),
+            key: known.key.clone(),
         };
-        variants.push(variant);
     }
-    variants
+    let file = format!("{id}{}", kind.as_suffix());
+    let shader_name = build_shader_name(&file);
+    let source = source_builder(&shader_name);
+    let key = build_shader_key(&content);
+    shaders.push(Shader {
+        file: file.clone(),
+        source,
+    });
+    shader_files.insert(
+        content,
+        Variant {
+            kind,
+            shader: file.clone(),
+            key: key.clone(),
+        },
+    );
+    Variant {
+        kind,
+        shader: file,
+        key,
+    }
 }
 
 fn parse_manifest_value(manifest_json: &str) -> Result<Value, MaterialError> {
@@ -149,6 +195,7 @@ pub fn generate_full(manifest_json: &str, options: &Options) -> Result<Output, M
         .and_then(Value::as_array)
         .ok_or(MaterialError::MissingOverrides)?;
     let usage = scan_usage(&manifest);
+    let scene_variants = resolve_scene_variants(&manifest);
     let motion = select_motion_materials(manifest_json, &manifest)?;
     let mut out = Output {
         shaders: Vec::new(),
@@ -174,15 +221,22 @@ pub fn generate_full(manifest_json: &str, options: &Options) -> Result<Output, M
         })?;
         let kinds = collect_material_kinds(&id, &usage, &motion.all);
         let has_curl = motion.with_curl.iter().any(|entry| entry == &id);
-        let variants = build_material_variants(
-            &id,
-            material,
-            &compiled,
-            kinds,
-            has_curl,
-            &mut shader_files,
-            &mut out.shaders,
-        );
+        let render = |shader_name: &str, kind: Kind| {
+            render_variant_source(shader_name, material, &compiled, kind, has_curl, scene_variants)
+        };
+        let variants: Vec<Variant> = kinds
+            .into_iter()
+            .map(|kind| {
+                register_shader_variant(
+                    &id,
+                    kind,
+                    render("", kind),
+                    |shader_name| render(shader_name, kind),
+                    &mut shader_files,
+                    &mut out.shaders,
+                )
+            })
+            .collect();
         let params = build_params_json(&id, material, &compiled, &variants);
         out.materials.push(Material {
             id,

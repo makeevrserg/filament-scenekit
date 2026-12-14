@@ -10,8 +10,23 @@ fn select_items(value: Option<&Value>) -> Vec<&Value> {
     }
 }
 
+pub(crate) fn select_block_materials(block: &Value) -> Vec<String> {
+    let procedural = block
+        .pointer("/procedural/material")
+        .and_then(Value::as_str);
+    let primitives = select_items(block.get("primitives"))
+        .into_iter()
+        .filter_map(|primitive| primitive.get("material").and_then(Value::as_str));
+    procedural
+        .into_iter()
+        .chain(primitives)
+        .map(String::from)
+        .collect()
+}
+
 fn collect_datablock_materials(
     manifest: &Value,
+    generated: &mut HashSet<String>,
     mesh: &mut HashSet<String>,
 ) -> HashMap<String, Vec<String>> {
     let mut datablocks = HashMap::new();
@@ -21,13 +36,11 @@ fn collect_datablock_materials(
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
-        let is_procedural = datablock.get("procedural").is_some();
-        let materials: Vec<String> = select_items(datablock.get("primitives"))
-            .iter()
-            .filter_map(|primitive| primitive.get("material").and_then(Value::as_str))
-            .map(String::from)
-            .collect();
-        if !is_procedural {
+        let is_procedural = datablock.get("procedural").is_some_and(Value::is_object);
+        let materials = select_block_materials(datablock);
+        if is_procedural {
+            generated.extend(materials.iter().cloned());
+        } else {
             mesh.extend(materials.iter().cloned());
         }
         datablocks.insert(uid, materials);
@@ -69,8 +82,25 @@ fn collect_generator_usage(
     let flow_material = generator
         .pointer("/render/material")
         .and_then(Value::as_str);
-    if is_pulsed_lsystem && let Some(material) = flow_material {
-        usage.flow.insert(material.to_string());
+    if is_lsystem {
+        let mut has_inherited_pen = false;
+        for pen in select_items(generator.get("pens")) {
+            if let Some(material) = pen.get("material").and_then(Value::as_str) {
+                usage.generated.insert(material.to_string());
+            } else {
+                has_inherited_pen = true;
+            }
+        }
+        if let Some(material) = flow_material {
+            if is_pulsed_lsystem {
+                usage.flow.insert(material.to_string());
+                if has_inherited_pen {
+                    usage.generated.insert(material.to_string());
+                }
+            } else {
+                usage.generated.insert(material.to_string());
+            }
+        }
     }
     for module in select_items(generator.get("modules")) {
         let datablock = module
@@ -91,27 +121,14 @@ fn collect_generator_usage(
     }
 }
 
-pub(crate) fn select_block_materials(block: &Value) -> Vec<String> {
-    let procedural = block
-        .pointer("/procedural/material")
-        .and_then(Value::as_str);
-    let primitives = select_items(block.get("primitives"))
-        .into_iter()
-        .filter_map(|primitive| primitive.get("material").and_then(Value::as_str));
-    procedural
-        .into_iter()
-        .chain(primitives)
-        .map(String::from)
-        .collect()
-}
-
 pub(crate) fn scan_usage(manifest: &Value) -> Usage {
     let mut usage = Usage {
+        generated: HashSet::new(),
         instanced: HashSet::new(),
         mesh: HashSet::new(),
         flow: HashSet::new(),
     };
-    let datablocks = collect_datablock_materials(manifest, &mut usage.mesh);
+    let datablocks = collect_datablock_materials(manifest, &mut usage.generated, &mut usage.mesh);
     let node_datablocks = collect_node_datablocks(manifest);
     for generator in select_items(manifest.get("generators")) {
         collect_generator_usage(generator, &datablocks, &node_datablocks, &mut usage);
