@@ -28,6 +28,11 @@ func _parse_begin(object: Object) -> void:
 		play.text = "Play"
 		scene.restart_preview())
 	row.add_child(restart)
+	var cam_view := Button.new()
+	cam_view.text = "Camera"
+	cam_view.tooltip_text = "Align 3D editor viewport with active camera"
+	cam_view.pressed.connect(func(): _align_editor_camera(scene))
+	row.add_child(cam_view)
 	var export_button := Button.new()
 	export_button.text = "Export"
 	var status := Label.new()
@@ -60,12 +65,14 @@ func _parse_begin(object: Object) -> void:
 	box.add_child(budget_summary)
 	box.add_child(findings_box)
 	refresh_audit.call(scene.last_audit)
-	var triggers := HBoxContainer.new()
+	var triggers: HBoxContainer = null
 	for binding in scene.bindings:
 		if binding == null or binding.id == "":
 			continue
 		match binding.kind:
 			"trigger":
+				if triggers == null:
+					triggers = HBoxContainer.new()
 				var fire := Button.new()
 				fire.text = binding.id
 				fire.tooltip_text = "Fire trigger " + binding.id
@@ -77,7 +84,7 @@ func _parse_begin(object: Object) -> void:
 				box.add_child(_enum_row(scene, binding))
 			_:
 				box.add_child(_number_row(scene, binding))
-	if triggers.get_child_count() > 0:
+	if triggers != null:
 		var label := Label.new()
 		label.text = "Triggers"
 		box.add_child(label)
@@ -200,3 +207,22 @@ func _severity_color(severity: String) -> Color:
 			return Color(1.0, 0.8, 0.35)
 		_:
 			return Color(0.68, 0.8, 0.95)
+
+
+func _align_editor_camera(scene: SKScene) -> void:
+	var viewport := EditorInterface.get_editor_viewport_3d(0)
+	if viewport == null:
+		return
+	var editor_cam := viewport.get_camera_3d()
+	if editor_cam == null:
+		return
+	var preview := scene.preview()
+	var xf := Transform3D.IDENTITY
+	if preview != null and preview.has_scene_camera():
+		xf = scene.global_transform * preview.scene_camera_transform()
+	else:
+		var cam_node := scene.get_node_or_null(scene.active_camera) as Camera3D
+		if cam_node == null:
+			return
+		xf = cam_node.global_transform
+	editor_cam.global_transform = xf
