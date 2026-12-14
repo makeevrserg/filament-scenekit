@@ -10,6 +10,7 @@ const STEP_EASE_SECONDS := 8.0
 const MAX_CHUNKS_PER_FRAME := 32
 
 var _scene: Node3D
+var _ui_scale := 1.0
 var _run_matgen := true
 var _phase: int = _Phase.IDLE
 var _running := false
@@ -60,12 +61,13 @@ static func open(
 
 
 func _init(ui_scale := 1.0) -> void:
+	_ui_scale = maxf(ui_scale, 1.0)
 	title = "Exporting SceneKit Scene"
 	exclusive = true
 	transient = true
 	dialog_hide_on_ok = false
 	ok_button_text = "Cancel"
-	_build_ui(maxf(ui_scale, 1.0))
+	_build_ui(_ui_scale)
 	confirmed.connect(_on_cancel_or_close)
 	canceled.connect(_on_cancel_or_close)
 	close_requested.connect(_on_cancel_or_close)
@@ -97,16 +99,17 @@ func start(scene: Node3D, out_dir := "", run_matgen := true) -> void:
 		var err_warnings: PackedStringArray = _plan.get("warnings", PackedStringArray())
 		_warnings = err_warnings
 		_detail_label.text = String(_plan.get("dir", ""))
-		popup_centered()
+		_detail_label.tooltip_text = _detail_label.text
 		_finish_failed("Invalid export configuration", -1, "\n".join(err_warnings))
 		return
 
 	_total_steps = 5 if run_matgen else 2
 	_detail_label.text = "Output: %s" % String(_plan.dir)
+	_detail_label.tooltip_text = String(_plan.dir)
 	_set_progress(1, "Building scene graph...", 2.0)
 	_phase = _Phase.BUILD
 	set_process(true)
-	popup_centered()
+	popup_centered(_compact_size())
 
 
 func _process(_delta: float) -> void:
@@ -310,6 +313,7 @@ func _finish_failed(step_label: String, code: int, details: String) -> void:
 		_error_box.text = details
 		_error_box.visible = true
 	ok_button_text = "Close"
+	popup_centered(_error_size() if details != "" else _compact_size())
 	export_finished.emit(_report)
 
 
@@ -335,15 +339,22 @@ func _set_progress(step_num: int, label_text: String, percent: float) -> void:
 	_progress_bar.value = clampf(percent, 0.0, 100.0)
 
 
+func _compact_size() -> Vector2i:
+	return Vector2i(int(round(460.0 * _ui_scale)), int(round(150.0 * _ui_scale)))
+
+
+func _error_size() -> Vector2i:
+	return Vector2i(int(round(520.0 * _ui_scale)), int(round(340.0 * _ui_scale)))
+
+
 func _build_ui(scale: float) -> void:
 	var root := VBoxContainer.new()
 	root.add_theme_constant_override("separation", int(round(8.0 * scale)))
-	root.custom_minimum_size.x = 420.0 * scale
 	add_child(root)
 
 	_step_label = Label.new()
 	_step_label.text = "Preparing export..."
-	_step_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_step_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	root.add_child(_step_label)
 
 	_progress_bar = ProgressBar.new()
@@ -354,13 +365,13 @@ func _build_ui(scale: float) -> void:
 	root.add_child(_progress_bar)
 
 	_detail_label = Label.new()
-	_detail_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_detail_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_detail_label.modulate = Color(1.0, 1.0, 1.0, 0.72)
 	root.add_child(_detail_label)
 
 	_error_box = TextEdit.new()
 	_error_box.editable = false
 	_error_box.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
-	_error_box.custom_minimum_size.y = 140.0 * scale
+	_error_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_error_box.visible = false
 	root.add_child(_error_box)
