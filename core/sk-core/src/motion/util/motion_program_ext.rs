@@ -1,7 +1,7 @@
 use crate::motion::model::MotionProgram;
 
 impl MotionProgram {
-    pub(crate) fn select_curl_slot(&self) -> usize {
-        self.curl.map_or(usize::MAX, |slot| slot.slot)
+    pub(crate) fn select_curl_slot(&self) -> Option<usize> {
+        self.curl.map(|slot| slot.slot)
     }
 }

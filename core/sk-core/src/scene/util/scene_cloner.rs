@@ -134,7 +134,7 @@ fn apply_cloner_effectors(
         };
         let key = CurlSlotKey {
             node: node_index,
-            slot,
+            slot: Some(slot),
         };
         let cache = curl_paths
             .entry(key)
