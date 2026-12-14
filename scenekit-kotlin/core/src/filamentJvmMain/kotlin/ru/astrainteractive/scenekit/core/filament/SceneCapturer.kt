@@ -81,6 +81,7 @@ internal class SceneCapturer(
             view.dynamicResolutionOptions = View.DynamicResolutionOptions()
             renderer.clearOptions = stage.renderer.clearOptions
             if (!renderer.beginFrame(chain, 0L)) return false
+            stage.renderMotionPasses(renderer)
             renderer.render(view)
             renderer.readPixels(
                 0,

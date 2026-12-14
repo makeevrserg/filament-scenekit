@@ -141,9 +141,9 @@ use() {
 
 launch() {
     local lib="$1" scene_list="$2" run="$3" env line shot
-    env=$(printf '{"BENCH_SCENARIO":"%s","BENCH_SCENES":"%s","BENCH_FPS":"%s","BENCH_RUN":"%s","BENCH_WORK_SECONDS":"%s","BENCH_STILL_SECONDS":"%s","BENCH_SOAK_MINUTES":"%s","BENCH_REST_SECONDS":"%s","BENCH_HEAT_WORK_SECONDS":"%s","BENCH_FINALE_SECONDS":"%s","BENCH_PIXEL_SCALE":"%s"}' \
+    env=$(printf '{"BENCH_SCENARIO":"%s","BENCH_SCENES":"%s","BENCH_FPS":"%s","BENCH_RUN":"%s","BENCH_WORK_SECONDS":"%s","BENCH_STILL_SECONDS":"%s","BENCH_SOAK_MINUTES":"%s","BENCH_REST_SECONDS":"%s","BENCH_HEAT_WORK_SECONDS":"%s","BENCH_FINALE_SECONDS":"%s","BENCH_PIXEL_SCALE":"%s","SCENEKIT_MOTION":"%s"}' \
         "$scenario" "$scene_list" "$fps" "$run" "${WORK_SECONDS:-60}" "${STILL_SECONDS:-6}" "${SOAK_MINUTES:-20}" \
-        "$rest" "$heat_work" "$finale" "$([ "$scenario" = heat ] && echo "$scale")")
+        "$rest" "$heat_work" "$finale" "$([ "$scenario" = heat ] && echo "$scale")" "${MOTION:-}")
     echo "running $lib $scenario $scene_list run $run" >&2
     xcrun devicectl device process launch --terminate-existing --console -d "$device" -e "$env" "$bundle" 2>&1 |
         while IFS= read -r line; do

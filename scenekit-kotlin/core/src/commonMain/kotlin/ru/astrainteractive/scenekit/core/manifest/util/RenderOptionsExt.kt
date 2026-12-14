@@ -1,5 +1,6 @@
 package ru.astrainteractive.scenekit.core.manifest.util
 
+import ru.astrainteractive.scenekit.core.manifest.model.MotionMode
 import ru.astrainteractive.scenekit.core.manifest.model.RenderOptions
 
 private fun RenderOptions.hasFlag(key: String): Boolean {
@@ -27,6 +28,13 @@ internal val RenderOptions.skippedMaterials: Set<String>
 
 internal val RenderOptions.isIndirectLightDisabled: Boolean
     get() = hasFlag("noibl")
+
+internal val RenderOptions.motionMode: MotionMode
+    get() = when (overrides["motion"]) {
+        "cpu" -> MotionMode.CPU
+        "pass" -> MotionMode.PASS
+        else -> MotionMode.VERTEX
+    }
 
 internal val RenderOptions.isFogDisabled: Boolean
     get() = hasFlag("nofog")

@@ -51,6 +51,8 @@ internal class SceneStage(
         scalesInView = scalesInView,
     )
 
+    val motionPasses: MutableList<MotionPass> = ArrayList()
+
     var settings: RenderSettings = RenderSettings.DEFAULT
         private set
     var isStale: Boolean = true
@@ -143,10 +145,14 @@ internal class SceneStage(
         isStale = stale
     }
 
+    fun renderMotionPasses(target: Renderer) {
+        motionPasses.forEach { pass -> if (pass.isEnabled) target.render(pass.view) }
+    }
+
     fun beginFrame(swapChain: SwapChain, frameTime: Duration): Boolean {
         settingsApplier.apply(settings, frameStats.vsyncPeriod)
         val isAccepted = renderer.beginFrame(swapChain, frameTime.inWholeNanoseconds)
-        if (!isAccepted) frameStats.recordDropped()
+        if (isAccepted) renderMotionPasses(renderer) else frameStats.recordDropped()
         return isAccepted
     }
 

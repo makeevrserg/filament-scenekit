@@ -8,6 +8,7 @@ impl Kind {
             Kind::Instanced => ".instanced",
             Kind::Flow => ".flow",
             Kind::Motion => ".motion",
+            Kind::MotionPass => ".motionpass",
         }
     }
 
@@ -18,6 +19,7 @@ impl Kind {
             Kind::Instanced => "instanced",
             Kind::Flow => "flow",
             Kind::Motion => "motion",
+            Kind::MotionPass => "motionPass",
         }
     }
 }

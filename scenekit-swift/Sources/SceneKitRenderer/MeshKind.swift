@@ -4,4 +4,5 @@ internal enum MeshKind {
     case imported
     case instanced
     case motion
+    case motionPass
 }

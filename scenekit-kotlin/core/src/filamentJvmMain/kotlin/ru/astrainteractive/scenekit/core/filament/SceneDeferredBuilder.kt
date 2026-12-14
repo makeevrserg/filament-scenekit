@@ -5,7 +5,9 @@ import com.google.android.filament.Material
 import kotlinx.coroutines.CoroutineDispatcher
 import ru.astrainteractive.scenekit.core.folder.okio.SceneFolder
 import ru.astrainteractive.scenekit.core.log.api.SceneLogger
+import ru.astrainteractive.scenekit.core.manifest.model.MotionMode
 import ru.astrainteractive.scenekit.core.manifest.model.RenderOptions
+import ru.astrainteractive.scenekit.core.manifest.util.motionMode
 import ru.astrainteractive.scenekit.core.manifest.util.skippedMaterials
 import ru.astrainteractive.scenekit.core.material.model.MeshKind
 import ru.astrainteractive.scenekit.core.pacing.util.formatMillis
@@ -38,7 +40,8 @@ internal class SceneDeferredBuilder(
         private set
 
     private fun selectModuleKind(module: ModuleFrame): MeshKind {
-        return if (module.motion != null) MeshKind.MOTION else MeshKind.INSTANCED
+        val isVertexMotion = module.motion != null && options.motionMode == MotionMode.VERTEX
+        return if (isVertexMotion) MeshKind.MOTION else MeshKind.INSTANCED
     }
 
     private fun prepareLsystemMaterials(recipe: LSystemDesc, priority: Material.CompilerPriorityQueue) {
