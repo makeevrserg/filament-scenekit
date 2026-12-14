@@ -2,6 +2,7 @@
 extends EditorInspectorPlugin
 
 const PreviewHudScript := preload("res://addons/scenekit/preview/sk_preview_hud.gd")
+const ExportDialogScript := preload("res://addons/scenekit/editor/sk_export_dialog.gd")
 
 
 func _can_handle(object: Object) -> bool:
@@ -154,18 +155,43 @@ func _build_action_grid(
 	grid.add_child(cam_btn)
 
 	var export_btn := _make_action_button("Export", "Save")
-	export_btn.tooltip_text = "Export scene bundle"
+	export_btn.tooltip_text = "Export scene bundle asynchronously"
 	export_btn.pressed.connect(func():
 		if not is_instance_valid(scene):
 			return
-		var report := scene.export_now()
-		var ok := bool(report.ok)
-		status_label.text = "%s -> %s (%d warnings)" % ["Exported" if ok else "Export failed", String(report.dir), report.warnings.size()]
-		status_label.add_theme_color_override("font_color", _editor_color("success_color" if ok else "error_color", Color.WHITE))
-		status_label.visible = true
-		refresh_audit.call(report.get("audit", {}))
-		for warning in report.warnings:
-			push_warning("SceneKit: " + warning))
+		var host: Node = EditorInterface.get_base_control()
+		if host == null:
+			return
+		export_btn.disabled = true
+		var on_finished := func(report: Dictionary):
+			if is_instance_valid(export_btn):
+				export_btn.disabled = false
+			var cancelled := bool(report.get("cancelled", false))
+			var warn_list: PackedStringArray = report.get("warnings", PackedStringArray())
+			var audit_data: Dictionary = report.get("audit", {})
+			if not cancelled:
+				if is_instance_valid(scene) and not audit_data.is_empty():
+					scene.last_audit = audit_data
+				for warning in warn_list:
+					push_warning("SceneKit: " + warning)
+			if not is_instance_valid(status_label):
+				return
+			if cancelled:
+				status_label.text = "Export cancelled"
+				status_label.add_theme_color_override("font_color", _editor_color("warning_color", Color(1.0, 0.8, 0.35)))
+				status_label.visible = true
+				return
+			var ok := bool(report.get("ok", false))
+			var elapsed := float(report.get("elapsed_sec", 0.0))
+			if ok:
+				status_label.text = "Exported in %.1fs -> %s (%d warnings)" % [elapsed, String(report.get("dir", "")), warn_list.size()]
+			else:
+				status_label.text = "Export failed -> %s" % String(report.get("dir", ""))
+			status_label.add_theme_color_override("font_color", _editor_color("success_color" if ok else "error_color", Color.WHITE))
+			status_label.visible = true
+			if is_instance_valid(scene):
+				refresh_audit.call(audit_data)
+		ExportDialogScript.open(host, scene, "", true, scale, on_finished))
 	grid.add_child(export_btn)
 
 	var perf_btn := _make_action_button("Check Perf", "StatusWarning")
