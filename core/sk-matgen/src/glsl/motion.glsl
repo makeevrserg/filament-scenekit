@@ -1,5 +1,6 @@
     int sk_mo_perm(int i) {
-        return SK_MO_PERM[i & 255];
+        int idx = i & 255;
+        return int((SK_MO_PERM[idx >> 2] >> ((idx & 3) << 3)) & 255u);
     }
 
     highp float sk_mo_fade(highp float t) {
@@ -139,6 +140,7 @@
         highp vec4 timing = sk_mo_uniform(SK_MO_CURL_TIME);
         highp vec4 life = sk_mo_uniform(SK_MO_CURL_LIFE);
         highp vec4 follow = sk_mo_uniform(SK_MO_CURL_FOLLOW);
+        if (follow.w > 0.5) return vec3(1.0);
         highp float u = fract(timing.y + timing.z * birth.x + grid.w * timing.x);
         highp float fade = 0.0;
         highp float arc = 0.0;
@@ -175,10 +177,6 @@
         return vec3(factor);
     }
 
-    highp float sk_mo_channel(highp float weight, highp vec3 base, int slot, int octaves) {
-        return weight != 0.0 ? sk_mo_fbm(base + sk_mo_uniform(SK_MO_RANDOM_OFFSETS + slot).xyz, octaves) : 0.0;
-    }
-
     highp mat4 sk_motion_matrix(int row) {
         highp vec4 grid = sk_mo_texel(SK_MO_TEXEL_GRID, row);
         highp vec4 birth = sk_mo_texel(SK_MO_TEXEL_BIRTH, row);
@@ -196,12 +194,14 @@
             highp vec4 lane = sk_mo_uniform(SK_MO_RANDOM_BASE);
             int octaves = int(sk_mo_uniform(SK_MO_RANDOM_OCTAVES).x + 0.5);
             highp vec3 base = position * lane.w + lane.xyz;
-            highp vec3 shift = vec3(sk_mo_channel(random.x, base, 0, octaves), sk_mo_channel(random.y, base, 1, octaves), sk_mo_channel(random.z, base, 2, octaves));
-            highp vec3 spin = vec3(sk_mo_channel(turn.x, base, 3, octaves), sk_mo_channel(turn.y, base, 4, octaves), sk_mo_channel(turn.z, base, 5, octaves));
-            highp float grow = sk_mo_channel(turn.w, base, 6, octaves);
-            position = position + (random.xyz * shift) * random.w;
-            euler = euler + (turn.xyz * spin) * random.w;
-            scale = scale * max(1.0 + turn.w * grow * random.w, 0.0);
+            highp float weights[7] = float[7](random.x, random.y, random.z, turn.x, turn.y, turn.z, turn.w);
+            highp float vals[7];
+            for (int c = 0; c < 7; c++) {
+                vals[c] = weights[c] != 0.0 ? sk_mo_fbm(base + sk_mo_uniform(SK_MO_RANDOM_OFFSETS + c).xyz, octaves) : 0.0;
+            }
+            position = position + (random.xyz * vec3(vals[0], vals[1], vals[2])) * random.w;
+            euler = euler + (turn.xyz * vec3(vals[3], vals[4], vals[5])) * random.w;
+            scale = scale * max(1.0 + turn.w * vals[6] * random.w, 0.0);
         }
         highp mat3 basis = sk_mo_basis(sk_mo_qmul(sk_mo_euler(euler), rotation));
         highp mat4 clone = mat4(vec4(basis[0] * scale.x, 0.0), vec4(basis[1] * scale.y, 0.0), vec4(basis[2] * scale.z, 0.0), vec4(position, 1.0));

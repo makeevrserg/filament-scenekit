@@ -13,6 +13,7 @@ const NOISE_OCTAVE: &str = include_str!("../../glsl/noise_octave.glsl");
 const NOISE_TURBULENCE: &str = include_str!("../../glsl/noise_turbulence.glsl");
 const BUMP: &str = include_str!("../../glsl/bump.glsl");
 const VARIANT_FILTER: &str = "[ skinning, stereo ]";
+const UNLIT_VARIANT_FILTER: &str = "[ skinning, stereo, shadowReceiver, vsm, ssr ]";
 
 fn build_mediump_lattice() -> String {
     let renamed = [NOISE_LATTICE, NOISE_OCTAVE]
@@ -79,7 +80,7 @@ fn build_material_header(
     let model = resolve_shading_model(material);
     let blend = resolve_blending(material);
     let lit = model != "unlit";
-    let moving = mode == ShaderMode::Motion;
+    let moving = matches!(mode, ShaderMode::Motion | ShaderMode::MotionRandom);
     let instanced = mode == ShaderMode::Instanced || moving;
     let mut head = vec![
         format!("    name : {name},"),
@@ -96,7 +97,12 @@ fn build_material_header(
         head.push("    postLightingBlending : multiply,".to_string());
     }
     head.push("    culling : back,".to_string());
-    head.push(format!("    variantFilter : {VARIANT_FILTER},"));
+    let filter = if lit {
+        VARIANT_FILTER
+    } else {
+        UNLIT_VARIANT_FILTER
+    };
+    head.push(format!("    variantFilter : {filter},"));
     if material.get("doubleSided").and_then(Value::as_bool) == Some(true) {
         head.push("    doubleSided : true,".to_string());
     }
@@ -117,7 +123,7 @@ fn build_material_header(
 }
 
 fn build_vertex_section(compiled: &Compiled, mode: ShaderMode, lit: bool) -> String {
-    let moving = mode == ShaderMode::Motion;
+    let moving = matches!(mode, ShaderMode::Motion | ShaderMode::MotionRandom);
     let instanced = mode == ShaderMode::Instanced || moving;
     let vertex_noise = !compiled.vtx.is_empty();
     let mut out = String::from("vertex {\n");
@@ -130,7 +136,7 @@ fn build_vertex_section(compiled: &Compiled, mode: ShaderMode, lit: bool) -> Str
         }
     }
     if moving {
-        out.push_str(&build_motion_library());
+        out.push_str(&build_motion_library(mode == ShaderMode::Motion));
     }
     out.push_str("    void materialVertex(inout MaterialVertexInputs material) {\n");
     if compiled.noise {
@@ -254,7 +260,10 @@ pub(crate) fn emit_material_source(
     mode: ShaderMode,
 ) -> String {
     let lit = resolve_shading_model(material) != "unlit";
-    let instanced = matches!(mode, ShaderMode::Instanced | ShaderMode::Motion);
+    let instanced = matches!(
+        mode,
+        ShaderMode::Instanced | ShaderMode::Motion | ShaderMode::MotionRandom
+    );
     let mut out = build_material_header(name, material, compiled, mode);
     if compiled.noise || instanced {
         out.push_str(&build_vertex_section(compiled, mode, lit));

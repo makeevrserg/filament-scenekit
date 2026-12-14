@@ -2,7 +2,9 @@ use crate::emit::model::ShaderMode;
 use crate::emit::util::{build_shader_name, emit_flow_source, emit_material_source};
 use crate::graph::model::Compiled;
 use crate::graph::util::compile_graph;
-use crate::material::model::{Kind, Material, MaterialError, Options, Output, Shader, Variant};
+use crate::material::model::{
+    Kind, Material, MaterialError, MotionMaterials, Options, Output, Shader, Variant,
+};
 use crate::material::util::build_params_json;
 use crate::usage::model::Usage;
 use crate::usage::util::{scan_usage, select_block_materials};
@@ -21,12 +23,7 @@ fn build_shader_key(source: &str) -> String {
     format!("{hash:016x}")
 }
 
-fn select_motion_materials(
-    manifest_json: &str,
-    manifest: &Value,
-) -> Result<Vec<String>, MaterialError> {
-    let prepared = Prepared::from_json(manifest_json)?;
-    let datablocks = prepared.select_motion_datablocks();
+fn collect_datablock_materials(manifest: &Value, datablocks: &[String]) -> Vec<String> {
     let blocks = manifest
         .get("datablocks")
         .and_then(Value::as_array)
@@ -44,7 +41,17 @@ fn select_motion_materials(
         .collect();
     materials.sort_unstable();
     materials.dedup();
-    Ok(materials)
+    materials
+}
+
+fn select_motion_materials(
+    manifest_json: &str,
+    manifest: &Value,
+) -> Result<MotionMaterials, MaterialError> {
+    let prepared = Prepared::from_json(manifest_json)?;
+    let all = collect_datablock_materials(manifest, &prepared.select_motion_datablocks());
+    let with_curl = collect_datablock_materials(manifest, &prepared.select_motion_curl_datablocks());
+    Ok(MotionMaterials { all, with_curl })
 }
 
 fn collect_material_kinds(id: &str, usage: &Usage, motion: &[String]) -> Vec<Kind> {
@@ -64,13 +71,20 @@ fn collect_material_kinds(id: &str, usage: &Usage, motion: &[String]) -> Vec<Kin
     kinds
 }
 
-fn render_variant_source(name: &str, material: &Value, compiled: &Compiled, kind: Kind) -> String {
+fn render_variant_source(
+    name: &str,
+    material: &Value,
+    compiled: &Compiled,
+    kind: Kind,
+    has_curl: bool,
+) -> String {
     let mode = match kind {
         Kind::Flow => return emit_flow_source(name, compiled),
         Kind::Generated => ShaderMode::Generated,
         Kind::Mesh => ShaderMode::Mesh,
         Kind::Instanced => ShaderMode::Instanced,
-        Kind::Motion => ShaderMode::Motion,
+        Kind::Motion if has_curl => ShaderMode::Motion,
+        Kind::Motion => ShaderMode::MotionRandom,
     };
     emit_material_source(name, material, compiled, mode)
 }
@@ -80,12 +94,13 @@ fn build_material_variants(
     material: &Value,
     compiled: &Compiled,
     kinds: Vec<Kind>,
+    has_curl: bool,
     shader_files: &mut HashMap<String, Variant>,
     shaders: &mut Vec<Shader>,
 ) -> Vec<Variant> {
     let mut variants = Vec::new();
     for kind in kinds {
-        let content = render_variant_source("", material, compiled, kind);
+        let content = render_variant_source("", material, compiled, kind, has_curl);
         let variant = match shader_files.get(&content) {
             Some(known) => Variant {
                 kind,
@@ -95,7 +110,7 @@ fn build_material_variants(
             None => {
                 let file = format!("{id}{}", kind.as_suffix());
                 let shader_name = build_shader_name(&file);
-                let source = render_variant_source(&shader_name, material, compiled, kind);
+                let source = render_variant_source(&shader_name, material, compiled, kind, has_curl);
                 let key = build_shader_key(&source);
                 shaders.push(Shader {
                     file: file.clone(),
@@ -157,12 +172,14 @@ pub fn generate_full(manifest_json: &str, options: &Options) -> Result<Output, M
             id: id.clone(),
             source,
         })?;
-        let kinds = collect_material_kinds(&id, &usage, &motion);
+        let kinds = collect_material_kinds(&id, &usage, &motion.all);
+        let has_curl = motion.with_curl.iter().any(|entry| entry == &id);
         let variants = build_material_variants(
             &id,
             material,
             &compiled,
             kinds,
+            has_curl,
             &mut shader_files,
             &mut out.shaders,
         );
