@@ -25,17 +25,20 @@ internal class RetiringOutputQueue(
         if (isPollingRetired) return
         isPollingRetired = true
         lane.laneScope.launch {
-            while (retiring.isNotEmpty()) {
-                delay(RETIRE_POLL_INTERVAL)
-                val iterator = retiring.iterator()
-                while (iterator.hasNext()) {
-                    val item = iterator.next()
-                    if (item.fence.wait(Fence.Mode.FLUSH, 0L) == Fence.FenceStatus.TIMEOUT_EXPIRED) continue
-                    iterator.remove()
-                    item.finish(engine)
+            try {
+                while (retiring.isNotEmpty()) {
+                    delay(RETIRE_POLL_INTERVAL)
+                    val iterator = retiring.iterator()
+                    while (iterator.hasNext()) {
+                        val item = iterator.next()
+                        if (item.fence.wait(Fence.Mode.FLUSH, 0L) == Fence.FenceStatus.TIMEOUT_EXPIRED) continue
+                        iterator.remove()
+                        item.finish(engine)
+                    }
                 }
+            } finally {
+                isPollingRetired = false
             }
-            isPollingRetired = false
         }
     }
 
