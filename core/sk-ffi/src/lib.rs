@@ -1,5 +1,6 @@
-use crate::model::MeshData;
+use crate::model::{MeshData, SkError};
 use crate::util::build_mesh_data;
+use sk_core::bundle::util::decompress_zstd as decode_zstd_stream;
 use sk_core::procedural::util::{build_plane_mesh, build_sphere_mesh};
 
 uniffi::setup_scaffolding!();
@@ -60,4 +61,11 @@ pub fn plane_mesh(
 ) -> MeshData {
     let mesh = build_plane_mesh([width, depth], [segments_x, segments_y], &orientation);
     build_mesh_data(mesh, flip_v)
+}
+
+#[uniffi::export]
+pub fn decompress_zstd(compressed: Vec<u8>, expected_size: u32) -> Result<Vec<u8>, SkError> {
+    decode_zstd_stream(&compressed, expected_size as usize).map_err(|error| SkError::Bundle {
+        reason: error.to_string(),
+    })
 }

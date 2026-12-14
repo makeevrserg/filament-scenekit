@@ -168,7 +168,7 @@ internal class SceneRenderer(
     )
     private val deferredBuilder = SceneDeferredBuilder(
         engine = engine,
-        sceneName = folder.name,
+        folder = folder,
         description = description,
         materials = materials,
         geometry = geometry,
@@ -455,6 +455,7 @@ internal class SceneRenderer(
         geometry.close()
         materials.close()
         core.close()
+        folder.releaseCache()
     }
 
     fun interface Factory {

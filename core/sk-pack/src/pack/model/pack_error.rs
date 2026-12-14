@@ -2,6 +2,7 @@ use crate::astc::model::AstcError;
 use crate::mesh::model::MeshError;
 use crate::pixel::model::PixelError;
 use crate::verify::model::VerifyError;
+use sk_core::bundle::model::BundleError;
 use std::error::Error;
 use std::path::PathBuf;
 use thiserror::Error;
@@ -9,9 +10,20 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 pub(crate) enum PackError {
     #[error(transparent)]
+    Bundle(#[from] BundleError),
+    #[error(transparent)]
     Mesh(#[from] MeshError),
     #[error(transparent)]
     Verify(#[from] VerifyError),
+    #[error("zstd compress failed: {source}")]
+    Compress {
+        #[source]
+        source: Box<dyn Error + Send + Sync>,
+    },
+    #[error("bundle has no entries in {}", folder.display())]
+    EmptyBundle { folder: PathBuf },
+    #[error("materials directory missing: {}", path.display())]
+    MissingMaterialsDir { path: PathBuf },
     #[error("{}: {source}", path.display())]
     Pixel {
         path: PathBuf,
