@@ -46,10 +46,6 @@ pub(crate) fn build_worker_pool() -> WorkerPool {
     WorkerPool { workers }
 }
 
-pub(crate) fn build_serial_worker_pool() -> WorkerPool {
-    WorkerPool { workers: 1 }
-}
-
 impl WorkerPool {
     pub(crate) fn count(&self) -> usize {
         self.workers

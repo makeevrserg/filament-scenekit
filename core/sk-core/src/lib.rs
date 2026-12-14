@@ -520,7 +520,7 @@ pub(crate) mod parallel {
     }
 
     pub(crate) mod util {
-        pub(crate) use worker_pool_ext::{build_serial_worker_pool, build_worker_pool};
+        pub(crate) use worker_pool_ext::build_worker_pool;
         mod worker_pool_ext;
     }
 }

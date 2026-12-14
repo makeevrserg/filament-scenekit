@@ -7,7 +7,6 @@ use crate::math::util::{add, mul};
 use crate::motion::model::{ModuleMotion, ModuleSlot, MotionInput, MotionState};
 use crate::motion::util::{TEXEL_PATH, build_motion_uniforms};
 use crate::noise::util::compute_fbm;
-use crate::parallel::util::build_serial_worker_pool;
 use crate::scene::model::{Context, ModuleOutput};
 
 const TEXEL_FLOATS: usize = 4;
@@ -168,10 +167,9 @@ pub(crate) fn update_motion_output(
     };
     let (paths_changed, paths_slice) = match curl_params {
         Some(params) => {
-            let serial_workers = build_serial_worker_pool();
             let traced = trace_motion_paths(
                 ctx.noise,
-                &serial_workers,
+                ctx.workers,
                 params,
                 input.instances,
                 &mut caches.curl,
