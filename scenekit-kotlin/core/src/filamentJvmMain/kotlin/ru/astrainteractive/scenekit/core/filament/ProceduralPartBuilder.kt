@@ -15,6 +15,7 @@ import uniffi.sk_ffi.sphereMesh
 
 private const val MIN_SPHERE_SEGMENTS = 3
 private const val MIN_SPHERE_RINGS = 2
+private const val QUAT_BYTES = 4 * Short.SIZE_BYTES
 
 internal fun buildProceduralPart(spec: ProceduralDesc, options: RenderOptions): PreparedPart? {
     val sphere = spec.sphere
@@ -45,14 +46,18 @@ internal fun buildProceduralPart(spec: ProceduralDesc, options: RenderOptions): 
     val positions = mesh.positions.toDirectByteBuffer()
     val uvs = mesh.uvs.toDirectByteBuffer()
     val indices = mesh.indices.toDirectByteBuffer().asIntBuffer()
-    val quats = computeSurfaceOrientation(
-        count = count,
-        positions = positions.asFloatBuffer(),
-        normals = mesh.normals.toDirectByteBuffer().asFloatBuffer(),
-        uvs = uvs.asFloatBuffer(),
-        tangents = null,
-        indices = indices,
-    )
+    val quats = if (mesh.tangents.size == count * QUAT_BYTES) {
+        mesh.tangents.toDirectByteBuffer()
+    } else {
+        computeSurfaceOrientation(
+            count = count,
+            positions = positions.asFloatBuffer(),
+            normals = mesh.normals.toDirectByteBuffer().asFloatBuffer(),
+            uvs = uvs.asFloatBuffer(),
+            tangents = null,
+            indices = indices,
+        )
+    }
     val buffers = GpuBuffers(
         count = count,
         positions = positions,

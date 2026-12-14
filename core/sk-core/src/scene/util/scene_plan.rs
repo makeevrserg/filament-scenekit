@@ -113,10 +113,19 @@ fn build_cloner_plan(
     node: usize,
     cloner: &ClonerDef,
 ) -> GeneratorPlan {
-    let mut always = matches!(cloner.distribution, Distribution::Modules(_));
+    let uses_lsystem = matches!(cloner.distribution, Distribution::Modules(_));
+    let mut always = false;
     let mut effectors = Vec::new();
     let mut fields = Vec::new();
     let mut nodes = collect_ancestors(index, node);
+    if let Distribution::Modules(modules) = &cloner.distribution
+        && let Some(host_node) = manifest
+            .nodes
+            .iter()
+            .position(|entry| entry.generator.as_deref() == Some(modules.generator.as_str()))
+    {
+        nodes.extend(collect_ancestors(index, host_node));
+    }
     collect_cloner_effectors(
         manifest,
         index,
@@ -143,6 +152,7 @@ fn build_cloner_plan(
         generator: position,
         node,
         always,
+        uses_lsystem,
         effectors,
         fields,
         nodes,
@@ -245,6 +255,7 @@ fn build_generator_plans(
             generator: position,
             node,
             always: def.lsystem.pulse.is_some(),
+            uses_lsystem: false,
             effectors: Vec::new(),
             fields: Vec::new(),
             nodes: Vec::new(),
@@ -307,6 +318,33 @@ pub(crate) fn collect_ancestors(index: &Index, node: usize) -> Vec<usize> {
     out
 }
 
+fn build_topo_order(parents: &[Option<usize>]) -> Vec<usize> {
+    let count = parents.len();
+    let mut state = vec![0u8; count];
+    let mut order = Vec::with_capacity(count);
+    let mut chain = Vec::new();
+    for start in 0..count {
+        if state[start] != 0 {
+            continue;
+        }
+        chain.clear();
+        let mut current = Some(start);
+        while let Some(node) = current {
+            if state[node] != 0 {
+                break;
+            }
+            state[node] = 1;
+            chain.push(node);
+            current = parents[node];
+        }
+        for &node in chain.iter().rev() {
+            state[node] = 2;
+            order.push(node);
+        }
+    }
+    order
+}
+
 pub(crate) fn build_index(manifest: &Manifest) -> Index {
     let mut parents = vec![None; manifest.nodes.len()];
     for (node_index, node) in manifest.nodes.iter().enumerate() {
@@ -316,6 +354,7 @@ pub(crate) fn build_index(manifest: &Manifest) -> Index {
             }
         }
     }
+    let topo_order = build_topo_order(&parents);
     let nodes = manifest
         .nodes
         .iter()
@@ -339,6 +378,7 @@ pub(crate) fn build_index(manifest: &Manifest) -> Index {
         effectors,
         fields,
         parents,
+        topo_order,
     }
 }
 

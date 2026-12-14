@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 pub struct Session {
     pub(crate) prepared: Arc<Prepared>,
-    pub(crate) initial: Scene,
+    pub(crate) initial: Option<Scene>,
     pub(crate) scene: Scene,
     pub(crate) publisher: Publisher,
     pub(crate) is_pristine: bool,

@@ -3,19 +3,33 @@ use crate::lsystem::model::{CrossFrame, Drawing, Geometry, Group, Pen, Recipe, S
 use crate::lsystem::util::{apply_pen_v, sample_path, trim_samples};
 use crate::manifest::model::Curve;
 use crate::math::model::Vec3;
-use crate::math::util::{add, build_quat_from_to, cross, mul, normalize, sub};
+use crate::math::util::{
+    add, build_quat_from_to, cross, mul, normalize, pack_orthonormal_frame,
+    pack_orthonormal_frame_signed, resolve_ortho_tangent, sub,
+};
 use std::f32::consts::TAU;
 use std::ops::Add as _;
+
+const EMPTY_BOUNDS: [f32; 6] = [
+    f32::MAX,
+    f32::MAX,
+    f32::MAX,
+    f32::MIN,
+    f32::MIN,
+    f32::MIN,
+];
 
 pub(crate) fn build_empty_geometry() -> Geometry {
     Geometry {
         lines: false,
         positions: Vec::new(),
         normals: Vec::new(),
+        tangents: Vec::new(),
         uvs: Vec::new(),
         flow: Vec::new(),
         indices: Vec::new(),
         groups: Vec::new(),
+        bounds: EMPTY_BOUNDS,
     }
 }
 
@@ -31,26 +45,34 @@ pub(crate) fn build_empty_scratch() -> Scratch {
 fn clear_geometry(geometry: &mut Geometry) {
     geometry.positions.clear();
     geometry.normals.clear();
+    geometry.tangents.clear();
     geometry.uvs.clear();
     geometry.flow.clear();
     geometry.indices.clear();
     geometry.groups.clear();
+    geometry.bounds = EMPTY_BOUNDS;
 }
 
 fn push_vertex(
     geometry: &mut Geometry,
     position: Vec3,
     normal: Vec3,
+    packed_tangent: [i16; 4],
     uv: [f32; 2],
     sample: &Sample,
 ) -> u32 {
     let index = (geometry.positions.len() / 3) as u32;
     geometry.positions.extend(position);
     geometry.normals.extend(normal);
+    geometry.tangents.extend(packed_tangent);
     geometry.uvs.extend(uv);
     geometry
         .flow
         .extend([sample.distance, sample.route[0], sample.route[1], 0.0]);
+    for (axis, &coord) in position.iter().enumerate() {
+        geometry.bounds[axis] = geometry.bounds[axis].min(coord);
+        geometry.bounds[axis + 3] = geometry.bounds[axis + 3].max(coord);
+    }
     index
 }
 
@@ -145,10 +167,12 @@ fn emit_tube_caps(
         let frame = scratch.frames[index];
         let axis = scratch.axes[index];
         let normal = if is_end { axis } else { mul(axis, -1.0) };
+        let packed_tangent = pack_orthonormal_frame(frame.up, normal);
         let center = push_vertex(
             out,
             samples[index].position,
             normal,
+            packed_tangent,
             [0.5, 0.5],
             &samples[index],
         );
@@ -159,6 +183,7 @@ fn emit_tube_caps(
                 out,
                 add(samples[index].position, mul(dir, radii[index])),
                 normal,
+                packed_tangent,
                 uv,
                 &samples[index],
             );
@@ -201,10 +226,12 @@ fn emit_tube(recipe: &Recipe, reach: f32, scratch: &mut Scratch, out: &mut Geome
         radii.push(radius);
         for seg in 0..radial as usize {
             let dir = add(mul(frame.up, -cosines[seg]), mul(frame.left, sines[seg]));
+            let tangent = add(mul(frame.up, sines[seg]), mul(frame.left, cosines[seg]));
             push_vertex(
                 out,
                 add(sample.position, mul(dir, radius)),
                 dir,
+                pack_orthonormal_frame(tangent, dir),
                 [seg as f32 / radial as f32, sample.v],
                 sample,
             );
@@ -267,22 +294,33 @@ fn emit_ribbon(recipe: &Recipe, pen: &Pen, scratch: &mut Scratch, out: &mut Geom
     let stride = 2 * columns;
     fill_ribbon_grid(recipe, pen, columns, scratch);
     let grid = &scratch.face_normals;
+    let mut row_normals = Vec::with_capacity(columns);
+    let mut row_tangents = Vec::with_capacity(columns);
     for row in 0..rows {
         let v = scratch.samples[row].v;
         let fallback = scratch.frames[row].up;
+        row_normals.clear();
+        row_tangents.clear();
+        for col in 0..columns {
+            let left_pos = grid[row * columns + col.saturating_sub(1)];
+            let right_pos = grid[row * columns + col.add(1).min(columns - 1)];
+            let prev_pos = grid[row.saturating_sub(1) * columns + col];
+            let next_pos = grid[row.add(1).min(rows - 1) * columns + col];
+            let du = sub(right_pos, left_pos);
+            let normal = normalize(cross(du, sub(next_pos, prev_pos))).unwrap_or(fallback);
+            row_normals.push(normal);
+            row_tangents.push(resolve_ortho_tangent(du, normal));
+        }
         for side in 0..2 {
+            let sign = if side == 0 { 1.0 } else { -1.0 };
             for col in 0..columns {
-                let left_pos = grid[row * columns + col.saturating_sub(1)];
-                let right_pos = grid[row * columns + col.add(1).min(columns - 1)];
-                let prev_pos = grid[row.saturating_sub(1) * columns + col];
-                let next_pos = grid[row.add(1).min(rows - 1) * columns + col];
-                let normal = normalize(cross(sub(right_pos, left_pos), sub(next_pos, prev_pos)))
-                    .unwrap_or(fallback);
+                let normal = row_normals[col];
                 let oriented = if side == 0 { normal } else { mul(normal, -1.0) };
                 push_vertex(
                     out,
                     grid[row * columns + col],
                     oriented,
+                    pack_orthonormal_frame_signed(row_tangents[col], oriented, sign),
                     [col as f32 / (columns - 1) as f32, v],
                     &scratch.samples[row],
                 );

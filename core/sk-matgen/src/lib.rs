@@ -104,6 +104,7 @@ pub mod material {
         pub use kind::Kind;
         pub use material::Material;
         pub use material_error::MaterialError;
+        pub(crate) use motion_materials::MotionMaterials;
         pub use options::Options;
         pub use output::Output;
         pub use shader::Shader;
@@ -111,6 +112,7 @@ pub mod material {
         mod kind;
         mod material;
         mod material_error;
+        mod motion_materials;
         mod options;
         mod output;
         mod shader;

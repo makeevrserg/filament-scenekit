@@ -438,10 +438,14 @@ pub mod math {
         mod vec3;
     }
 
-    pub(crate) mod util {
+    pub mod util {
         pub(crate) use mat4_build::build_mat4_from_trs;
         pub(crate) use quat_build::{
             build_quat_from_axis_angle, build_quat_from_euler_xyz_degrees, build_quat_from_to,
+        };
+        pub use tangent_frame::{
+            compute_mesh_quats, pack_orthonormal_frame, pack_orthonormal_frame_signed,
+            resolve_ortho_tangent,
         };
         pub(crate) use vec3_ops::{
             add, compute_length, cross, dot, lerp, mul, mul_each, normalize, smoothstep, sub,
@@ -450,6 +454,7 @@ pub mod math {
         mod mat4_ext;
         mod quat_build;
         mod quat_ext;
+        mod tangent_frame;
         mod vec3_ops;
     }
 }

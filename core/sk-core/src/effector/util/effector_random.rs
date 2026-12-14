@@ -6,8 +6,10 @@ use crate::math::util::{add, mul};
 use crate::noise::api::Noise;
 use crate::noise::util::compute_fbm;
 use crate::scene::model::{Context, Instance};
+use rayon::iter::{IndexedParallelIterator as _, ParallelIterator as _};
+use rayon::slice::{ParallelSlice as _, ParallelSliceMut as _};
 
-const PARALLEL_NOISE_EVALUATIONS: usize = 10_000;
+const PARALLEL_NOISE_EVALUATIONS: usize = 4_096;
 const CHUNKS_PER_WORKER: usize = 4;
 const EVOLUTION_RADIUS: f32 = 0.5;
 const LANE_OFFSET: Vec3 = [61.0, 43.0, 97.0];
@@ -141,18 +143,27 @@ impl<'a> RandomPass<'a> {
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal effector pass avoids bundling transient mutable slices"
+)]
 pub(crate) fn apply_random_effector(
     ctx: &Context,
     random: &Random,
     instances: &mut [Instance],
     weights: &[f32],
+    is_unit_weights: bool,
     cached_key: &mut Option<[u32; 4]>,
     samples: &mut Vec<Option<CachedRandomSample>>,
     lane: usize,
 ) {
+    if random.plain.strength == 0.0 || instances.is_empty() {
+        return;
+    }
     let mask = build_channel_mask(&random.plain);
     let key = build_random_key(&random.noise, mask);
-    if *cached_key != Some(key) || samples.len() != instances.len() {
+    let is_cache_reset = *cached_key != Some(key) || samples.len() != instances.len();
+    if is_cache_reset {
         samples.clear();
         samples.resize(instances.len(), None);
         *cached_key = Some(key);
@@ -162,7 +173,11 @@ pub(crate) fn apply_random_effector(
         mask,
         frame: compute_random_frame(random, lane),
     };
-    let misses = pass.count_misses(instances, weights, samples);
+    let misses = if is_cache_reset && is_unit_weights {
+        instances.len()
+    } else {
+        pass.count_misses(instances, weights, samples)
+    };
     let evaluations = misses * mask.count_ones() as usize * random.noise.octaves.max(1) as usize;
     let workers = ctx.workers.count();
     if workers < 2 || evaluations < PARALLEL_NOISE_EVALUATIONS {
@@ -170,12 +185,13 @@ pub(crate) fn apply_random_effector(
         return;
     }
     let size = instances.len().div_ceil(workers * CHUNKS_PER_WORKER).max(1);
-    let chunks = instances
-        .chunks_mut(size)
-        .zip(weights.chunks(size))
-        .zip(samples.chunks_mut(size));
-    ctx.workers
-        .drain(chunks, |((chunk, chunk_weights), chunk_samples)| {
-            pass.apply(ctx.noise, chunk, chunk_weights, chunk_samples)
-        });
+    ctx.workers.run(|| {
+        instances
+            .par_chunks_mut(size)
+            .zip(weights.par_chunks(size))
+            .zip(samples.par_chunks_mut(size))
+            .for_each(|((chunk, chunk_weights), chunk_samples)| {
+                pass.apply(ctx.noise, chunk, chunk_weights, chunk_samples)
+            });
+    });
 }

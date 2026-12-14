@@ -9,5 +9,8 @@ public fun SceneKitScene.pause() {
 }
 
 public fun SceneKitScene.fire(name: String) {
-    driver.executor.runOnLaneAfterLoad(driver.loading) { driver.target.renderer?.fire(name) }
+    driver.executor.runOnLaneAfterLoad(driver.loading) {
+        driver.target.renderer?.fire(name)
+        driver.markDirty()
+    }
 }

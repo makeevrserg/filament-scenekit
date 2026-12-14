@@ -1,5 +1,6 @@
 package ru.astrainteractive.scenekit.core.di
 
+import kotlinx.coroutines.Dispatchers
 import ru.astrainteractive.scenekit.core.filament.LaneThread
 import ru.astrainteractive.scenekit.core.filament.RenderLane
 import ru.astrainteractive.scenekit.core.filament.RenderSettingsApplier
@@ -30,6 +31,7 @@ public class SceneKitModule(
     private val resolvedConfig: SceneRuntimeConfig = config ?: buildDefaultSceneRuntimeConfig()
     private val resolvedLogger: SceneLogger = logger ?: PlatformSceneLogger()
     private val lane = RenderLane(LaneThread(RENDER_THREAD_NAME))
+    private val loadDispatcher = Dispatchers.IO.limitedParallelism(LOAD_PARALLELISM)
     private val imageDecoder = PlatformImageDecoder()
     private val settingsApplierFactory = RenderSettingsApplier.Factory(::RenderSettingsApplier)
     private val engineFactory = SceneEngine.Factory { SceneEngine(resolvedConfig) }
@@ -37,6 +39,7 @@ public class SceneKitModule(
         SceneCapturer(
             stage = stage,
             lane = lane,
+            copyDispatcher = loadDispatcher,
             logger = resolvedLogger,
         )
     }
@@ -45,6 +48,9 @@ public class SceneKitModule(
             folder = folder,
             loadJob = loadJob,
             timing = timing,
+            loadDispatcher = loadDispatcher,
+            options = RenderOptions.EMPTY,
+            logger = resolvedLogger,
         )
         try {
             SceneRenderer(
@@ -53,6 +59,7 @@ public class SceneKitModule(
                 loadedCore = loadedCore,
                 decoder = imageDecoder,
                 compileScope = lane.laneScope,
+                loadDispatcher = loadDispatcher,
                 timing = timing,
                 options = RenderOptions.EMPTY,
                 logger = resolvedLogger,
@@ -103,5 +110,6 @@ public class SceneKitModule(
 
     private companion object {
         const val RENDER_THREAD_NAME = "scenekit-render"
+        const val LOAD_PARALLELISM = 2
     }
 }

@@ -134,7 +134,7 @@ fn apply_cloner_effectors(
         };
         let key = CurlSlotKey {
             node: node_index,
-            slot,
+            slot: Some(slot),
         };
         let cache = curl_paths
             .entry(key)
@@ -149,13 +149,16 @@ fn write_cloner_transforms(
     slots: &[Vec<ModuleSlot>],
     output: &mut GeneratorOutput,
 ) {
+    let estimate = instances.len() / output.modules.len().max(1);
+    for module in &mut output.modules {
+        module.transforms.reserve(estimate);
+    }
     for (instance, &slot) in instances.iter().zip(selection.iter()) {
         let rotation = build_quat_from_euler_xyz_degrees(instance.euler) * instance.rotation;
         let clone = build_mat4_from_trs(instance.position, rotation, instance.scale);
         for slot_entry in slots.get(slot).into_iter().flatten() {
-            output.modules[slot_entry.module]
-                .transforms
-                .push((clone * slot_entry.orientation).0);
+            let transform = (clone * slot_entry.orientation).0;
+            output.modules[slot_entry.module].transforms.push(transform);
         }
     }
 }

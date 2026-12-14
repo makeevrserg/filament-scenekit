@@ -69,11 +69,23 @@ public class SceneKitScene internal constructor(
         driver.executor.runOnLaneAfterLoad(driver.loading) {
             driver.target.renderer?.restart()
             driver.resetClock()
+            driver.markDirty()
         }
     }
 
     public fun setBinding(name: String, value: BindingValue) {
-        driver.executor.runOnLaneAfterLoad(driver.loading) { driver.target.renderer?.setBinding(name, value) }
+        driver.executor.runOnLaneAfterLoad(driver.loading) {
+            driver.target.renderer?.setBinding(name, value)
+            driver.markDirty()
+        }
+    }
+
+    public fun setBindings(bindings: Map<String, BindingValue>) {
+        if (bindings.isEmpty()) return
+        driver.executor.runOnLaneAfterLoad(driver.loading) {
+            driver.target.renderer?.setBindings(bindings)
+            driver.markDirty()
+        }
     }
 
     public fun setDisplayRefreshRate(refreshRateHz: Float) {

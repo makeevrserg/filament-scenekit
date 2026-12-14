@@ -26,7 +26,14 @@ internal class FrameStatsCollector(
     private val totalsState = MutableStateFlow(FrameTotals(framesDrawn = 0L, vsyncsMissed = 0L))
     private val intervalsNanos = LongArray(capacity)
     private val sortedNanos = LongArray(capacity)
-    private var windowState = WindowState.EMPTY
+    private var windowStartedAt: Duration? = null
+    private var windowSampleCount = 0
+    private var windowDrawn = 0
+    private var windowDropped = 0
+    private var windowCapped = 0
+    private var windowMissed = 0
+    private var windowRenderSum: Duration = Duration.ZERO
+    private var windowRenderMax: Duration = Duration.ZERO
     private var lastDrawn: Duration? = null
     private var isDebugLogs = false
 
@@ -51,12 +58,12 @@ internal class FrameStatsCollector(
     }
 
     fun recordDropped() {
-        windowState = windowState.copy(dropped = windowState.dropped + 1)
+        windowDropped += 1
     }
 
     fun recordCapped(frames: Int) {
         if (frames == 0) return
-        windowState = windowState.copy(capped = windowState.capped + frames)
+        windowCapped += frames
     }
 
     fun resetLastDrawn() {
@@ -64,45 +71,58 @@ internal class FrameStatsCollector(
     }
 
     fun flushWindow(frameTime: Duration, gpuMetrics: GpuFrameMetricsProvider) {
-        val current = windowState
-        val startedAt = current.startedAt ?: frameTime.also { started ->
-            windowState = current.copy(startedAt = started)
+        val startedAt = windowStartedAt ?: frameTime.also { started ->
+            windowStartedAt = started
         }
         val elapsed = frameTime - startedAt
         if (elapsed < window) return
+        val sampleCount = windowSampleCount
+        val drawn = windowDrawn
+        val dropped = windowDropped
+        val capped = windowCapped
+        val missed = windowMissed
+        val renderSum = windowRenderSum
+        val renderMax = windowRenderMax
         intervalsNanos.copyInto(
             destination = sortedNanos,
             destinationOffset = 0,
             startIndex = 0,
-            endIndex = current.sampleCount,
+            endIndex = sampleCount,
         )
-        sortedNanos.sort(0, current.sampleCount)
+        sortedNanos.sort(0, sampleCount)
         val elapsedSeconds = elapsed.toDouble(DurationUnit.SECONDS).toFloat()
-        val averageFps = if (elapsedSeconds > 0f) current.drawn / elapsedSeconds else 0f
-        val renderAverage = if (current.drawn == 0) Duration.ZERO else current.renderSum / current.drawn
+        val averageFps = if (elapsedSeconds > 0f) drawn / elapsedSeconds else 0f
+        val renderAverage = if (drawn == 0) Duration.ZERO else renderSum / drawn
         val snapshot = FrameStats(
             window = elapsed,
-            framesRendered = current.drawn,
-            framesDropped = current.dropped,
-            framesCapped = current.capped,
-            missedVsyncs = current.missed,
+            framesRendered = drawn,
+            framesDropped = dropped,
+            framesCapped = capped,
+            missedVsyncs = missed,
             averageFps = averageFps,
-            frameTimeP50 = computePercentile(0.5f, current.sampleCount),
-            frameTimeP95 = computePercentile(0.95f, current.sampleCount),
-            frameTimeMax = computePercentile(1f, current.sampleCount),
+            frameTimeP50 = computePercentile(0.5f, sampleCount),
+            frameTimeP95 = computePercentile(0.95f, sampleCount),
+            frameTimeMax = computePercentile(1f, sampleCount),
             renderThreadAverage = renderAverage,
-            renderThreadMax = current.renderMax,
+            renderThreadMax = renderMax,
             resolutionScale = gpuMetrics.readResolutionScale(),
             gpuFrameDuration = gpuMetrics.readGpuFrameDuration(),
         )
         if (isDebugLogs) {
-            val message = "fps=${snapshot.averageFps} rendered=${current.drawn} capped=${current.capped} " +
-                "missed=${current.missed} dropped=${current.dropped} " +
+            val message = "fps=${snapshot.averageFps} rendered=$drawn capped=$capped " +
+                "missed=$missed dropped=$dropped " +
                 "p50=${snapshot.frameTimeP50.formatMillis()}ms p95=${snapshot.frameTimeP95.formatMillis()}ms " +
                 "max=${snapshot.frameTimeMax.formatMillis()}ms vsync=${vsyncPeriod.inWholeMicroseconds}us"
             logger.info(LOG_TAG, message)
         }
-        windowState = WindowState.EMPTY.copy(startedAt = frameTime)
+        windowStartedAt = frameTime
+        windowSampleCount = 0
+        windowDrawn = 0
+        windowDropped = 0
+        windowCapped = 0
+        windowMissed = 0
+        windowRenderSum = Duration.ZERO
+        windowRenderMax = Duration.ZERO
         latest.value = snapshot
     }
 
@@ -125,24 +145,22 @@ internal class FrameStatsCollector(
             val vsyncsPerFrame = ceil(1.0 / targetFps / vsyncSeconds - VSYNC_ROUNDING).toInt()
             activeVsync * max(1, vsyncsPerFrame)
         }
-        val current = windowState
         val previousDrawn = lastDrawn
-        val canRecordSample = previousDrawn != null && current.sampleCount < capacity
+        val canRecordSample = previousDrawn != null && windowSampleCount < capacity
         val skipped = if (previousDrawn != null) {
             val interval = frameTime - previousDrawn
-            if (canRecordSample) intervalsNanos[current.sampleCount] = interval.inWholeNanoseconds
+            if (canRecordSample) {
+                intervalsNanos[windowSampleCount] = interval.inWholeNanoseconds
+                windowSampleCount += 1
+            }
             if (interval * 2 > expected * 3) interval.div(expected).roundToInt() - 1 else 0
         } else {
             0
         }
-        val nextSampleCount = if (canRecordSample) current.sampleCount + 1 else current.sampleCount
-        windowState = current.copy(
-            sampleCount = nextSampleCount,
-            drawn = current.drawn + 1,
-            missed = current.missed + skipped,
-            renderSum = current.renderSum + renderThreadDuration,
-            renderMax = maxOf(current.renderMax, renderThreadDuration),
-        )
+        windowDrawn += 1
+        windowMissed += skipped
+        windowRenderSum += renderThreadDuration
+        windowRenderMax = maxOf(windowRenderMax, renderThreadDuration)
         totalsState.update { totals ->
             totals.copy(
                 framesDrawn = totals.framesDrawn + 1,
@@ -151,30 +169,6 @@ internal class FrameStatsCollector(
         }
         lastDrawn = frameTime
         flushWindow(frameTime, gpuMetrics)
-    }
-
-    private data class WindowState(
-        val startedAt: Duration?,
-        val sampleCount: Int,
-        val drawn: Int,
-        val dropped: Int,
-        val capped: Int,
-        val missed: Int,
-        val renderSum: Duration,
-        val renderMax: Duration,
-    ) {
-        companion object {
-            val EMPTY = WindowState(
-                startedAt = null,
-                sampleCount = 0,
-                drawn = 0,
-                dropped = 0,
-                capped = 0,
-                missed = 0,
-                renderSum = Duration.ZERO,
-                renderMax = Duration.ZERO,
-            )
-        }
     }
 
     private companion object {

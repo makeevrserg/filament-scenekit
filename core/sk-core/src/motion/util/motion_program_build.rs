@@ -16,6 +16,7 @@ const ANIMATED_CURL_PARAMS: [&str; 8] = [
 ];
 const GRID_SIZE_PREFIX: &str = "cloner/distribution/size";
 const PARAMS_PREFIX: &str = "params/";
+const RANDOM_MOTION_MIN_CLONES: usize = 256;
 
 fn is_animation_allowed(
     channels: &Channels,
@@ -79,6 +80,25 @@ fn resolve_effector_slots(
     slots
 }
 
+fn is_static_scale_random(effector: &Effector, channels: &Channels) -> bool {
+    let EffectorParams::Random(random) = &effector.params else {
+        return false;
+    };
+    let is_scale_only = random.plain.position == [0.0; 3] && random.plain.rotation == [0.0; 3];
+    is_scale_only && is_effector_static(effector, channels, |_| false)
+}
+
+fn is_curl_slot(manifest: &Manifest, slot: EffectorSlot) -> bool {
+    matches!(manifest.effectors[slot.effector].params, EffectorParams::Curl(_))
+}
+
+fn is_random_slot(manifest: &Manifest, slot: EffectorSlot) -> bool {
+    matches!(
+        manifest.effectors[slot.effector].params,
+        EffectorParams::Random(_)
+    )
+}
+
 fn find_motion_effectors(manifest: &Manifest, steps: &[EffectorSlot]) -> Option<MotionEffectors> {
     let is_first_attract = steps.first().is_some_and(|first| {
         matches!(
@@ -86,25 +106,27 @@ fn find_motion_effectors(manifest: &Manifest, steps: &[EffectorSlot]) -> Option<
             EffectorParams::Attract(_)
         )
     });
-    let attract = if is_first_attract {
-        steps.first().copied()
-    } else {
-        None
-    };
+    let attract = is_first_attract.then(|| steps[0]);
     let rest = if is_first_attract { &steps[1..] } else { steps };
-    match rest {
-        [curl] => Some(MotionEffectors {
-            attract,
-            curl: *curl,
-            random: None,
-        }),
-        [curl, random] => Some(MotionEffectors {
-            attract,
-            curl: *curl,
-            random: Some(*random),
-        }),
-        _ => None,
-    }
+    let (curl, pre_random, random) = match rest {
+        [first] if is_curl_slot(manifest, *first) => (Some(*first), None, None),
+        [first, second] if is_curl_slot(manifest, *first) && is_random_slot(manifest, *second) => {
+            (Some(*first), None, Some(*second))
+        }
+        [first] if is_random_slot(manifest, *first) => (None, None, Some(*first)),
+        [first, second]
+            if is_random_slot(manifest, *first) && is_random_slot(manifest, *second) =>
+        {
+            (None, Some(*first), Some(*second))
+        }
+        _ => return None,
+    };
+    Some(MotionEffectors {
+        attract,
+        curl,
+        pre_random,
+        random,
+    })
 }
 
 fn collect_source_datablocks(
@@ -136,6 +158,38 @@ fn collect_source_datablocks(
     datablocks
 }
 
+fn resolve_path_points(
+    manifest: &Manifest,
+    channels: &Channels,
+    generator_target: &str,
+    count: usize,
+    effectors: MotionEffectors,
+) -> Option<usize> {
+    if let Some(curl_slot) = effectors.curl {
+        let curl_effector = &manifest.effectors[curl_slot.effector];
+        let EffectorParams::Curl(curl_params) = &curl_effector.params else {
+            return None;
+        };
+        let is_curl_static = is_effector_static(curl_effector, channels, |path| {
+            ANIMATED_CURL_PARAMS.contains(&path)
+        });
+        return is_curl_static.then(|| compute_path_points(curl_params));
+    }
+    if count < RANDOM_MOTION_MIN_CLONES {
+        return None;
+    }
+    if let Some(pre_slot) = effectors.pre_random {
+        let is_pre_static =
+            is_static_scale_random(&manifest.effectors[pre_slot.effector], channels);
+        let is_grid_static = effectors.attract.is_none()
+            && is_animation_allowed(channels, generator_target, |_| false);
+        if !(is_pre_static && is_grid_static) {
+            return None;
+        }
+    }
+    Some(0)
+}
+
 pub(crate) fn find_motion_program(
     manifest: &Manifest,
     index: &Index,
@@ -159,27 +213,22 @@ pub(crate) fn find_motion_program(
     }
     let steps = resolve_effector_slots(manifest, index, cloner);
     let effectors = find_motion_effectors(manifest, &steps)?;
-    let curl_effector = &manifest.effectors[effectors.curl.effector];
-    let EffectorParams::Curl(curl_params) = &curl_effector.params else {
-        return None;
-    };
-    let is_curl_static = is_effector_static(curl_effector, channels, |path| {
-        ANIMATED_CURL_PARAMS.contains(&path)
-    });
+    let path_points = resolve_path_points(manifest, channels, &generator_target, count, effectors)?;
     let is_attract_static = effectors
         .attract
         .is_none_or(|slot| is_attract_supported(&manifest.effectors[slot.effector], channels));
     let is_random_static = effectors
         .random
         .is_none_or(|slot| is_random_supported(&manifest.effectors[slot.effector], channels));
-    if !(is_curl_static && is_attract_static && is_random_static) {
+    if !(is_attract_static && is_random_static) {
         return None;
     }
     Some(MotionProgram {
         attract: effectors.attract.map(|slot| slot.effector),
         curl: effectors.curl,
+        pre_random: effectors.pre_random,
         random: effectors.random,
-        path_points: compute_path_points(curl_params),
+        path_points,
         datablocks: collect_source_datablocks(manifest, index, cloner),
     })
 }

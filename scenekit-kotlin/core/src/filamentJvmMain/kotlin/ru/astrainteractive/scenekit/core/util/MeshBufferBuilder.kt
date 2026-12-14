@@ -37,47 +37,76 @@ internal fun buildFilamentBox(bounds: FloatArray): Box {
     )
 }
 
-internal fun computeBoundingBox(positions: FloatArray): Box {
-    val bounds = floatArrayOf(
-        Float.MAX_VALUE,
-        Float.MAX_VALUE,
-        Float.MAX_VALUE,
-        -Float.MAX_VALUE,
-        -Float.MAX_VALUE,
-        -Float.MAX_VALUE,
+internal fun buildFilamentBox(bounds: List<Float>): Box {
+    return Box(
+        (bounds[0] + bounds[3]) / 2,
+        (bounds[1] + bounds[4]) / 2,
+        (bounds[2] + bounds[5]) / 2,
+        maxOf((bounds[3] - bounds[0]) / 2, MIN_HALF_EXTENT),
+        maxOf((bounds[4] - bounds[1]) / 2, MIN_HALF_EXTENT),
+        maxOf((bounds[5] - bounds[2]) / 2, MIN_HALF_EXTENT),
     )
-    for (index in positions.indices) {
-        val axis = index % 3
-        bounds[axis] = minOf(bounds[axis], positions[index])
-        bounds[axis + 3] = maxOf(bounds[axis + 3], positions[index])
+}
+
+internal fun computeBoundingBox(positions: FloatArray): Box {
+    var minX = Float.MAX_VALUE
+    var minY = Float.MAX_VALUE
+    var minZ = Float.MAX_VALUE
+    var maxX = -Float.MAX_VALUE
+    var maxY = -Float.MAX_VALUE
+    var maxZ = -Float.MAX_VALUE
+    var index = 0
+    val limit = positions.size - 2
+    while (index < limit) {
+        val x = positions[index]
+        val y = positions[index + 1]
+        val z = positions[index + 2]
+        if (x < minX) minX = x
+        if (y < minY) minY = y
+        if (z < minZ) minZ = z
+        if (x > maxX) maxX = x
+        if (y > maxY) maxY = y
+        if (z > maxZ) maxZ = z
+        index += 3
     }
-    return buildFilamentBox(bounds)
+    return Box(
+        (minX + maxX) / 2,
+        (minY + maxY) / 2,
+        (minZ + maxZ) / 2,
+        maxOf((maxX - minX) / 2, MIN_HALF_EXTENT),
+        maxOf((maxY - minY) / 2, MIN_HALF_EXTENT),
+        maxOf((maxZ - minZ) / 2, MIN_HALF_EXTENT),
+    )
 }
 
 internal fun computeFloatBufferBounds(positions: FloatBuffer): Box {
-    val min = floatArrayOf(
-        Float.MAX_VALUE,
-        Float.MAX_VALUE,
-        Float.MAX_VALUE,
-    )
-    val max = floatArrayOf(
-        -Float.MAX_VALUE,
-        -Float.MAX_VALUE,
-        -Float.MAX_VALUE,
-    )
-    for (index in 0 until positions.limit()) {
-        val axis = index % 3
-        val value = positions.get(index)
-        min[axis] = minOf(min[axis], value)
-        max[axis] = maxOf(max[axis], value)
+    var minX = Float.MAX_VALUE
+    var minY = Float.MAX_VALUE
+    var minZ = Float.MAX_VALUE
+    var maxX = -Float.MAX_VALUE
+    var maxY = -Float.MAX_VALUE
+    var maxZ = -Float.MAX_VALUE
+    var index = 0
+    val limit = positions.limit() - 2
+    while (index < limit) {
+        val x = positions.get(index)
+        val y = positions.get(index + 1)
+        val z = positions.get(index + 2)
+        if (x < minX) minX = x
+        if (y < minY) minY = y
+        if (z < minZ) minZ = z
+        if (x > maxX) maxX = x
+        if (y > maxY) maxY = y
+        if (z > maxZ) maxZ = z
+        index += 3
     }
     return Box(
-        (min[0] + max[0]) / 2,
-        (min[1] + max[1]) / 2,
-        (min[2] + max[2]) / 2,
-        (max[0] - min[0]) / 2,
-        (max[1] - min[1]) / 2,
-        (max[2] - min[2]) / 2,
+        (minX + maxX) / 2,
+        (minY + maxY) / 2,
+        (minZ + maxZ) / 2,
+        (maxX - minX) / 2,
+        (maxY - minY) / 2,
+        (maxZ - minZ) / 2,
     )
 }
 

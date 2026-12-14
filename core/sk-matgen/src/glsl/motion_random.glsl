@@ -1,0 +1,131 @@
+    int sk_mo_perm(int i) {
+        int idx = i & 255;
+        return int((SK_MO_PERM[idx >> 2] >> ((idx & 3) << 3)) & 255u);
+    }
+
+    highp float sk_mo_fade(highp float t) {
+        return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    }
+
+    highp float sk_mo_lerp(highp float t, highp float a, highp float b) {
+        return a + t * (b - a);
+    }
+
+    highp float sk_mo_grad(int hash, highp float x, highp float y, highp float z) {
+        int h = hash & 15;
+        highp float u = h < 8 ? x : y;
+        highp float v = h < 4 ? y : ((h == 12 || h == 14) ? x : z);
+        return ((h & 1) == 0 ? u : -u) + ((h & 2) == 0 ? v : -v);
+    }
+
+    highp float sk_mo_noise3(highp vec3 p) {
+        highp vec3 f = floor(p);
+        highp vec3 r = p - f;
+        int xi = int(f.x) & 255;
+        int yi = int(f.y) & 255;
+        int zi = int(f.z) & 255;
+        highp float u = sk_mo_fade(r.x);
+        highp float v = sk_mo_fade(r.y);
+        highp float w = sk_mo_fade(r.z);
+        int a = sk_mo_perm(xi) + yi;
+        int aa = sk_mo_perm(a) + zi;
+        int ab = sk_mo_perm(a + 1) + zi;
+        int b = sk_mo_perm(xi + 1) + yi;
+        int ba = sk_mo_perm(b) + zi;
+        int bb = sk_mo_perm(b + 1) + zi;
+        highp float x0 = sk_mo_lerp(u, sk_mo_grad(sk_mo_perm(aa), r.x, r.y, r.z), sk_mo_grad(sk_mo_perm(ba), r.x - 1.0, r.y, r.z));
+        highp float x1 = sk_mo_lerp(u, sk_mo_grad(sk_mo_perm(ab), r.x, r.y - 1.0, r.z), sk_mo_grad(sk_mo_perm(bb), r.x - 1.0, r.y - 1.0, r.z));
+        highp float x2 = sk_mo_lerp(u, sk_mo_grad(sk_mo_perm(aa + 1), r.x, r.y, r.z - 1.0), sk_mo_grad(sk_mo_perm(ba + 1), r.x - 1.0, r.y, r.z - 1.0));
+        highp float x3 = sk_mo_lerp(u, sk_mo_grad(sk_mo_perm(ab + 1), r.x, r.y - 1.0, r.z - 1.0), sk_mo_grad(sk_mo_perm(bb + 1), r.x - 1.0, r.y - 1.0, r.z - 1.0));
+        return sk_mo_lerp(w, sk_mo_lerp(v, x0, x1), sk_mo_lerp(v, x2, x3));
+    }
+
+    highp float sk_mo_fbm(highp vec3 p, int octaves) {
+        highp float sum = 0.0;
+        highp float norm = 0.0;
+        highp float amplitude = 1.0;
+        highp float frequency = 1.0;
+        for (int i = 0; i < max(octaves, 1); i++) {
+            sum += amplitude * sk_mo_noise3(vec3(p.x * frequency, p.y * frequency, p.z * frequency));
+            norm += amplitude;
+            amplitude *= 0.5;
+            frequency *= 2.0;
+        }
+        return norm > 0.0 ? sum / norm : 0.0;
+    }
+
+    highp vec4 sk_mo_qmul(highp vec4 a, highp vec4 o) {
+        return vec4(
+            a.w * o.x + a.x * o.w + a.y * o.z - a.z * o.y,
+            a.w * o.y - a.x * o.z + a.y * o.w + a.z * o.x,
+            a.w * o.z + a.x * o.y - a.y * o.x + a.z * o.w,
+            a.w * o.w - a.x * o.x - a.y * o.y - a.z * o.z);
+    }
+
+    highp vec4 sk_mo_axis_angle(highp vec3 axis, highp float radians) {
+        highp float half_angle = radians * 0.5;
+        return vec4(axis * sin(half_angle), cos(half_angle));
+    }
+
+    highp vec4 sk_mo_euler(highp vec3 degrees) {
+        if (degrees == vec3(0.0)) return vec4(0.0, 0.0, 0.0, 1.0);
+        highp vec4 x = sk_mo_axis_angle(vec3(1.0, 0.0, 0.0), degrees.x * SK_MO_RADIANS_PER_DEGREE);
+        highp vec4 y = sk_mo_axis_angle(vec3(0.0, 1.0, 0.0), degrees.y * SK_MO_RADIANS_PER_DEGREE);
+        highp vec4 z = sk_mo_axis_angle(vec3(0.0, 0.0, 1.0), degrees.z * SK_MO_RADIANS_PER_DEGREE);
+        return sk_mo_qmul(sk_mo_qmul(x, y), z);
+    }
+
+    highp mat3 sk_mo_basis(highp vec4 q) {
+        return mat3(
+            vec3(1.0 - 2.0 * (q.y * q.y + q.z * q.z), 2.0 * (q.x * q.y + q.z * q.w), 2.0 * (q.x * q.z - q.y * q.w)),
+            vec3(2.0 * (q.x * q.y - q.z * q.w), 1.0 - 2.0 * (q.x * q.x + q.z * q.z), 2.0 * (q.y * q.z + q.x * q.w)),
+            vec3(2.0 * (q.x * q.z + q.y * q.w), 2.0 * (q.y * q.z - q.x * q.w), 1.0 - 2.0 * (q.x * q.x + q.y * q.y)));
+    }
+
+    highp vec4 sk_mo_uniform(int slot) {
+        return materialParams.motion[slot];
+    }
+
+    highp vec4 sk_mo_texel(int texel, int row) {
+        return texelFetch(materialParams_instanceTransforms, ivec2(texel, row), 0);
+    }
+
+    highp float sk_mo_axis(highp float index, highp float count, highp float size) {
+        return count <= 1.0 ? 0.0 : index * size / (count - 1.0) - size / 2.0;
+    }
+
+    highp mat4 sk_motion_matrix(int row) {
+        highp vec4 grid = sk_mo_texel(SK_MO_TEXEL_GRID, row);
+        highp vec4 size = sk_mo_uniform(SK_MO_GRID_SIZE);
+        highp vec4 count = sk_mo_uniform(SK_MO_GRID_COUNT);
+        highp vec3 position = vec3(sk_mo_axis(grid.x, count.x, size.x), sk_mo_axis(grid.y, count.y, size.y), sk_mo_axis(grid.z, count.z, size.z));
+        highp vec3 euler = vec3(0.0);
+        highp vec3 scale = vec3(1.0);
+        highp vec4 random = sk_mo_uniform(SK_MO_RANDOM_POSITION);
+        if (random.w != 0.0) {
+            highp vec4 turn = sk_mo_uniform(SK_MO_RANDOM_ROTATION);
+            highp vec4 lane = sk_mo_uniform(SK_MO_RANDOM_BASE);
+            int octaves = int(sk_mo_uniform(SK_MO_RANDOM_OCTAVES).x + 0.5);
+            highp vec3 base = position * lane.w + lane.xyz;
+            highp float weights[7] = float[7](random.x, random.y, random.z, turn.x, turn.y, turn.z, turn.w);
+            highp float vals[7];
+            for (int c = 0; c < 7; c++) {
+                vals[c] = weights[c] != 0.0 ? sk_mo_fbm(base + sk_mo_uniform(SK_MO_RANDOM_OFFSETS + c).xyz, octaves) : 0.0;
+            }
+            position = position + (random.xyz * vec3(vals[0], vals[1], vals[2])) * random.w;
+            euler = euler + (turn.xyz * vec3(vals[3], vals[4], vals[5])) * random.w;
+            scale = scale * max(1.0 + turn.w * vals[6] * random.w, 0.0);
+        }
+        highp mat3 basis = sk_mo_basis(sk_mo_euler(euler));
+        highp mat4 clone = mat4(vec4(basis[0] * scale.x, 0.0), vec4(basis[1] * scale.y, 0.0), vec4(basis[2] * scale.z, 0.0), vec4(position, 1.0));
+        highp vec4 o0 = sk_mo_texel(SK_MO_TEXEL_ORIENTATION, row);
+        highp vec4 o1 = sk_mo_texel(SK_MO_TEXEL_ORIENTATION + 1, row);
+        highp vec4 o2 = sk_mo_texel(SK_MO_TEXEL_ORIENTATION + 2, row);
+        highp mat4 orientation = mat4(vec4(o0.x, o1.x, o2.x, 0.0), vec4(o0.y, o1.y, o2.y, 0.0), vec4(o0.z, o1.z, o2.z, 0.0), vec4(o0.w, o1.w, o2.w, 1.0));
+        highp mat4 m = clone * orientation;
+        highp vec3 module_scale = sk_mo_uniform(SK_MO_MODULE_SCALE).xyz;
+        m[0] *= module_scale.x;
+        m[1] *= module_scale.y;
+        m[2] *= module_scale.z;
+        return m;
+    }

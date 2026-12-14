@@ -140,22 +140,75 @@ fn update_datablock_scales(scene: &mut Scene) {
     }
 }
 
-fn prepare_cloner_layout(scene: &mut Scene, generator_node: usize, cloner: &ClonerDef) {
-    let layout = &mut scene.cloner_scratch.layout;
+fn prepare_cloner_layout(
+    manifest: &Manifest,
+    worlds: &[Mat4],
+    lsystems: &std::collections::HashMap<String, crate::lsystem::model::LSystem>,
+    layout: &mut Vec<crate::math::model::Transform>,
+    generator_node: usize,
+    cloner: &ClonerDef,
+) {
     layout.clear();
     match &cloner.distribution {
         Distribution::Modules(modules) => {
-            let host = scene
-                .manifest
+            let host = manifest
                 .nodes
                 .iter()
                 .position(|node| node.generator.as_deref() == Some(modules.generator.as_str()));
-            let host_world = host.map_or(Mat4::IDENTITY, |host_index| scene.worlds[host_index]);
-            let to_cloner = scene.worlds[generator_node].invert_affine() * host_world;
-            write_module_layout(modules, &scene.lsystems, &to_cloner, layout);
+            let host_world = host.map_or(Mat4::IDENTITY, |host_index| worlds[host_index]);
+            let to_cloner = worlds[generator_node].invert_affine() * host_world;
+            write_module_layout(modules, lsystems, &to_cloner, layout);
         }
         other => write_layout(other, layout),
     }
+}
+
+fn evaluate_cloner_generator(
+    scene: &mut Scene,
+    prepared: &Prepared,
+    slot: usize,
+    generator: &GeneratorPlan,
+) -> bool {
+    let def = &scene.manifest.generators[generator.generator];
+    let Some(cloner) = def.cloner.as_ref() else {
+        return false;
+    };
+    prepare_cloner_layout(
+        &scene.manifest,
+        &scene.worlds,
+        &scene.lsystems,
+        &mut scene.cloner_scratch.layout,
+        generator.node,
+        cloner,
+    );
+    let motion = generator.motion.as_ref().filter(|program| {
+        program
+            .datablocks
+            .iter()
+            .all(|datablock| scene.motion_datablocks.contains(datablock))
+    });
+    let ctx = Context {
+        manifest: &scene.manifest,
+        index: &prepared.index,
+        worlds: &scene.worlds,
+        noise: &scene.noise,
+        workers: &prepared.workers,
+        time: scene.time,
+    };
+    let target = ClonerTarget {
+        node: generator.node,
+        motion,
+    };
+    update_cloner_output(
+        &ctx,
+        target,
+        &def.id,
+        cloner,
+        &mut scene.cloner_scratch,
+        &mut scene.curl_paths,
+        &mut scene.generators[slot],
+    );
+    true
 }
 
 fn evaluate_single_generator(
@@ -163,8 +216,8 @@ fn evaluate_single_generator(
     prepared: &Prepared,
     slot: usize,
     generator: &GeneratorPlan,
-) {
-    match generator.kind {
+) -> bool {
+    let is_output_changed = match generator.kind {
         GeneratorKind::Lsystem => {
             let def = &scene.manifest.generators[generator.generator];
             let node = &scene.manifest.nodes[generator.node].uid;
@@ -175,45 +228,12 @@ fn evaluate_single_generator(
                 &mut scene.lsystems,
                 scene.time.as_secs_f64(),
                 output,
-            );
+            )
         }
-        GeneratorKind::Cloner => {
-            let Some(cloner) = scene.manifest.generators[generator.generator]
-                .cloner
-                .clone()
-            else {
-                return;
-            };
-            prepare_cloner_layout(scene, generator.node, &cloner);
-            let motion = generator.motion.as_ref().filter(|program| {
-                program
-                    .datablocks
-                    .iter()
-                    .all(|datablock| scene.motion_datablocks.contains(datablock))
-            });
-            let ctx = Context {
-                manifest: &scene.manifest,
-                index: &prepared.index,
-                worlds: &scene.worlds,
-                noise: &scene.noise,
-                workers: &prepared.workers,
-                time: scene.time,
-            };
-            let target = ClonerTarget {
-                node: generator.node,
-                motion,
-            };
-            let def_id = &scene.manifest.generators[generator.generator].id;
-            update_cloner_output(
-                &ctx,
-                target,
-                def_id,
-                &cloner,
-                &mut scene.cloner_scratch,
-                &mut scene.curl_paths,
-                &mut scene.generators[slot],
-            );
-        }
+        GeneratorKind::Cloner => evaluate_cloner_generator(scene, prepared, slot, generator),
+    };
+    if !is_output_changed {
+        return false;
     }
     let output = &mut scene.generators[slot];
     output.revision += 1;
@@ -223,6 +243,7 @@ fn evaluate_single_generator(
             .iter()
             .position(|entry| entry.datablock == module.datablock);
     }
+    true
 }
 
 pub(crate) fn evaluate_scene_generators(scene: &mut Scene, prepared: &Prepared, first: bool) {
@@ -230,12 +251,17 @@ pub(crate) fn evaluate_scene_generators(scene: &mut Scene, prepared: &Prepared, 
     scene
         .generators
         .resize_with(plan.generators.len(), build_empty_generator_output);
+    let mut any_lsystem_changed = false;
     for (slot, generator) in plan.generators.iter().enumerate() {
         let is_motion_refresh = scene.is_motion_refresh && generator.motion.is_some();
-        if !first && !generator.is_stale(&scene.dirty) && !is_motion_refresh {
+        let is_lsystem_stale = generator.uses_lsystem && any_lsystem_changed;
+        if !first && !generator.is_stale(&scene.dirty) && !is_motion_refresh && !is_lsystem_stale {
             continue;
         }
-        evaluate_single_generator(scene, prepared, slot, generator);
+        let changed = evaluate_single_generator(scene, prepared, slot, generator);
+        if matches!(generator.kind, GeneratorKind::Lsystem) && changed {
+            any_lsystem_changed = true;
+        }
     }
 }
 
@@ -286,8 +312,8 @@ pub(crate) fn evaluate_scene(scene: &mut Scene) {
     detect_scene_changes(scene, &prepared.plan, first);
     apply_scene_changes(scene, &prepared);
     if first || scene.dirty.nodes {
-        scene.worlds = compute_node_worlds(&scene.manifest, &prepared.index);
-        scene.node_visible = compute_node_visibility(&scene.manifest, &prepared.index);
+        compute_node_worlds(&scene.manifest, &prepared.index, &mut scene.worlds);
+        compute_node_visibility(&scene.manifest, &prepared.index, &mut scene.node_visible);
     }
     let scale_dirty = scene
         .datablock_channels

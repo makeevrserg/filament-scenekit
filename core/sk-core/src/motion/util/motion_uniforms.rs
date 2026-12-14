@@ -91,7 +91,7 @@ pub(crate) fn build_motion_uniforms(
     ctx: &Context,
     input: &MotionInput,
     grid: &Grid,
-    params: &Curl,
+    params: Option<&Curl>,
 ) -> [[f32; 4]; UNIFORM_SLOTS] {
     let mut uniforms = [[0.0; 4]; UNIFORM_SLOTS];
     uniforms[SLOT_GRID_SIZE] = [grid.size[0], grid.size[1], grid.size[2], 0.0];
@@ -103,7 +103,10 @@ pub(crate) fn build_motion_uniforms(
     ];
     uniforms[SLOT_MODULE_SCALE] = [1.0, 1.0, 1.0, 0.0];
     write_attract_uniform(ctx, input, &mut uniforms);
-    write_curl_uniforms(ctx, params, &mut uniforms);
+    match params {
+        Some(curl) => write_curl_uniforms(ctx, curl, &mut uniforms),
+        None => uniforms[SLOT_CURL_FOLLOW] = [0.0, 0.0, 0.0, 1.0],
+    }
     write_random_uniforms(ctx, input, &mut uniforms);
     uniforms
 }

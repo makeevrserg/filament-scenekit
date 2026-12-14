@@ -1,11 +1,13 @@
 use crate::mesh::model::{MeshError, Section, SliceReader};
 use sk_core::manifest::model::Primitive;
+use sk_core::math::util::compute_mesh_quats;
 
 const MAGIC: u32 = u32::from_le_bytes(*b"SKM1");
 const VERSION: u32 = 1;
 const SECTION_COUNT: usize = 6;
 const HEADER_BYTES: usize = 4 * 4 + 6 * 4 + SECTION_COUNT * 2 * 4;
 const FLAG_ORIENT_WITH_UVS: u32 = 1;
+const FLAG_HAS_QUATS: u32 = 2;
 const BYTE_MAX: f32 = 255.0;
 
 fn decode_floats(bytes: &[u8]) -> Vec<f32> {
@@ -29,6 +31,19 @@ fn decode_indices(bytes: &[u8], is_u16: bool) -> Vec<u32> {
 
 fn encode_floats(values: &[f32]) -> Vec<u8> {
     values.iter().copied().flat_map(f32::to_le_bytes).collect()
+}
+
+fn encode_quats(
+    positions: &[f32],
+    normals: Option<&[f32]>,
+    uvs: Option<&[f32]>,
+    tangents: Option<&[f32]>,
+    indices: &[u32],
+) -> Vec<u8> {
+    compute_mesh_quats(positions, normals, uvs, tangents, indices)
+        .into_iter()
+        .flat_map(i16::to_le_bytes)
+        .collect()
 }
 
 fn read_attribute(
@@ -97,7 +112,13 @@ fn compute_bounds(positions: &[f32]) -> [f32; 6] {
     bounds
 }
 
-fn encode_mesh(count: u32, flags: u32, bounds: [f32; 6], sections: &[Vec<u8>]) -> Vec<u8> {
+fn encode_mesh(
+    count: u32,
+    flags: u32,
+    bounds: [f32; 6],
+    sections: &[Vec<u8>],
+    trailing_quats: &[u8],
+) -> Vec<u8> {
     let mut placed = Vec::with_capacity(SECTION_COUNT);
     let mut offset = HEADER_BYTES;
     for index in 0..SECTION_COUNT {
@@ -109,7 +130,7 @@ fn encode_mesh(count: u32, flags: u32, bounds: [f32; 6], sections: &[Vec<u8>]) -
         });
         offset += length;
     }
-    let mut out = Vec::with_capacity(offset);
+    let mut out = Vec::with_capacity(offset + trailing_quats.len());
     for value in [MAGIC, VERSION, count, flags] {
         out.extend_from_slice(&value.to_le_bytes());
     }
@@ -123,6 +144,7 @@ fn encode_mesh(count: u32, flags: u32, bounds: [f32; 6], sections: &[Vec<u8>]) -
     for section in sections {
         out.extend_from_slice(section);
     }
+    out.extend_from_slice(trailing_quats);
     out
 }
 
@@ -157,9 +179,17 @@ pub(crate) fn bake_mesh(
     let count = positions.len() / 3;
     let indices = indices.unwrap_or_else(|| (0..count as u32).collect());
     if count == 0 || indices.is_empty() {
-        return Ok(Some(encode_mesh(0, 0, [0.0; 6], &[])));
+        return Ok(Some(encode_mesh(0, 0, [0.0; 6], &[], &[])));
     }
     let has_uvs = uvs.as_ref().is_some_and(|values| values.len() >= count * 2);
+    let orient_uvs = uvs.as_deref().filter(|_| has_uvs);
+    let quats_bytes = encode_quats(
+        &positions,
+        normals.as_deref(),
+        orient_uvs,
+        tangents.as_deref(),
+        &indices,
+    );
     let uv_values = match uvs {
         Some(values) if has_uvs => values,
         _ => vec![0.0; count * 2],
@@ -173,11 +203,12 @@ pub(crate) fn bake_mesh(
         color_bytes,
         indices.iter().copied().flat_map(u32::to_le_bytes).collect(),
     ];
-    let flags = if has_uvs { FLAG_ORIENT_WITH_UVS } else { 0 };
+    let flags = (if has_uvs { FLAG_ORIENT_WITH_UVS } else { 0 }) | FLAG_HAS_QUATS;
     Ok(Some(encode_mesh(
         count as u32,
         flags,
         compute_bounds(&positions),
         &sections,
+        &quats_bytes,
     )))
 }

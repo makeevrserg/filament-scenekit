@@ -35,6 +35,8 @@ internal class SceneEngine(config: SceneRuntimeConfig) : AutoCloseable {
         ).all { format -> Texture.isTextureFormatSupported(engine, format) }
     }
 
+    fun hasMaterial(key: String): Boolean = key in materials
+
     fun resolveMaterial(key: String, load: () -> ByteBuffer?): Material? {
         materials[key]?.let { cached -> return cached }
         val payload = load.invoke() ?: return null
@@ -46,8 +48,12 @@ internal class SceneEngine(config: SceneRuntimeConfig) : AutoCloseable {
     }
 
     fun resolveCubemap(ktx: ByteArray): Texture {
-        return cubemaps.getOrPut(ktx.toByteString().sha256()) {
-            KTX1Loader.createTexture(engine, ktx.toDirectByteBuffer())
+        return resolveCubemap(ktx.toByteString().sha256(), ktx.toDirectByteBuffer())
+    }
+
+    fun resolveCubemap(hash: ByteString, buffer: ByteBuffer): Texture {
+        return cubemaps.getOrPut(hash) {
+            KTX1Loader.createTexture(engine, buffer.duplicate())
         }
     }
 

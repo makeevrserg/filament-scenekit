@@ -1,3 +1,4 @@
+use crate::math::util::{pack_orthonormal_frame, pack_orthonormal_frame_signed};
 use crate::procedural::model::MeshBuffers;
 use crate::procedural::util::resolve_plane_basis;
 use std::f32::consts::PI;
@@ -14,6 +15,7 @@ pub fn build_sphere_mesh(
     let mut mesh = MeshBuffers {
         positions: Vec::with_capacity(capacity * 3),
         normals: Vec::with_capacity(capacity * 3),
+        tangents: Vec::with_capacity(capacity * 4),
         uvs: Vec::with_capacity(capacity * 2),
         indices: Vec::with_capacity((lon * lat * 6) as usize),
     };
@@ -25,9 +27,11 @@ pub fn build_sphere_mesh(
             let phi = 2.0 * PI * u;
             let (sin_phi, cos_phi) = phi.sin_cos();
             let normal = [sin_theta * cos_phi, cos_theta, sin_theta * sin_phi];
+            let tangent = [-sin_phi, 0.0, cos_phi];
             mesh.positions
                 .extend(normal.map(|component| component * radius));
             mesh.normals.extend(normal);
+            mesh.tangents.extend(pack_orthonormal_frame(tangent, normal));
             mesh.uvs.extend([u, v]);
         }
     }
@@ -50,9 +54,11 @@ pub fn build_plane_mesh(size: [f32; 2], segments: [u32; 2], orientation: &str) -
     let nx = segments[0].max(1);
     let ny = segments[1].max(1);
     let capacity = ((nx + 1) * (ny + 1)) as usize;
+    let packed_tangent = pack_orthonormal_frame_signed(basis.u_axis, basis.normal, -1.0);
     let mut mesh = MeshBuffers {
         positions: Vec::with_capacity(capacity * 3),
         normals: Vec::with_capacity(capacity * 3),
+        tangents: Vec::with_capacity(capacity * 4),
         uvs: Vec::with_capacity(capacity * 2),
         indices: Vec::with_capacity((nx * ny * 6) as usize),
     };
@@ -67,6 +73,7 @@ pub fn build_plane_mesh(size: [f32; 2], segments: [u32; 2], orientation: &str) -
                     .push(basis.u_axis[axis] * u_offset + basis.v_axis[axis] * v_offset);
             }
             mesh.normals.extend(basis.normal);
+            mesh.tangents.extend(packed_tangent);
             mesh.uvs.extend([s, 1.0 - t]);
         }
     }

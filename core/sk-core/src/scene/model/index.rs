@@ -6,4 +6,5 @@ pub(crate) struct Index {
     pub(crate) effectors: HashMap<String, usize>,
     pub(crate) fields: HashMap<String, usize>,
     pub(crate) parents: Vec<Option<usize>>,
+    pub(crate) topo_order: Vec<usize>,
 }

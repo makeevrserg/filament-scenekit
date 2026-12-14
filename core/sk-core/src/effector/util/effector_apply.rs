@@ -72,16 +72,20 @@ pub(crate) fn apply_effector(
         random: samples,
         weights,
     } = cache;
+    let is_unit_weights = fields.layers.is_empty();
     weights.clear();
-    weights.extend(instances.iter().map(|instance| {
-        fields.compute_weight(
-            ctx.noise,
-            ctx.time.as_secs_f64(),
-            cloner_world.transform_point(instance.position),
-            instance.index,
-        )
-    }));
-    let to_cloner = cloner_world.invert_affine();
+    if is_unit_weights {
+        weights.resize(instances.len(), 1.0);
+    } else {
+        weights.extend(instances.iter().map(|instance| {
+            fields.compute_weight(
+                ctx.noise,
+                ctx.time.as_secs_f64(),
+                cloner_world.transform_point(instance.position),
+                instance.index,
+            )
+        }));
+    }
     match &effector.params {
         EffectorParams::Plain(plain) => {
             for (instance, &weight) in instances.iter_mut().zip(weights.iter()) {
@@ -89,9 +93,19 @@ pub(crate) fn apply_effector(
             }
         }
         EffectorParams::Random(random) => {
-            apply_random_effector(ctx, random, instances, weights, random_key, samples, lane);
+            apply_random_effector(
+                ctx,
+                random,
+                instances,
+                weights,
+                is_unit_weights,
+                random_key,
+                samples,
+                lane,
+            );
         }
         EffectorParams::Attract(attract) => {
+            let to_cloner = cloner_world.invert_affine();
             let target_uid = attract.target.as_deref();
             let target = resolve_target_point(ctx, target_uid, attract.point, &to_cloner);
             for (instance, &weight) in instances.iter_mut().zip(weights.iter()) {
@@ -99,6 +113,7 @@ pub(crate) fn apply_effector(
             }
         }
         EffectorParams::PushApart(push) => {
+            let to_cloner = cloner_world.invert_affine();
             let target = resolve_target_point(ctx, push.target.as_deref(), push.point, &to_cloner);
             for (instance, &weight) in instances.iter_mut().zip(weights.iter()) {
                 apply_push_one(instance, push, target, weight);

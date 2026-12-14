@@ -1,6 +1,4 @@
-use rayon::ThreadPool;
-
+#[derive(Clone, Copy)]
 pub(crate) struct WorkerPool {
     pub(crate) workers: usize,
-    pub(crate) pool: Option<ThreadPool>,
 }

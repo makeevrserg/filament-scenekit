@@ -66,13 +66,19 @@ pub(crate) fn update_system_output(
     systems: &mut HashMap<String, LSystem>,
     time: f64,
     output: &mut GeneratorOutput,
-) {
+) -> bool {
     let system = systems
         .entry(def.id.clone())
         .or_insert_with(build_empty_lsystem);
-    system.update(&def.lsystem);
+    let is_tree_changed = system.update(&def.lsystem);
     let reach = system.drawing.length;
     advance_emitter(&mut system.emitter, def.lsystem.pulse.as_ref(), time, reach);
+    let is_uninitialized = output.id != def.id
+        || output.node != node
+        || output.modules.len() != def.lsystem.modules.len();
+    if !is_tree_changed && !is_uninitialized {
+        return false;
+    }
     output
         .modules
         .resize_with(def.lsystem.modules.len(), build_empty_module_output);
@@ -98,6 +104,7 @@ pub(crate) fn update_system_output(
     }
     replace_text(&mut output.id, &def.id);
     replace_text(&mut output.node, node);
+    true
 }
 
 pub(crate) fn write_module_layout(

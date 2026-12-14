@@ -2,6 +2,7 @@ package ru.astrainteractive.scenekit.core.filament
 
 import com.google.android.filament.Engine
 import com.google.android.filament.Material
+import kotlinx.coroutines.CoroutineDispatcher
 import ru.astrainteractive.scenekit.core.log.api.SceneLogger
 import ru.astrainteractive.scenekit.core.manifest.model.RenderOptions
 import ru.astrainteractive.scenekit.core.manifest.util.skippedMaterials
@@ -60,19 +61,16 @@ internal class SceneDeferredBuilder(
             }
     }
 
-    fun prewarmFirstFrameMaterials(frame: Frame) {
+    suspend fun prewarmFirstFrameMaterials(frame: Frame, dispatcher: CoroutineDispatcher) {
         nodeState.readVisibility(frame.node_visible)
         val priority = Material.CompilerPriorityQueue.HIGH
+        val requests = mutableListOf<MaterialWarmRequest>()
         description.nodes.forEachIndexed { index, node ->
             val block = node.datablock?.let(description.datablocks::getOrNull)
             if (block == null || !meshBuilder.isDrawnMesh(node) || !nodeState.isVisible(index)) return@forEachIndexed
             val kind = if (block.procedural != null) MeshKind.GENERATED else MeshKind.IMPORTED
             meshBuilder.findMaterialIds(block).forEach { id ->
-                materials.catalog.prepare(
-                    id = id,
-                    kind = kind,
-                    priority = priority,
-                )
+                requests += MaterialWarmRequest(id = id, kind = kind)
             }
         }
         frame.generators.forEach { generator ->
@@ -82,19 +80,27 @@ internal class SceneDeferredBuilder(
                 if (block == null || !isShown || module.count <= 0) return@forEach
                 val kind = selectModuleKind(module)
                 meshBuilder.findMaterialIds(block).forEach { id ->
-                    materials.catalog.prepare(
-                        id = id,
-                        kind = kind,
-                        priority = priority,
-                    )
+                    requests += MaterialWarmRequest(id = id, kind = kind)
                 }
             }
         }
         frame.lsystems.forEach { lsystem ->
             val recipe = lsystem.lsystem?.let(description.lsystems::getOrNull)
             if (recipe == null || lsystem.node?.let(nodeState::isVisible) != true) return@forEach
-            prepareLsystemMaterials(recipe, priority)
+            val trunk = recipe.trunk_material?.takeIf { id -> id !in options.skippedMaterials }
+            if (trunk != null) {
+                val kind = if (materials.catalog.hasFlow(trunk)) MeshKind.FLOW else MeshKind.GENERATED
+                requests += MaterialWarmRequest(id = trunk, kind = kind)
+            }
+            recipe.pen_materials
+                .filter { id -> id !in options.skippedMaterials }
+                .forEach { id -> requests += MaterialWarmRequest(id = id, kind = MeshKind.GENERATED) }
         }
+        materials.catalog.prepareBatch(
+            requests = requests,
+            priority = priority,
+            dispatcher = dispatcher,
+        )
         engine.flush()
     }
 

@@ -114,7 +114,15 @@ internal class SceneModuleRenderer(
             bench.recordUpload(uploaded)
             return
         }
-        materials.instanceUploader.uploadInstances(chunk.texture, rows)
+        if (chunk.rows == chunk.capacityRows) {
+            materials.instanceUploader.uploadInstances(chunk.texture, rows)
+        } else {
+            materials.instanceUploader.uploadInstanceRows(
+                texture = chunk.texture,
+                rows = rows,
+                rowCount = chunk.rows,
+            )
+        }
         bench.recordUpload(rows.remaining())
         when (chunk.basisCache) {
             is ModuleChunk.BasisCache.Captured -> chunk.invalidateBasis(BASIS_RETRY_FRAMES)
@@ -168,17 +176,40 @@ internal class SceneModuleRenderer(
         val node = generator.node
         val motionWidth = module.motion?.width ?: 0
         val reused = existing?.takeIf { current ->
-            val isSameCount = current.count == count
             val isSameBlock = current.datablock == module.datablock
-            isSameCount && isSameBlock && current.motionWidth == motionWidth
+            val isSameMotion = current.motionWidth == motionWidth
+            val isReusableCount = if (motionWidth == 0 && current.capacity <= chunkRows) {
+                count in 1..current.capacity
+            } else {
+                current.count == count
+            }
+            isReusableCount && isSameBlock && isSameMotion
         }
         if (reused == null) existing?.let(::destroyModule)
         if (count == 0 || node == null) return null
-        val target = reused ?: ModuleInstances(
-            count = count,
-            datablock = module.datablock,
-            motionWidth = motionWidth,
-        )
+        val target = if (reused != null) {
+            if (reused.count != count) {
+                reused.updateCount(count)
+                reused.chunks?.singleOrNull()?.let { chunk ->
+                    chunk.updateRows(count)
+                    val renderables = engine.renderableManager
+                    renderables.setInstanceCount(renderables.getInstance(chunk.entity), count)
+                }
+            }
+            reused
+        } else {
+            val capacity = if (motionWidth == 0 && count <= chunkRows) {
+                maxOf(MIN_MODULE_CAPACITY, (count * GROWTH_NUMERATOR) / GROWTH_DENOMINATOR).coerceAtMost(chunkRows)
+            } else {
+                count
+            }
+            ModuleInstances(
+                count = count,
+                capacity = capacity,
+                datablock = module.datablock,
+                motionWidth = motionWidth,
+            )
+        }
         val isNew = reused == null
         val isMoved = isNew || nodeState.nodeChanged.getOrElse(node) { false }
         val wasCollapsed = target.isCollapsed
@@ -219,10 +250,15 @@ internal class SceneModuleRenderer(
         } else {
             (0 until module.count step chunkRows).mapNotNull { start ->
                 val rows = minOf(chunkRows, module.count - start)
-                val texture = if (module.motionWidth > 0) {
-                    materials.instanceUploader.buildInstanceTexture(rows, module.motionWidth)
+                val capacityRows = if (module.motionWidth == 0 && module.capacity <= chunkRows) {
+                    module.capacity
                 } else {
-                    materials.instanceUploader.buildInstanceTexture(rows)
+                    rows
+                }
+                val texture = if (module.motionWidth > 0) {
+                    materials.instanceUploader.buildInstanceTexture(capacityRows, module.motionWidth)
+                } else {
+                    materials.instanceUploader.buildInstanceTexture(capacityRows)
                 }
                 val drawables = geo.parts.mapNotNull { part ->
                     val id = part.materialId?.takeIf { candidate -> candidate !in options.skippedMaterials }
@@ -247,6 +283,7 @@ internal class SceneModuleRenderer(
                 ModuleChunk(
                     entity = meshBuilder.buildRenderable(drawables, rows),
                     rows = rows,
+                    capacityRows = capacityRows,
                     texture = texture,
                     drawables = drawables,
                 )
@@ -298,9 +335,12 @@ internal class SceneModuleRenderer(
     private companion object {
         const val LOG_TAG = "SceneKitModule"
         const val MAX_INSTANCE_ROWS = 16384
+        const val MIN_MODULE_CAPACITY = 32
+        const val GROWTH_NUMERATOR = 3
+        const val GROWTH_DENOMINATOR = 2
         const val TEXEL_BYTES = 16
         const val ROW_LONGS = 8
         const val BASIS_LONGS = 6
-        const val BASIS_RETRY_FRAMES = 30
+        const val BASIS_RETRY_FRAMES = 120
     }
 }

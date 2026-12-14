@@ -4,4 +4,5 @@ pub(crate) enum ShaderMode {
     Mesh,
     Instanced,
     Motion,
+    MotionRandom,
 }

@@ -13,6 +13,25 @@ internal class InstanceTextureUploader(private val engine: Engine) : AutoCloseab
     private val uploadBuffers = ConcurrentHashMap<Int, ConcurrentLinkedQueue<ByteBuffer>>()
     private val runInline = Executor(Runnable::run)
 
+    private fun computeBucketCapacity(bytes: Int): Int {
+        val target = bytes.coerceAtLeast(MIN_POOL_BYTES)
+        val highest = Integer.highestOneBit(target)
+        return if (highest == target) target else highest shl 1
+    }
+
+    private fun acquireBuffer(bytes: Int): ByteBuffer {
+        val capacity = computeBucketCapacity(bytes)
+        val free = uploadBuffers.computeIfAbsent(capacity) { ConcurrentLinkedQueue() }
+        val buffer = free.poll() ?: ByteBuffer.allocateDirect(capacity).order(ByteOrder.nativeOrder())
+        buffer.clear()
+        return buffer
+    }
+
+    private fun releaseBuffer(buffer: ByteBuffer) {
+        val free = uploadBuffers[buffer.capacity()] ?: return
+        if (free.size < MAX_POOL_PER_BUCKET) free.offer(buffer)
+    }
+
     fun buildInstanceTexture(rows: Int, columns: Int = INSTANCE_COLUMNS): Texture {
         val texture = Texture.Builder()
             .width(columns)
@@ -31,11 +50,9 @@ internal class InstanceTextureUploader(private val engine: Engine) : AutoCloseab
         rows: ByteBuffer,
         bytes: Int = rows.remaining(),
     ) {
-        val free = uploadBuffers.computeIfAbsent(bytes) { ConcurrentLinkedQueue() }
-        val buffer = free.poll() ?: ByteBuffer.allocateDirect(bytes).order(ByteOrder.nativeOrder())
-        buffer.clear()
+        val buffer = acquireBuffer(bytes)
         buffer.put(rows.duplicate())
-        while (buffer.hasRemaining()) buffer.put(0)
+        while (buffer.position() < bytes) buffer.put(0)
         buffer.flip()
         val descriptor = Texture.PixelBufferDescriptor(
             buffer,
@@ -46,10 +63,42 @@ internal class InstanceTextureUploader(private val engine: Engine) : AutoCloseab
             0,
             0,
             runInline,
-        ) { free.offer(buffer) }
+        ) { releaseBuffer(buffer) }
         texture.setImage(
             engine,
             0,
+            descriptor,
+        )
+    }
+
+    fun uploadInstanceRows(
+        texture: Texture,
+        rows: ByteBuffer,
+        rowCount: Int,
+        columns: Int = INSTANCE_COLUMNS,
+    ) {
+        val bytes = rowCount * columns * TEXEL_BYTES
+        val buffer = acquireBuffer(bytes)
+        buffer.put(rows.duplicate())
+        while (buffer.position() < bytes) buffer.put(0)
+        buffer.flip()
+        val descriptor = Texture.PixelBufferDescriptor(
+            buffer,
+            Texture.Format.RGBA,
+            Texture.Type.FLOAT,
+            1,
+            0,
+            0,
+            0,
+            runInline,
+        ) { releaseBuffer(buffer) }
+        texture.setImage(
+            engine,
+            0,
+            0,
+            0,
+            columns,
+            rowCount,
             descriptor,
         )
     }
@@ -60,9 +109,7 @@ internal class InstanceTextureUploader(private val engine: Engine) : AutoCloseab
         count: Int,
     ): Int {
         val bytes = count * POSITION_BYTES
-        val free = uploadBuffers.computeIfAbsent(bytes) { ConcurrentLinkedQueue() }
-        val buffer = free.poll() ?: ByteBuffer.allocateDirect(bytes).order(ByteOrder.nativeOrder())
-        buffer.clear()
+        val buffer = acquireBuffer(bytes)
         val source = rows.duplicate().order(ByteOrder.nativeOrder()).asLongBuffer()
         val target = buffer.asLongBuffer()
         for (row in 0 until count) {
@@ -79,7 +126,7 @@ internal class InstanceTextureUploader(private val engine: Engine) : AutoCloseab
             0,
             0,
             runInline,
-        ) { free.offer(buffer) }
+        ) { releaseBuffer(buffer) }
         texture.setImage(
             engine,
             0,
@@ -100,14 +147,18 @@ internal class InstanceTextureUploader(private val engine: Engine) : AutoCloseab
     override fun close() {
         textures.forEach(engine::destroyTexture)
         textures.clear()
+        uploadBuffers.clear()
     }
 
     companion object {
         const val INSTANCE_COLUMNS: Int = 4
         private const val INSTANCE_POSITION_COLUMN = 3
+        private const val TEXEL_BYTES = 16
         private const val POSITION_BYTES = 16
         private const val POSITION_LONGS = 2
         private const val INSTANCE_ROW_LONGS = 8
         private const val POSITION_LONG_OFFSET = 6
+        private const val MIN_POOL_BYTES = 256
+        private const val MAX_POOL_PER_BUCKET = 4
     }
 }
