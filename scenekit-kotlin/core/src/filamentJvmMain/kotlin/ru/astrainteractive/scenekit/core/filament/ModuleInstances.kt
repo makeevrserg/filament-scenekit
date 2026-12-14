@@ -1,10 +1,13 @@
 package ru.astrainteractive.scenekit.core.filament
 
 internal class ModuleInstances(
-    val count: Int,
+    count: Int,
+    val capacity: Int,
     val datablock: Int?,
     val motionWidth: Int,
 ) {
+    var count: Int = count
+        private set
     var chunks: List<ModuleChunk>? = null
         private set
     var revision: Long = UNSET_REVISION
@@ -13,6 +16,10 @@ internal class ModuleInstances(
         private set
     var isCollapsed: Boolean = false
         private set
+
+    fun updateCount(value: Int) {
+        count = value
+    }
 
     fun attachChunks(built: List<ModuleChunk>) {
         chunks = built

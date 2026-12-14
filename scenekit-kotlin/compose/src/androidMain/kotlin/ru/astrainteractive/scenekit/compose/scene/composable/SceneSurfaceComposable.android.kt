@@ -9,6 +9,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import ru.astrainteractive.scenekit.core.filament.SceneKitScene
 import ru.astrainteractive.scenekit.core.filament.SceneViewBinding
 import ru.astrainteractive.scenekit.core.filament.attach
@@ -152,7 +154,12 @@ internal actual fun SceneSurfaceComposable(
     modifier: Modifier,
 ) {
     val renderSettings = remember(scene) { scene?.renderSettings ?: MutableStateFlow(RenderSettings.DEFAULT) }
-    when (renderSettings.collectAsState().value.surfaceType) {
+    val surfaceTypes = remember(renderSettings) {
+        renderSettings
+            .map { settings -> settings.surfaceType }
+            .distinctUntilChanged()
+    }
+    when (surfaceTypes.collectAsState(initial = renderSettings.value.surfaceType).value) {
         RenderSettings.SurfaceType.TEXTURE_VIEW -> {
             TextureViewSurfaceComposable(
                 scene = scene,

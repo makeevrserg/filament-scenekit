@@ -27,6 +27,7 @@ internal class SceneLook(
     environment: EnvironmentDesc?,
     castsShadows: Boolean,
     private val folder: SceneFolder,
+    preloadedEnvironment: Map<String, PreloadedCubemap>,
     private val options: RenderOptions,
     private val logger: SceneLogger,
 ) : AutoCloseable {
@@ -60,19 +61,29 @@ internal class SceneLook(
         colorGrading = grading
     }
 
-    private fun loadIndirectLight(ibl: IblDesc) {
+    private fun loadIndirectLight(
+        ibl: IblDesc,
+        preloadedEnvironment: Map<String, PreloadedCubemap>,
+    ) {
         val file = "assets/ibl/${ibl.uid}_ibl.ktx"
-        if (!folder.exists(file)) {
-            logger.warn(LOG_TAG, "environment file missing: $file")
-            return
+        val preloaded = preloadedEnvironment[file]
+        val buffer = preloaded?.buffer ?: run {
+            if (!folder.exists(file)) {
+                logger.warn(LOG_TAG, "environment file missing: $file")
+                return
+            }
+            folder.readBytes(file).toDirectByteBuffer()
         }
-        val bytes = folder.readBytes(file)
-        val harmonics = KTX1Loader.getSphericalHarmonics(bytes.toDirectByteBuffer())
+        val harmonics = KTX1Loader.getSphericalHarmonics(buffer.duplicate())
         if (harmonics == null) {
             logger.warn(LOG_TAG, "environment $file has no spherical harmonics")
             return
         }
-        val cube = stage.sceneEngine.resolveCubemap(bytes)
+        val cube = if (preloaded != null) {
+            stage.sceneEngine.resolveCubemap(preloaded.hash, preloaded.buffer)
+        } else {
+            stage.sceneEngine.resolveCubemap(folder.readBytes(file))
+        }
         val light = IndirectLight.Builder()
             .reflections(cube)
             .irradiance(IBL_BANDS, harmonics)
@@ -83,13 +94,21 @@ internal class SceneLook(
         indirectLight = light
     }
 
-    private fun loadSkybox(uid: String) {
+    private fun loadSkybox(
+        uid: String,
+        preloadedEnvironment: Map<String, PreloadedCubemap>,
+    ) {
         val file = "assets/ibl/${uid}_skybox.ktx"
-        if (!folder.exists(file)) {
-            logger.warn(LOG_TAG, "environment file missing: $file")
-            return
+        val preloaded = preloadedEnvironment[file]
+        val cube = if (preloaded != null) {
+            stage.sceneEngine.resolveCubemap(preloaded.hash, preloaded.buffer)
+        } else {
+            if (!folder.exists(file)) {
+                logger.warn(LOG_TAG, "environment file missing: $file")
+                return
+            }
+            stage.sceneEngine.resolveCubemap(folder.readBytes(file))
         }
-        val cube = stage.sceneEngine.resolveCubemap(folder.readBytes(file))
         val built = Skybox.Builder()
             .environment(cube)
             .showSun(true)
@@ -98,13 +117,16 @@ internal class SceneLook(
         skybox = built
     }
 
-    private fun applyEnvironment(environment: EnvironmentDesc) {
+    private fun applyEnvironment(
+        environment: EnvironmentDesc,
+        preloadedEnvironment: Map<String, PreloadedCubemap>,
+    ) {
         environment.clear_color?.let { rgb -> stage.setClearColor(rgb.toOpaqueRgba()) }
         environment.ibl.forEach { ibl ->
             runCatching {
                 Utils.init()
-                if (ibl.lights && !options.isIndirectLightDisabled) loadIndirectLight(ibl)
-                if (ibl.visible) loadSkybox(ibl.uid)
+                if (ibl.lights && !options.isIndirectLightDisabled) loadIndirectLight(ibl, preloadedEnvironment)
+                if (ibl.visible) loadSkybox(ibl.uid, preloadedEnvironment)
             }.onFailure { t ->
                 val error = when (t) {
                     is IOException -> SceneEnvironmentError("Failed to read environment ${ibl.uid}", t)
@@ -136,7 +158,7 @@ internal class SceneLook(
             viewDesc?.let { desc -> stage.view.applyViewDesc(desc, options) }
             if (!castsShadows) stage.view.isShadowingEnabled = false
             applyToneMapping()
-            environment?.let(::applyEnvironment)
+            environment?.let { desc -> applyEnvironment(desc, preloadedEnvironment) }
         } catch (t: Throwable) {
             close()
             throw t

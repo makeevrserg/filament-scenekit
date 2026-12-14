@@ -1,8 +1,8 @@
 package ru.astrainteractive.scenekit.core.filament
 
 import com.sun.jna.Pointer
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.yield
 import okio.Buffer
@@ -12,7 +12,6 @@ import ru.astrainteractive.scenekit.core.log.api.SceneLogger
 import ru.astrainteractive.scenekit.core.manifest.model.RenderOptions
 import ru.astrainteractive.scenekit.core.manifest.util.buildBindingCommand
 import ru.astrainteractive.scenekit.core.manifest.util.buildFireCommand
-import ru.astrainteractive.scenekit.core.manifest.util.buildMotionCommand
 import ru.astrainteractive.scenekit.core.manifest.util.buildResetCommand
 import ru.astrainteractive.scenekit.core.manifest.util.filterByPrefix
 import ru.astrainteractive.scenekit.core.manifest.util.isDebug
@@ -44,9 +43,10 @@ import kotlin.time.TimeSource
 internal class SceneRenderer(
     private val stage: SceneStage,
     private val folder: SceneFolder,
-    private val loadedCore: LoadedCore,
+    loadedCore: LoadedCore,
     decoder: ImageDecoder,
     compileScope: CoroutineScope,
+    private val loadDispatcher: CoroutineDispatcher,
     private val timing: LoadTiming,
     private val options: RenderOptions,
     private val logger: SceneLogger,
@@ -59,12 +59,9 @@ internal class SceneRenderer(
     private var dataAddress = 0L
     private var seenRevision = 0L
     private var isFullApplyPending = true
-    private val loadDispatcher = Dispatchers.Default.limitedParallelism(LOAD_PARALLELISM)
     private val bench = RenderBench(folder.name, logger)
     private val core: SkCore = loadedCore.core
-    private val description: SceneDescription = timing.measure(LoadStage.DESCRIPTION) {
-        SceneDescription.ADAPTER.decode(core.description())
-    }
+    private val description: SceneDescription = loadedCore.description
     private val cameraNode: Int = description.camera_node ?: -1
     private val activeCamera: CameraDesc? = description.nodes
         .getOrNull(cameraNode)
@@ -88,6 +85,7 @@ internal class SceneRenderer(
             environment = description.environment,
             castsShadows = castsShadows,
             folder = folder,
+            preloadedEnvironment = loadedCore.preloadedEnvironment,
             options = options,
             logger = logger,
         )
@@ -98,6 +96,7 @@ internal class SceneRenderer(
             sceneEngine = stage.sceneEngine,
             folder = folder,
             paramsRoot = if (loadedCore.isPacked) PACKED_PARAMS_ROOT else PARAMS_ROOT,
+            preloadedStates = loadedCore.preloadedMaterials,
             textureStore = MaterialTextureStore(
                 sceneEngine = stage.sceneEngine,
                 folder = folder,
@@ -288,16 +287,8 @@ internal class SceneRenderer(
 
     suspend fun build() {
         try {
-            val motionDatablocks = description.datablocks.indices.filter { index ->
-                val ids = meshBuilder.findMaterialIds(description.datablocks[index])
-                ids.isNotEmpty() && ids.all(materials.catalog::hasMotion)
-            }
-            if (motionDatablocks.isNotEmpty()) {
-                core.command(buildMotionCommand(motionDatablocks).encode())
-                frame = decodeFrame(core.frame())
-            }
             yield()
-            timing.measure(LoadStage.MATERIALS) { deferredBuilder.prewarmFirstFrameMaterials(frame) }
+            timing.measure(LoadStage.MATERIALS) { deferredBuilder.prewarmFirstFrameMaterials(frame, loadDispatcher) }
             timing.measure(LoadStage.IMAGE_ARRAYS) { materials.catalog.preloadImageArrays(loadDispatcher) }
             timing.measure(LoadStage.GEOMETRY) {
                 val meshBlocks = description.nodes
@@ -350,6 +341,17 @@ internal class SceneRenderer(
         val encoded = buildBindingCommand(name, value).encode()
         runCatching { core.command(encoded) }.onFailure { t ->
             val error = SceneCommandError("binding $name refused", t)
+            logger.warn(LOG_TAG, error.message.orEmpty(), error)
+        }
+    }
+
+    fun setBindings(bindings: Map<String, BindingValue>) {
+        if (bindings.isEmpty()) return
+        val encoded = bindings.entries.map { (name, value) ->
+            buildBindingCommand(name, value).encode()
+        }
+        runCatching { core.commands(encoded) }.onFailure { t ->
+            val error = SceneCommandError("bindings ${bindings.keys.joinToString()} refused", t)
             logger.warn(LOG_TAG, error.message.orEmpty(), error)
         }
     }
@@ -416,7 +418,7 @@ internal class SceneRenderer(
     }
 
     override fun close() {
-        engine.flushAndWait()
+        engine.flush()
         moduleRenderer.close()
         generatedMeshes.forEach(GeneratedMesh::close)
         meshBuilder.close()
@@ -427,7 +429,7 @@ internal class SceneRenderer(
     }
 
     fun interface Factory {
-        operator fun invoke(
+        suspend operator fun invoke(
             stage: SceneStage,
             folder: SceneFolder,
             loadJob: Job,
@@ -437,7 +439,6 @@ internal class SceneRenderer(
 
     private companion object {
         const val LOG_TAG = "SceneKitRenderer"
-        const val LOAD_PARALLELISM = 3
         const val DEFAULT_APERTURE = 16f
         const val DEFAULT_SHUTTER = 1f / 125f
         const val DEFAULT_ISO = 100f

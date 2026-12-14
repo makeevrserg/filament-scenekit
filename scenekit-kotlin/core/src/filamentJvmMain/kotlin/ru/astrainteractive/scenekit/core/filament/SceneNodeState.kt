@@ -71,13 +71,14 @@ internal class SceneNodeState(
 
     fun isCollapsed(node: Int): Boolean {
         if (!readWorld(node)) return false
-        return (0 until BASIS_COLUMNS).all { column ->
+        for (column in 0 until BASIS_COLUMNS) {
             val start = column * BASIS_COLUMNS_STRIDE
             val x = matrix[start]
             val y = matrix[start + 1]
             val z = matrix[start + 2]
-            x * x + y * y + z * z == 0f
+            if (x * x + y * y + z * z != 0f) return false
         }
+        return true
     }
 
     fun toggleEntity(

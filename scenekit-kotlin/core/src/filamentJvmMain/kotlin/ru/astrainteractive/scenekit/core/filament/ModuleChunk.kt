@@ -4,14 +4,23 @@ import com.google.android.filament.Texture
 
 internal class ModuleChunk(
     val entity: Int,
-    val rows: Int,
+    rows: Int,
+    val capacityRows: Int,
     val texture: Texture,
     val drawables: List<Drawable>,
 ) {
+    var rows: Int = rows
+        private set
     var isInScene: Boolean = false
         private set
     var basisCache: BasisCache = BasisCache.Uncaptured
         private set
+
+    fun updateRows(value: Int) {
+        if (rows == value) return
+        rows = value
+        basisCache = BasisCache.Uncaptured
+    }
 
     fun updateInScene(shown: Boolean) {
         isInScene = shown

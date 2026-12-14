@@ -1,6 +1,7 @@
 package ru.astrainteractive.scenekit.core.filament
 
 import com.google.android.filament.Engine
+import com.google.android.filament.Material
 import com.google.android.filament.Material.CompilerPriorityQueue
 import com.google.android.filament.MaterialInstance
 import com.google.android.filament.Texture
@@ -8,6 +9,7 @@ import com.google.android.filament.TextureSampler
 import ru.astrainteractive.scenekit.core.log.api.SceneLogger
 import ru.astrainteractive.scenekit.core.material.model.MeshKind
 import ru.astrainteractive.scenekit.core.material.model.UniformSpec
+import java.util.IdentityHashMap
 
 internal class MaterialLibrary(
     private val engine: Engine,
@@ -17,6 +19,7 @@ internal class MaterialLibrary(
 ) : AutoCloseable {
     private val sharedInstances = HashMap<String, MaterialInstance?>()
     private val everyInstance = mutableListOf<MaterialInstance>()
+    private val parameterPresence = IdentityHashMap<Material, HashMap<String, Boolean>>()
     private val repeatSampler = TextureSampler(
         TextureSampler.MinFilter.LINEAR_MIPMAP_LINEAR,
         TextureSampler.MagFilter.LINEAR,
@@ -29,12 +32,17 @@ internal class MaterialLibrary(
     val compileTracker: MaterialCompileTracker
         get() = catalog.compileTracker
 
+    private fun hasParameter(material: Material, name: String): Boolean {
+        val cached = parameterPresence.getOrPut(material) { HashMap() }
+        return cached.getOrPut(name) { material.hasParameter(name) }
+    }
+
     private fun writeUniform(
         instance: MaterialInstance,
         spec: UniformSpec,
         values: FloatArray,
     ) {
-        if (!instance.material.hasParameter(spec.name)) return
+        if (!hasParameter(instance.material, spec.name)) return
         when (spec.type) {
             "float" -> instance.setParameter(spec.name, values.getOrElse(0) { 0f })
             "float3" -> instance.setParameter(
@@ -81,7 +89,7 @@ internal class MaterialLibrary(
         state.params.samplers
             .filter { sampler -> sampler.type == MaterialCatalog.SAMPLER_ARRAY }
             .forEach { sampler ->
-                if (material.hasParameter(sampler.name)) {
+                if (hasParameter(material, sampler.name)) {
                     instance.setParameter(
                         sampler.name,
                         textureStore.resolveImageArray(sampler),
@@ -89,7 +97,7 @@ internal class MaterialLibrary(
                     )
                 }
             }
-        if (instanceTransforms != null && instanceSampler != null && material.hasParameter(INSTANCE_TRANSFORMS)) {
+        if (instanceTransforms != null && instanceSampler != null && hasParameter(material, INSTANCE_TRANSFORMS)) {
             instance.setParameter(
                 INSTANCE_TRANSFORMS,
                 instanceTransforms,
@@ -136,7 +144,7 @@ internal class MaterialLibrary(
     }
 
     fun setMotionUniforms(instance: MaterialInstance, values: FloatArray) {
-        if (!instance.material.hasParameter(MOTION_UNIFORMS)) return
+        if (!hasParameter(instance.material, MOTION_UNIFORMS)) return
         instance.setParameter(
             MOTION_UNIFORMS,
             MaterialInstance.FloatElement.FLOAT4,
@@ -149,6 +157,7 @@ internal class MaterialLibrary(
     override fun close() {
         everyInstance.forEach(engine::destroyMaterialInstance)
         everyInstance.clear()
+        parameterPresence.clear()
         instanceUploader.close()
         textureStore.close()
     }

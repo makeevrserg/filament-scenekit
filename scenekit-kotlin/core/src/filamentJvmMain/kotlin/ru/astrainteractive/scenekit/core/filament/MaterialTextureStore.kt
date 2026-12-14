@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.yield
 import ru.astrainteractive.scenekit.core.folder.okio.SceneFolder
 import ru.astrainteractive.scenekit.core.folder.okio.readDirectOrNull
 import ru.astrainteractive.scenekit.core.image.api.ImageDecoder
@@ -67,8 +68,8 @@ internal class MaterialTextureStore(
         return "${sampler.srgb}:${sampler.width}x${sampler.height}:${sampler.textures}"
     }
 
-    private fun readAstcArray(sampler: SamplerSpec): AstcArray? {
-        if (!sceneEngine.isAstcSupported) return null
+    private fun readAstcArray(sampler: SamplerSpec, isAstcSupported: Boolean): AstcArray? {
+        if (!isAstcSupported) return null
         val layers = sampler.textures.map { textureIndex ->
             val uri = bakedAstcTextureUris.getOrNull(textureIndex)?.takeIf(String::isNotEmpty) ?: return null
             val file = folder.readDirectOrNull(uri) ?: return null
@@ -222,14 +223,37 @@ internal class MaterialTextureStore(
         val wanted = samplers
             .distinctBy(::buildImageArrayKey)
             .filter { sampler -> buildImageArrayKey(sampler) !in imageArrays }
-        val compressed = wanted.associateWith(::readAstcArray)
-        compressed.forEach { (sampler, array) ->
-            if (array != null) imageArrays[buildImageArrayKey(sampler)] = uploadAstcArray(sampler, array)
+        if (wanted.isEmpty()) return
+        val isAstcSupported = sceneEngine.isAstcSupported
+        val compressedList = coroutineScope {
+            wanted
+                .map { sampler -> async(dispatcher) { readAstcArray(sampler, isAstcSupported) } }
+                .awaitAll()
         }
-        val rgbaSamplers = wanted.filter { sampler -> compressed.getValue(sampler) == null }
-        val layers = rgbaSamplers.associateWith { sampler ->
-            sampler.textures.mapTo(ArrayList()) { index -> readBakedLayer(sampler, index) }
+        val rgbaSamplers = mutableListOf<SamplerSpec>()
+        wanted.forEachIndexed { index, sampler ->
+            val array = compressedList[index]
+            if (array != null) {
+                imageArrays[buildImageArrayKey(sampler)] = uploadAstcArray(sampler, array)
+                yield()
+            } else {
+                rgbaSamplers += sampler
+            }
         }
+        if (rgbaSamplers.isEmpty()) return
+        val layersList = coroutineScope {
+            rgbaSamplers
+                .map { sampler ->
+                    async(dispatcher) {
+                        sampler.textures.mapTo(ArrayList(sampler.textures.size)) { textureIndex ->
+                            readBakedLayer(sampler, textureIndex)
+                        }
+                    }
+                }
+                .awaitAll()
+        }
+        val layers = LinkedHashMap<SamplerSpec, ArrayList<ByteBuffer?>>(rgbaSamplers.size)
+        rgbaSamplers.forEachIndexed { index, sampler -> layers[sampler] = layersList[index] }
         val pending = layers.flatMap { (sampler, pixels) ->
             pixels.indices
                 .filter { layer -> pixels[layer] == null }
@@ -249,13 +273,16 @@ internal class MaterialTextureStore(
         }
         rgbaSamplers.forEach { sampler ->
             imageArrays[buildImageArrayKey(sampler)] = buildRgbaImageArray(sampler, layers.getValue(sampler))
+            yield()
         }
     }
 
     fun resolveImageArray(sampler: SamplerSpec): Texture {
         return imageArrays.getOrPut(buildImageArrayKey(sampler)) {
             if (sampler.textures.isEmpty()) return@getOrPut fallbackArray
-            readAstcArray(sampler)?.let { array -> return@getOrPut uploadAstcArray(sampler, array) }
+            readAstcArray(sampler, sceneEngine.isAstcSupported)?.let { array ->
+                return@getOrPut uploadAstcArray(sampler, array)
+            }
             val layers = sampler.textures.map { index -> readBakedLayer(sampler, index) ?: decodeLayer(sampler, index) }
             buildRgbaImageArray(sampler, layers)
         }

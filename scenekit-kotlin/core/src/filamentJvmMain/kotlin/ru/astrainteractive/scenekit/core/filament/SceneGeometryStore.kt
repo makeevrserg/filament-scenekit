@@ -30,6 +30,7 @@ import sceneapi.v1.PrimitiveDesc
 import sceneapi.v1.Slice
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.FloatBuffer
 import java.util.concurrent.ConcurrentHashMap
 
 internal class SceneGeometryStore(
@@ -39,6 +40,7 @@ internal class SceneGeometryStore(
     private val logger: SceneLogger,
 ) : AutoCloseable {
     private val files = ConcurrentHashMap<String, ByteArray>()
+    private val bakedFiles = ConcurrentHashMap<String, ByteBuffer>()
     private val prepared = HashMap<String, List<PreparedPart>>()
     private val created = mutableListOf<GeometryPart>()
 
@@ -50,8 +52,10 @@ internal class SceneGeometryStore(
     private fun readSliceFloats(slice: Slice): FloatArray = readSliceBytes(slice).toLittleEndianFloatArray()
 
     private fun buildBakedPart(slice: Slice, material: String?): PreparedPart? {
-        val blob = folder
-            .readDirectOrNull(slice.uri)
+        val raw = bakedFiles[slice.uri] ?: folder.readDirectOrNull(slice.uri)?.also { loaded ->
+            bakedFiles.putIfAbsent(slice.uri, loaded)
+        }
+        val blob = raw
             ?.sliceRegion(slice.offset, slice.length)
             ?.order(ByteOrder.LITTLE_ENDIAN)
         if (blob == null) {
@@ -72,17 +76,24 @@ internal class SceneGeometryStore(
         val positions = readBakedFloatSection(blob, BakedSection.POSITIONS) ?: return null
         val normals = readBakedFloatSection(blob, BakedSection.NORMALS)
         val uvs = readBakedFloatSection(blob, BakedSection.UVS) ?: return null
-        val isOrientWithUvs = blob.getInt(3 * Int.SIZE_BYTES) and BAKED_FLAG_ORIENT_WITH_UVS != 0
+        val flags = blob.getInt(3 * Int.SIZE_BYTES)
+        val isOrientWithUvs = flags and BAKED_FLAG_ORIENT_WITH_UVS != 0
+        val hasBakedQuats = flags and BAKED_FLAG_HAS_QUATS != 0
         val orientUvs = uvs.takeIf { isOrientWithUvs }
         val colors = readBakedSection(blob, BakedSection.COLORS) ?: return null
-        val quats = computeSurfaceOrientation(
-            count = count,
-            positions = positions,
-            normals = normals,
-            uvs = orientUvs,
-            tangents = readBakedFloatSection(blob, BakedSection.TANGENTS),
-            indices = indices,
-        )
+        val quatsBytes = count * QUAT_BYTES
+        val quats = if (hasBakedQuats && blob.capacity() >= quatsBytes) {
+            blob.sliceRegion(blob.capacity() - quatsBytes, quatsBytes).order(ByteOrder.nativeOrder())
+        } else {
+            computeSurfaceOrientation(
+                count = count,
+                positions = positions,
+                normals = normals,
+                uvs = orientUvs,
+                tangents = readBakedFloatSection(blob, BakedSection.TANGENTS),
+                indices = indices,
+            )
+        }
         val bounds = FloatArray(BOUNDS_SIZE) { axis -> blob.getFloat(BAKED_BOUNDS_AT + axis * Float.SIZE_BYTES) }
         val buffers = GpuBuffers(
             count = count,
@@ -210,6 +221,7 @@ internal class SceneGeometryStore(
     fun finishPreparing() {
         prepared.clear()
         files.clear()
+        bakedFiles.clear()
     }
 
     fun build(block: DatablockDesc): DatablockGeometry? {
@@ -221,26 +233,26 @@ internal class SceneGeometryStore(
 
     fun reshape(
         part: GeometryPart,
-        positions: FloatArray,
-        normals: FloatArray?,
+        positions: ByteBuffer,
+        normals: FloatBuffer?,
     ) {
-        val count = positions.size / 3
+        val positionFloats = positions.duplicate().order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+        val count = positionFloats.remaining() / 3
         val data = part.data
         if (count != data.positions.size / 3) return
-        val positionBuffer = positions.toDirectFloatBuffer()
-        val normalBuffer = normals?.takeIf { array -> array.size == positions.size }?.toDirectFloatBuffer()
+        val validNormals = normals?.takeIf { buffer -> buffer.remaining() == positionFloats.remaining() }
         val quats = computeSurfaceOrientation(
             count = count,
-            positions = positionBuffer,
-            normals = normalBuffer,
-            uvs = data.uvs?.toDirectFloatBuffer(),
+            positions = positionFloats,
+            normals = validNormals,
+            uvs = data.uvBuffer?.duplicate(),
             tangents = null,
-            indices = data.indices.toDirectIntBuffer(),
+            indices = data.indexBuffer.duplicate(),
         )
         part.vertices.setBufferAt(
             engine,
             0,
-            positionBuffer,
+            positions,
         )
         part.vertices.setBufferAt(
             engine,
@@ -262,7 +274,9 @@ internal class SceneGeometryStore(
         const val BAKED_MAGIC = 0x314D4B53
         const val BAKED_VERSION = 1
         const val BAKED_FLAG_ORIENT_WITH_UVS = 1
+        const val BAKED_FLAG_HAS_QUATS = 2
         const val BAKED_BOUNDS_AT = 16
         const val BOUNDS_SIZE = 6
+        const val QUAT_BYTES = 4 * Short.SIZE_BYTES
     }
 }

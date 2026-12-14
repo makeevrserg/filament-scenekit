@@ -5,6 +5,7 @@ import com.google.android.filament.EntityManager
 import com.google.android.filament.LightManager
 import com.google.android.filament.RenderableManager
 import com.google.android.filament.Scene
+import com.sun.jna.Pointer
 import ru.astrainteractive.scenekit.core.log.api.SceneLogger
 import ru.astrainteractive.scenekit.core.manifest.model.RenderOptions
 import ru.astrainteractive.scenekit.core.manifest.util.findNumber
@@ -13,10 +14,11 @@ import ru.astrainteractive.scenekit.core.manifest.util.isDrawClonerSources
 import ru.astrainteractive.scenekit.core.manifest.util.resolveLightScale
 import ru.astrainteractive.scenekit.core.manifest.util.skippedMaterials
 import ru.astrainteractive.scenekit.core.material.model.MeshKind
+import ru.astrainteractive.scenekit.core.util.copyToDirectBuffer
 import ru.astrainteractive.scenekit.core.util.shouldCastShadows
+import ru.astrainteractive.scenekit.core.util.sliceLittleEndianRegion
 import ru.astrainteractive.scenekit.core.util.toFilamentLightType
 import ru.astrainteractive.scenekit.core.util.toLittleEndianByteArray
-import ru.astrainteractive.scenekit.core.util.toLittleEndianFloatArray
 import sceneapi.v1.DatablockDesc
 import sceneapi.v1.DeformerState
 import sceneapi.v1.NodeDesc
@@ -55,19 +57,19 @@ internal class SceneMeshBuilder(
     private fun applyDeformer(revision: Long, node: DeformedNode) {
         if (revision == node.revision) return
         node.updateRevision(revision)
-        node.parts.forEach { part ->
-            val data = part.data
-            val sent = data.positions.toLittleEndianByteArray()
-            val sentNormals = (data.normals ?: FloatArray(0)).toLittleEndianByteArray()
-            val bent = core.deformMesh(
-                node.uid,
-                sent,
-                sentNormals,
-            )
+        node.parts.forEachIndexed { partIndex, part ->
+            val bent = core.deformCachedPart(node.uid, partIndex.toUInt()) ?: return@forEachIndexed
+            val buffer = Pointer(bent.address.toLong()).getByteBuffer(0, bent.length.toLong())
+            val positions = buffer.sliceLittleEndianRegion(bent.positions).copyToDirectBuffer()
+            val normals = if (bent.normals.length > 0u) {
+                buffer.sliceLittleEndianRegion(bent.normals).asFloatBuffer()
+            } else {
+                null
+            }
             geometry.reshape(
                 part = part,
-                positions = bent.positions.toLittleEndianFloatArray(),
-                normals = bent.normals.toLittleEndianFloatArray().takeIf(FloatArray::isNotEmpty),
+                positions = positions,
+                normals = normals,
             )
         }
     }
@@ -124,6 +126,15 @@ internal class SceneMeshBuilder(
         val block = node.datablock?.let(description.datablocks::getOrNull) ?: return
         val built = if (index in deformedNodeIndexes) {
             geometry.build(block)?.also { created ->
+                created.parts.forEachIndexed { partIndex, part ->
+                    val data = part.data
+                    core.registerDeformPart(
+                        node.uid,
+                        partIndex.toUInt(),
+                        data.positions.toLittleEndianByteArray(),
+                        (data.normals ?: FloatArray(0)).toLittleEndianByteArray(),
+                    )
+                }
                 deformedNodes += DeformedNode(
                     node = index,
                     uid = node.uid,

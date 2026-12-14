@@ -14,6 +14,7 @@ import ru.astrainteractive.scenekit.core.model.BindingSpec
 import ru.astrainteractive.scenekit.core.model.RenderSettings
 import ru.astrainteractive.scenekit.core.pacing.memory.FramePacer
 import ru.astrainteractive.scenekit.core.pacing.util.formatMillis
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.ComparableTimeMark
@@ -39,6 +40,7 @@ internal class SceneFrameDriver(
     private val displayPeriodNanos = AtomicLong(0L)
     private val vsyncPeriodNanos = AtomicLong(0L)
     private val cappedFrames = AtomicInteger(0)
+    private val isDirty = AtomicBoolean(true)
     private var lastStepFrameTime: Duration? = null
     private var isFramePresented = false
     private val drawTask = Runnable {
@@ -71,7 +73,7 @@ internal class SceneFrameDriver(
                         delay(DEFERRED_IDLE_POLL)
                         if (executor.isClosed.value || executor.failure.value != null) return@launch
                         val isHidden = settings.value.renderOnlyVisible && !visibility.value
-                        if (!isFramePresented || isHidden) renderer.buildDeferred(DEFERRED_BUDGET)
+                        if (!isFramePresented || isHidden || !playing.value) renderer.buildDeferred(DEFERRED_BUDGET)
                     }
                 } catch (t: CancellationException) {
                     throw t
@@ -134,7 +136,13 @@ internal class SceneFrameDriver(
         stage.frameStats.recordCapped(cappedFrames.getAndSet(0))
         val started = TimeSource.Monotonic.markNow()
         stage.updateSettings(current)
-        renderer.step(computeStepSeconds(frameTime))
+        val shouldStep = playing.value || isDirty.getAndSet(false)
+        if (!shouldStep && !stage.isStale) {
+            if (frameTime != null) stage.frameStats.recordUnchanged(frameTime, stage)
+            if (isFramePresented) renderer.buildDeferred(DEFERRED_BUDGET)
+            return
+        }
+        if (shouldStep) renderer.step(computeStepSeconds(frameTime))
         val stepped = TimeSource.Monotonic.markNow()
         if (!stage.isStale) {
             if (frameTime != null) stage.frameStats.recordUnchanged(frameTime, stage)
@@ -170,9 +178,19 @@ internal class SceneFrameDriver(
         }
     }
 
+    fun markDirty() {
+        isDirty.set(true)
+        if (!playing.value && loaded.value && pendingFrameNanos.compareAndSet(NO_FRAME, SYNTHETIC_FRAME)) {
+            lane.post(drawTask)
+        }
+    }
+
     fun updateSettings(renderSettings: RenderSettings) {
         settings.value = renderSettings
-        executor.runOnLane { target.stage.updateSettings(renderSettings) }
+        executor.runOnLane {
+            target.stage.updateSettings(renderSettings)
+            markDirty()
+        }
     }
 
     fun updateVisibility(isVisible: Boolean) {
@@ -183,12 +201,19 @@ internal class SceneFrameDriver(
                 lastStepFrameTime = null
                 target.stage.frameStats.resetLastDrawn()
                 target.stage.setStale(true)
+                isDirty.set(true)
             }
         }
     }
 
     fun setPlaying(isPlaying: Boolean) {
+        if (playing.value == isPlaying) return
         playing.value = isPlaying
+        if (isPlaying) isDirty.set(true)
+        executor.runOnLane {
+            lastStepFrameTime = null
+            target.stage.frameStats.resetLastDrawn()
+        }
     }
 
     fun resetClock() {
@@ -219,16 +244,23 @@ internal class SceneFrameDriver(
     }
 
     fun computeFrameWait(frameTimeNanos: Long): Duration {
-        return pacer.computeWakeOffset(
+        val wakeOffset = pacer.computeWakeOffset(
             frameTime = frameTimeNanos.nanoseconds,
             targetFps = settings.value.targetFps,
             displayPeriod = displayPeriodNanos.get().nanoseconds,
         )
+        if (wakeOffset <= Duration.ZERO) return Duration.ZERO
+        val elapsed = (System.nanoTime() - frameTimeNanos).nanoseconds
+        return if (elapsed in Duration.ZERO..MAX_VSYNC_DRIFT) {
+            (wakeOffset - elapsed).coerceAtLeast(Duration.ZERO)
+        } else {
+            wakeOffset
+        }
     }
 
     fun drawWhenLoaded() {
         executor.runOnLaneAfterLoad(loading) {
-            if (pendingFrameNanos.getAndSet(SYNTHETIC_FRAME) == NO_FRAME) lane.post(drawTask)
+            if (pendingFrameNanos.compareAndSet(NO_FRAME, SYNTHETIC_FRAME)) lane.post(drawTask)
         }
     }
 
@@ -242,5 +274,6 @@ internal class SceneFrameDriver(
         val LANE_STALL_THRESHOLD = 50.milliseconds
         val DEFERRED_BUDGET = 2.milliseconds
         val DEFERRED_IDLE_POLL = 50.milliseconds
+        val MAX_VSYNC_DRIFT = 100.milliseconds
     }
 }

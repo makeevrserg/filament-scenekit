@@ -12,9 +12,9 @@ import com.google.android.filament.TextureSampler
 import com.google.android.filament.VertexBuffer
 import com.sun.jna.Pointer
 import ru.astrainteractive.scenekit.core.material.model.MeshKind
+import ru.astrainteractive.scenekit.core.util.buildFilamentBox
 import ru.astrainteractive.scenekit.core.util.computeFloatBufferBounds
 import ru.astrainteractive.scenekit.core.util.computeSurfaceOrientation
-import ru.astrainteractive.scenekit.core.util.copyToDirectBuffer
 import ru.astrainteractive.scenekit.core.util.sliceLittleEndianRegion
 import ru.astrainteractive.scenekit.core.util.sliceRegion
 import sceneapi.v1.LSystemFrame
@@ -23,8 +23,9 @@ import uniffi.sk_ffi.GeometryView
 import uniffi.sk_ffi.SkCore
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.nio.FloatBuffer
-import java.nio.IntBuffer
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.Executor
 
 internal class GeneratedMesh(
     private val engine: Engine,
@@ -41,6 +42,8 @@ internal class GeneratedMesh(
     private var flowBinding: FlowBinding? = null
     private var pulseBuffer: PulseBuffer? = null
     private var appliedPulses = UNSET_PULSES
+    private val uploadPool = ConcurrentHashMap<Int, ConcurrentLinkedQueue<ByteBuffer>>()
+    private val runInline = Executor(Runnable::run)
     private val pulseSampler = TextureSampler(
         TextureSampler.MinFilter.NEAREST,
         TextureSampler.MagFilter.NEAREST,
@@ -148,70 +151,125 @@ internal class GeneratedMesh(
         )
     }
 
+    private fun computeBucketCapacity(bytes: Int): Int {
+        val target = bytes.coerceAtLeast(MIN_POOL_BYTES)
+        val highest = Integer.highestOneBit(target)
+        return if (highest == target) target else highest shl 1
+    }
+
+    private fun acquireUploadBuffer(bytes: Int): ByteBuffer {
+        val capacity = computeBucketCapacity(bytes)
+        val queue = uploadPool.computeIfAbsent(capacity) { ConcurrentLinkedQueue() }
+        val buffer = queue.poll() ?: ByteBuffer.allocateDirect(capacity).order(ByteOrder.nativeOrder())
+        buffer.clear()
+        return buffer
+    }
+
+    private fun releaseUploadBuffer(buffer: ByteBuffer) {
+        val queue = uploadPool[buffer.capacity()] ?: return
+        if (queue.size < MAX_POOL_PER_BUCKET) queue.offer(buffer)
+    }
+
+    private fun copyToPooledBuffer(source: ByteBuffer): ByteBuffer {
+        val out = acquireUploadBuffer(source.remaining())
+        out.put(source)
+        out.flip()
+        return out
+    }
+
+    private fun acquireZeroedUploadBuffer(bytes: Int): ByteBuffer {
+        val out = acquireUploadBuffer(bytes)
+        out.limit(bytes)
+        while (out.hasRemaining()) out.put(0)
+        out.flip()
+        return out
+    }
+
+    private fun setPooledVertexBuffer(
+        vertexBuffer: VertexBuffer,
+        bufferIndex: Int,
+        buffer: ByteBuffer,
+    ) {
+        vertexBuffer.setBufferAt(
+            engine,
+            bufferIndex,
+            buffer,
+            0,
+            buffer.remaining(),
+            runInline,
+        ) { releaseUploadBuffer(buffer) }
+    }
+
     private fun uploadVertexData(
         vertexBuffer: VertexBuffer,
         geometry: GeometryView,
         data: ByteBuffer,
         count: Int,
-        positions: FloatBuffer,
-        normals: FloatBuffer,
-        uvs: FloatBuffer,
-        triangles: IntBuffer,
     ) {
-        val positionsBuffer = data.sliceLittleEndianRegion(geometry.positions).copyToDirectBuffer()
-        val tangentsBuffer = computeSurfaceOrientation(
-            count = count,
-            positions = positions,
-            normals = normals,
-            uvs = uvs,
-            tangents = null,
-            indices = triangles,
+        val positionsSlice = data.sliceLittleEndianRegion(geometry.positions)
+        val positionsBuffer = copyToPooledBuffer(positionsSlice)
+        setPooledVertexBuffer(
+            vertexBuffer = vertexBuffer,
+            bufferIndex = 0,
+            buffer = positionsBuffer,
         )
-        val uvBytes = if (uvs.remaining() >= count * 2) {
-            data.sliceLittleEndianRegion(geometry.uvs).copyToDirectBuffer()
+        val hasAnalyticTangents = geometry.tangents.length.toInt() == count * TANGENT_BYTES
+        if (hasAnalyticTangents) {
+            val tangentsBuffer = copyToPooledBuffer(data.sliceLittleEndianRegion(geometry.tangents))
+            setPooledVertexBuffer(
+                vertexBuffer = vertexBuffer,
+                bufferIndex = 1,
+                buffer = tangentsBuffer,
+            )
         } else {
-            ByteBuffer.allocateDirect(count * 2 * Float.SIZE_BYTES)
+            val tangentsBuffer = computeSurfaceOrientation(
+                count = count,
+                positions = data.sliceLittleEndianRegion(geometry.positions).asFloatBuffer(),
+                normals = data.sliceLittleEndianRegion(geometry.normals).asFloatBuffer(),
+                uvs = data.sliceLittleEndianRegion(geometry.uvs).asFloatBuffer(),
+                tangents = null,
+                indices = data.sliceLittleEndianRegion(geometry.indices).asIntBuffer(),
+            )
+            vertexBuffer.setBufferAt(
+                engine,
+                1,
+                tangentsBuffer,
+            )
         }
+        val uvBytes = if (geometry.uvs.length.toInt() >= count * UV_BYTES) {
+            copyToPooledBuffer(data.sliceLittleEndianRegion(geometry.uvs))
+        } else {
+            acquireZeroedUploadBuffer(count * UV_BYTES)
+        }
+        setPooledVertexBuffer(
+            vertexBuffer = vertexBuffer,
+            bufferIndex = 3,
+            buffer = uvBytes,
+        )
         val flowBytes = if (geometry.flow.length.toInt() == count * FLOW_BYTES) {
-            data.sliceLittleEndianRegion(geometry.flow).copyToDirectBuffer()
+            copyToPooledBuffer(data.sliceLittleEndianRegion(geometry.flow))
         } else {
-            ByteBuffer.allocateDirect(count * FLOW_BYTES)
+            acquireZeroedUploadBuffer(count * FLOW_BYTES)
         }
-        vertexBuffer.setBufferAt(
-            engine,
-            0,
-            positionsBuffer,
-        )
-        vertexBuffer.setBufferAt(
-            engine,
-            1,
-            tangentsBuffer,
-        )
-        vertexBuffer.setBufferAt(
-            engine,
-            3,
-            uvBytes,
-        )
-        vertexBuffer.setBufferAt(
-            engine,
-            4,
-            flowBytes,
+        setPooledVertexBuffer(
+            vertexBuffer = vertexBuffer,
+            bufferIndex = 4,
+            buffer = flowBytes,
         )
     }
 
     private fun updateGeometry(geometry: GeometryView, data: ByteBuffer) {
         epoch = geometry.epoch
-        val positions = data.sliceLittleEndianRegion(geometry.positions).asFloatBuffer()
-        val normals = data.sliceLittleEndianRegion(geometry.normals).asFloatBuffer()
-        val uvs = data.sliceLittleEndianRegion(geometry.uvs).asFloatBuffer()
-        val triangles = data.sliceLittleEndianRegion(geometry.indices).asIntBuffer()
-        val count = positions.remaining() / 3
+        val positionBytes = geometry.positions.length.toInt()
+        val normalBytes = geometry.normals.length.toInt()
+        val indexCount = geometry.indices.length.toInt() / Int.SIZE_BYTES
+        val count = positionBytes / POSITION_BYTES
         val trunk = geometry.groups.firstOrNull()?.material
         val wanted = geometry.groups.map { group ->
             (group.material ?: trunk)?.takeIf { materialId -> materialId !in skipped }
         }
-        val isEmptyGeometry = geometry.lines || count == 0 || !triangles.hasRemaining()
-        if (isEmptyGeometry || normals.remaining() != positions.remaining()) {
+        val isEmptyGeometry = geometry.lines || count == 0 || indexCount == 0
+        if (isEmptyGeometry || normalBytes != positionBytes) {
             renderable?.takeIf(MeshRenderable::isInScene)?.let { current ->
                 scene.remove(current.entity)
                 renderable = current.copy(isInScene = false)
@@ -220,8 +278,8 @@ internal class GeneratedMesh(
         }
         val currentBuffers = buffers
         val fitsVertices = currentBuffers != null && count <= currentBuffers.vertexCapacity
-        val fitsIndices = currentBuffers != null && triangles.remaining() <= currentBuffers.indexCapacity
-        if (!fitsVertices || !fitsIndices) allocate(count, triangles.remaining())
+        val fitsIndices = currentBuffers != null && indexCount <= currentBuffers.indexCapacity
+        if (!fitsVertices || !fitsIndices) allocate(count, indexCount)
         if (renderable == null || renderable?.materials != wanted) buildRenderable(wanted)
         val allocated = buffers ?: return
         val currentRenderable = renderable ?: return
@@ -230,12 +288,15 @@ internal class GeneratedMesh(
             geometry = geometry,
             data = data,
             count = count,
-            positions = positions,
-            normals = normals,
-            uvs = uvs,
-            triangles = triangles,
         )
-        allocated.indices.setBuffer(engine, data.sliceLittleEndianRegion(geometry.indices).copyToDirectBuffer())
+        val indexBuffer = copyToPooledBuffer(data.sliceLittleEndianRegion(geometry.indices))
+        allocated.indices.setBuffer(
+            engine,
+            indexBuffer,
+            0,
+            indexBuffer.remaining(),
+            runInline,
+        ) { releaseUploadBuffer(indexBuffer) }
         val renderables = engine.renderableManager
         val instance = renderables.getInstance(currentRenderable.entity)
         geometry.groups.forEachIndexed { index, group ->
@@ -250,7 +311,13 @@ internal class GeneratedMesh(
                 drawn,
             )
         }
-        renderables.setAxisAlignedBoundingBox(instance, computeFloatBufferBounds(positions))
+        val bounds = geometry.bounds
+        val box = if (bounds.size == BOUNDS_SIZE && bounds[0] <= bounds[3]) {
+            buildFilamentBox(bounds)
+        } else {
+            computeFloatBufferBounds(data.sliceLittleEndianRegion(geometry.positions).asFloatBuffer())
+        }
+        renderables.setAxisAlignedBoundingBox(instance, box)
     }
 
     private fun updatePulses(
@@ -343,6 +410,7 @@ internal class GeneratedMesh(
             engine.destroyIndexBuffer(allocated.indices)
         }
         buffers = null
+        uploadPool.clear()
     }
 
     private data class MeshBuffers(
@@ -371,9 +439,15 @@ internal class GeneratedMesh(
     private companion object {
         const val GROWTH = 1.5
         const val MIN_VERTICES = 1024
+        const val MIN_POOL_BYTES = 1024
+        const val MAX_POOL_PER_BUCKET = 4
         const val WHITE = -1
         const val PULSES = "pulses"
+        const val POSITION_BYTES = 3 * Float.SIZE_BYTES
+        const val TANGENT_BYTES = 4 * Short.SIZE_BYTES
+        const val UV_BYTES = 2 * Float.SIZE_BYTES
         const val FLOW_BYTES = 4 * Float.SIZE_BYTES
+        const val BOUNDS_SIZE = 6
         const val PULSE_COLUMNS = 2
         const val PULSE_ROW_BYTES = 2 * 4 * Float.SIZE_BYTES
         const val PULSE_CAPACITY_MAX = 256

@@ -6,7 +6,9 @@ import com.google.android.filament.Texture
 import com.google.android.filament.View
 import com.google.android.filament.Viewport
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import ru.astrainteractive.scenekit.core.geometry.model.CaptureSize
 import ru.astrainteractive.scenekit.core.log.api.SceneLogger
@@ -23,6 +25,7 @@ import kotlin.time.TimeSource
 internal class SceneCapturer(
     private val stage: SceneStage,
     lane: RenderLane,
+    private val copyDispatcher: CoroutineDispatcher,
     private val logger: SceneLogger,
 ) : AutoCloseable {
     private val engine = stage.engine
@@ -65,8 +68,6 @@ internal class SceneCapturer(
             size.width,
             toLane,
             Runnable {
-                val current = pixelSlot
-                if (current != null && current.buffer === buffer) pixelSlot = current.copy(isInUse = false)
                 read.complete(Unit)
             },
         )
@@ -156,9 +157,16 @@ internal class SceneCapturer(
             engine.flush()
             withTimeoutOrNull(KICK_INTERVAL) { read.await() }
         }
-        val rgba = ByteArray(buffer.capacity())
-        buffer.position(0)
-        buffer.get(rgba)
+        val rgba = try {
+            withContext(copyDispatcher) {
+                val bytes = ByteArray(buffer.capacity())
+                buffer.duplicate().apply { position(0) }.get(bytes)
+                bytes
+            }
+        } finally {
+            val current = pixelSlot
+            if (current != null && current.buffer === buffer) pixelSlot = current.copy(isInUse = false)
+        }
         return SceneCapture(
             width = size.width,
             height = size.height,
