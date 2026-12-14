@@ -1,5 +1,7 @@
 use crate::emit::model::{SceneVariants, ShaderMode};
-use crate::emit::util::{build_shader_name, emit_flow_source, emit_material_source};
+use crate::emit::util::{
+    build_motion_pass_source, build_shader_name, emit_flow_source, emit_material_source,
+};
 use crate::graph::model::Compiled;
 use crate::graph::util::compile_graph;
 use crate::material::model::{
@@ -99,7 +101,11 @@ fn collect_material_kinds(id: &str, usage: &Usage, motion: &[String]) -> Vec<Kin
         kinds.push(Kind::Flow);
     }
     if motion.iter().any(|entry| entry == id) {
+        if !kinds.contains(&Kind::Instanced) {
+            kinds.push(Kind::Instanced);
+        }
         kinds.push(Kind::Motion);
+        kinds.push(Kind::MotionPass);
     }
     if kinds.is_empty() {
         kinds.push(Kind::Generated);
@@ -117,6 +123,7 @@ fn render_variant_source(
 ) -> String {
     let mode = match kind {
         Kind::Flow => return emit_flow_source(name, compiled, variants),
+        Kind::MotionPass => return build_motion_pass_source(name, has_curl),
         Kind::Generated => ShaderMode::Generated,
         Kind::Mesh => ShaderMode::Mesh,
         Kind::Instanced => ShaderMode::Instanced,

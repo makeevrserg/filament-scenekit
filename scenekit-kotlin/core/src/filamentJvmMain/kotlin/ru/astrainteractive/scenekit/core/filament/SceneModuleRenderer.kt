@@ -1,12 +1,15 @@
 package ru.astrainteractive.scenekit.core.filament
 
 import com.google.android.filament.Engine
+import com.google.android.filament.Material
 import com.google.android.filament.EntityManager
 import com.google.android.filament.Scene
 import com.google.android.filament.Texture
 import com.google.android.filament.TextureSampler
 import ru.astrainteractive.scenekit.core.log.api.SceneLogger
+import ru.astrainteractive.scenekit.core.manifest.model.MotionMode
 import ru.astrainteractive.scenekit.core.manifest.model.RenderOptions
+import ru.astrainteractive.scenekit.core.manifest.util.motionMode
 import ru.astrainteractive.scenekit.core.manifest.util.skippedMaterials
 import ru.astrainteractive.scenekit.core.material.model.MeshKind
 import ru.astrainteractive.scenekit.core.pacing.memory.RenderBench
@@ -22,6 +25,7 @@ import java.nio.LongBuffer
 internal class SceneModuleRenderer(
     private val engine: Engine,
     private val scene: Scene,
+    private val motionPasses: MutableList<MotionPass>,
     private val description: SceneDescription,
     private val materials: MaterialLibrary,
     private val meshBuilder: SceneMeshBuilder,
@@ -47,7 +51,27 @@ internal class SceneModuleRenderer(
             engine.destroyEntity(chunk.entity)
             entities.destroy(chunk.entity)
             chunk.drawables.forEach { drawable -> materials.release(drawable.materialId, drawable.instance) }
+            chunk.pass?.let(::destroyPass)
             materials.instanceUploader.releaseTexture(chunk.texture)
+        }
+    }
+
+    private fun destroyPass(pass: MotionPass) {
+        motionPasses.remove(pass)
+        pass.close()
+    }
+
+    private fun resolvePassMaterial(parts: List<GeometryPart>): Material? {
+        return parts.firstNotNullOfOrNull { part ->
+            val id = part.materialId?.takeIf { candidate -> candidate !in options.skippedMaterials }
+            val state = id?.let(materials.catalog::resolveState)
+            state?.let {
+                materials.catalog.resolveShader(
+                    params = it.params,
+                    kind = MeshKind.MOTION_PASS,
+                    priority = Material.CompilerPriorityQueue.HIGH,
+                )?.material
+            }
         }
     }
 
@@ -93,7 +117,12 @@ internal class SceneModuleRenderer(
             .asFloatBuffer()
             .get(motionUniforms)
         module.chunks.orEmpty().forEach { chunk ->
-            chunk.drawables.forEach { drawable -> materials.setMotionUniforms(drawable.instance, motionUniforms) }
+            val pass = chunk.pass
+            if (pass != null) {
+                pass.setUniforms(motionUniforms)
+            } else {
+                chunk.drawables.forEach { drawable -> materials.setMotionUniforms(drawable.instance, motionUniforms) }
+            }
         }
     }
 
@@ -236,16 +265,19 @@ internal class SceneModuleRenderer(
                         shouldShow = shouldShow,
                     ),
                 )
+                chunk.pass?.isEnabled = chunk.isInScene
             }
         }
         return target
     }
 
     fun buildModuleChunks(module: ModuleInstances, node: Int): List<ModuleChunk> {
-        val kind = if (module.motionWidth > 0) MeshKind.MOTION else MeshKind.INSTANCED
+        val usesPass = module.motionWidth > 0 && options.motionMode == MotionMode.PASS
+        val kind = if (module.motionWidth > 0 && !usesPass) MeshKind.MOTION else MeshKind.INSTANCED
         val block = module.datablock?.let(description.datablocks::getOrNull)
         val geo = block?.let(meshBuilder::resolveGeometry)
-        val chunks = if (geo == null) {
+        val passMaterial = if (usesPass && geo != null) resolvePassMaterial(geo.parts) else null
+        val chunks = if (geo == null || (usesPass && passMaterial == null)) {
             emptyList()
         } else {
             (0 until module.count step chunkRows).mapNotNull { start ->
@@ -260,13 +292,22 @@ internal class SceneModuleRenderer(
                 } else {
                     materials.instanceUploader.buildInstanceTexture(capacityRows)
                 }
+                val pass = passMaterial?.let { material ->
+                    MotionPass(
+                        engine = engine,
+                        material = material,
+                        table = texture,
+                        rows = capacityRows,
+                    ).also(motionPasses::add)
+                }
+                val transforms = pass?.output ?: texture
                 val drawables = geo.parts.mapNotNull { part ->
                     val id = part.materialId?.takeIf { candidate -> candidate !in options.skippedMaterials }
                         ?: return@mapNotNull null
                     materials.instantiate(
                         id = id,
                         kind = kind,
-                        instanceTransforms = texture,
+                        instanceTransforms = transforms,
                         instanceSampler = instanceSampler,
                     )?.let { instance ->
                         Drawable(
@@ -277,6 +318,7 @@ internal class SceneModuleRenderer(
                     }
                 }
                 if (drawables.isEmpty()) {
+                    pass?.let(::destroyPass)
                     materials.instanceUploader.releaseTexture(texture)
                     return@mapNotNull null
                 }
@@ -286,6 +328,7 @@ internal class SceneModuleRenderer(
                     capacityRows = capacityRows,
                     texture = texture,
                     drawables = drawables,
+                    pass = pass,
                 )
             }
         }

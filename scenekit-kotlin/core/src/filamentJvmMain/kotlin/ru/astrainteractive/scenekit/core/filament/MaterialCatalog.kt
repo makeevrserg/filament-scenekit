@@ -48,6 +48,7 @@ internal class MaterialCatalog(
         return when (kind) {
             MeshKind.INSTANCED -> listOfNotNull(params.shaders[INSTANCED_SHADER])
             MeshKind.MOTION -> listOfNotNull(params.shaders[MOTION_SHADER])
+            MeshKind.MOTION_PASS -> listOfNotNull(params.shaders[MOTION_PASS_SHADER])
             MeshKind.FLOW -> listOfNotNull(params.shaders[FLOW_SHADER])
             MeshKind.IMPORTED -> listOfNotNull(params.shaders[MESH_SHADER], params.shaders[GENERATED_SHADER])
             MeshKind.GENERATED -> listOfNotNull(params.shaders[GENERATED_SHADER])
@@ -214,5 +215,6 @@ internal class MaterialCatalog(
         private const val INSTANCED_SHADER = "instanced"
         private const val FLOW_SHADER = "flow"
         private const val MOTION_SHADER = "motion"
+        private const val MOTION_PASS_SHADER = "motionPass"
     }
 }

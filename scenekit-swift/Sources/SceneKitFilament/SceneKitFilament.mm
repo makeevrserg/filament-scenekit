@@ -12,6 +12,7 @@
 #include <filament/LightManager.h>
 #include <filament/Material.h>
 #include <filament/MaterialInstance.h>
+#include <filament/RenderTarget.h>
 #include <filament/RenderableManager.h>
 #include <filament/Renderer.h>
 #include <filament/Scene.h>
@@ -29,12 +30,30 @@
 #include <ktxreader/Ktx1Reader.h>
 #include <utils/EntityManager.h>
 
+#include <algorithm>
+#include <vector>
+
 using namespace filament;
 using namespace filament::math;
 using utils::Entity;
 using utils::EntityManager;
 
+struct SKFMotionPass {
+    Scene *scene;
+    View *view;
+    Camera *camera;
+    Entity cameraEntity;
+    Entity renderable;
+    VertexBuffer *vertices;
+    IndexBuffer *indices;
+    MaterialInstance *instance;
+    Texture *output;
+    RenderTarget *target;
+    bool enabled = true;
+};
+
 struct SKFStage {
+    std::vector<SKFMotionPass *> motionPasses;
     Engine *engine;
     Renderer *renderer;
     Scene *scene;
@@ -213,8 +232,15 @@ void skf_stage_remove(SKFStage *stage, uint32_t entity) { stage->scene->remove(e
 
 size_t skf_stage_renderable_count(SKFStage *stage) { return stage->scene->getRenderableCount(); }
 
+static void renderMotionPasses(SKFStage *stage) {
+    for (SKFMotionPass *pass : stage->motionPasses) {
+        if (pass->enabled) stage->renderer->render(pass->view);
+    }
+}
+
 bool skf_stage_render(SKFStage *stage, SKFSwapChain *swapChain, uint64_t vsyncNanos) {
     if (!stage->renderer->beginFrame(reinterpret_cast<SwapChain *>(swapChain), vsyncNanos)) return false;
+    renderMotionPasses(stage);
     stage->renderer->render(stage->view);
     stage->renderer->endFrame();
     return true;
@@ -229,6 +255,7 @@ bool skf_stage_capture(SKFStage *stage, uint32_t width, uint32_t height, uint8_t
             e->flushAndWait();
             continue;
         }
+        renderMotionPasses(stage);
         stage->renderer->render(stage->view);
         stage->renderer->readPixels(0, 0, width, height,
             Texture::PixelBufferDescriptor(out, size_t(width) * height * 4, Texture::Format::RGBA, Texture::Type::UBYTE));
@@ -651,5 +678,84 @@ void skf_texture_generate_mipmaps(SKFEngine *engine, SKFTexture *texture) { T(te
 uint8_t skf_texture_levels(SKFTexture *texture) { return uint8_t(T(texture)->getLevels()); }
 
 void skf_texture_destroy(SKFEngine *engine, SKFTexture *texture) { E(engine)->destroy(T(texture)); }
+
+
+static const float motionPassTriangle[] = {-1, -1, 0, 1, 3, -1, 0, 1, -1, 3, 0, 1};
+static const uint16_t motionPassIndices[] = {0, 1, 2};
+
+SKFMotionPass *skf_motion_pass_create(SKFStage *stage, SKFMaterial *material, SKFTexture *table, uint32_t rows) {
+    Engine *e = stage->engine;
+    auto *pass = new SKFMotionPass();
+    pass->output = Texture::Builder()
+        .width(4).height(rows)
+        .levels(1)
+        .sampler(Texture::Sampler::SAMPLER_2D)
+        .format(Texture::InternalFormat::RGBA32F)
+        .usage(Texture::Usage::COLOR_ATTACHMENT | Texture::Usage::SAMPLEABLE)
+        .build(*e);
+    pass->target = RenderTarget::Builder().texture(RenderTarget::AttachmentPoint::COLOR, pass->output).build(*e);
+    pass->vertices = VertexBuffer::Builder()
+        .vertexCount(3)
+        .bufferCount(1)
+        .attribute(VertexAttribute::POSITION, 0, VertexBuffer::AttributeType::FLOAT4)
+        .build(*e);
+    pass->vertices->setBufferAt(*e, 0, backend::BufferDescriptor(motionPassTriangle, sizeof(motionPassTriangle)));
+    pass->indices = IndexBuffer::Builder().indexCount(3).bufferType(IndexBuffer::IndexType::USHORT).build(*e);
+    pass->indices->setBuffer(*e, backend::BufferDescriptor(motionPassIndices, sizeof(motionPassIndices)));
+    pass->instance = M(material)->createInstance("motionPass");
+    pass->instance->setParameter("instanceTransforms", T(table),
+        TextureSampler(TextureSampler::MinFilter::NEAREST, TextureSampler::MagFilter::NEAREST, TextureSampler::WrapMode::CLAMP_TO_EDGE));
+    pass->renderable = EntityManager::get().create();
+    RenderableManager::Builder(1)
+        .geometry(0, RenderableManager::PrimitiveType::TRIANGLES, pass->vertices, pass->indices, 0, 3)
+        .material(0, pass->instance)
+        .boundingBox({{0, 0, 0}, {1, 1, 1}})
+        .culling(false)
+        .castShadows(false)
+        .receiveShadows(false)
+        .build(*e, pass->renderable);
+    pass->scene = e->createScene();
+    pass->scene->addEntity(pass->renderable);
+    pass->cameraEntity = EntityManager::get().create();
+    pass->camera = e->createCamera(pass->cameraEntity);
+    pass->view = e->createView();
+    pass->view->setScene(pass->scene);
+    pass->view->setCamera(pass->camera);
+    pass->view->setRenderTarget(pass->target);
+    pass->view->setViewport({0, 0, 4, rows});
+    pass->view->setPostProcessingEnabled(false);
+    pass->view->setShadowingEnabled(false);
+    pass->view->setAntiAliasing(View::AntiAliasing::NONE);
+    pass->view->setDithering(View::Dithering::NONE);
+    pass->view->setFrustumCullingEnabled(false);
+    stage->motionPasses.push_back(pass);
+    return pass;
+}
+
+SKFTexture *skf_motion_pass_output(SKFMotionPass *pass) { return reinterpret_cast<SKFTexture *>(pass->output); }
+
+void skf_motion_pass_set_uniforms(SKFMotionPass *pass, const float *values, size_t count) {
+    pass->instance->setParameter("motion", reinterpret_cast<const float4 *>(values), count / 4);
+}
+
+void skf_motion_pass_set_enabled(SKFMotionPass *pass, bool enabled) { pass->enabled = enabled; }
+
+void skf_motion_pass_destroy(SKFStage *stage, SKFMotionPass *pass) {
+    Engine *e = stage->engine;
+    auto &passes = stage->motionPasses;
+    passes.erase(std::remove(passes.begin(), passes.end(), pass), passes.end());
+    e->destroy(pass->view);
+    e->destroy(pass->scene);
+    e->destroy(pass->renderable);
+    EntityManager::get().destroy(pass->renderable);
+    e->destroyCameraComponent(pass->cameraEntity);
+    EntityManager::get().destroy(pass->cameraEntity);
+    e->destroy(pass->instance);
+    e->destroy(pass->vertices);
+    e->destroy(pass->indices);
+    e->destroy(pass->target);
+    e->destroy(pass->output);
+    delete pass;
+}
 
 }

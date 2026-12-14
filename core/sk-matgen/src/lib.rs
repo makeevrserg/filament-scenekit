@@ -32,7 +32,7 @@ pub(crate) mod emit {
         pub(crate) use material_props::{
             build_shader_name, format_uniform_decl, resolve_blending, resolve_shading_model,
         };
-        pub(crate) use motion_glsl::build_motion_library;
+        pub(crate) use motion_glsl::{build_motion_library, build_motion_pass_source};
         pub(crate) use source_emit::emit_material_source;
         pub(crate) use variant_filter::format_variant_filter;
         mod flow_emit;

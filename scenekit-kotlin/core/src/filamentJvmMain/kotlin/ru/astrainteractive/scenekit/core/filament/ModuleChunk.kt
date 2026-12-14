@@ -8,6 +8,7 @@ internal class ModuleChunk(
     val capacityRows: Int,
     val texture: Texture,
     val drawables: List<Drawable>,
+    val pass: MotionPass?,
 ) {
     var rows: Int = rows
         private set

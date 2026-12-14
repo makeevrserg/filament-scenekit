@@ -2,7 +2,7 @@ use sk_core::motion::util::{
     PATH_STEP, SLOT_ATTRACT, SLOT_CURL_AXIS, SLOT_CURL_FOLLOW, SLOT_CURL_LIFE, SLOT_CURL_TIME,
     SLOT_GRID_COUNT, SLOT_GRID_SIZE, SLOT_MODULE_SCALE, SLOT_RANDOM_BASE, SLOT_RANDOM_OCTAVES,
     SLOT_RANDOM_OFFSETS, SLOT_RANDOM_POSITION, SLOT_RANDOM_ROTATION, TEXEL_BIRTH, TEXEL_GRID,
-    TEXEL_ORIENTATION, TEXEL_PATH,
+    TEXEL_ORIENTATION, TEXEL_PATH, UNIFORM_SLOTS,
 };
 use sk_core::noise::perlin::Perlin;
 
@@ -69,4 +69,42 @@ pub(crate) fn build_motion_library(has_curl: bool) -> String {
     append_motion_constants(&mut out, has_curl);
     out.push_str(if has_curl { MOTION } else { MOTION_RANDOM });
     out
+}
+
+pub(crate) fn build_motion_pass_source(name: &str, has_curl: bool) -> String {
+    format!(
+        "material {{
+    name : {name},
+    shadingModel : unlit,
+    vertexDomain : device,
+    blending : opaque,
+    culling : none,
+    depthWrite : false,
+    depthCulling : false,
+    shadowMultiplier : false,
+    flipUV : false,
+    variantFilter : [ skinning, stereo, shadowReceiver, vsm, ssr, fog ],
+    parameters : [
+        {{ type : sampler2d, format : float, precision : high, name : instanceTransforms }},
+        {{ type : float4[{UNIFORM_SLOTS}], name : motion, precision : high }}
+    ],
+    outputs : [
+        {{ name : skMatrix, target : color, type : float4, precision : high, location : 0 }}
+    ]
+}}
+vertex {{
+    void materialVertex(inout MaterialVertexInputs material) {{}}
+}}
+fragment {{
+    #define FILAMENT_WORKAROUND_BYPASS_FRAG_OUTPUT_COPY
+{library}
+    void material(inout MaterialInputs material) {{
+        prepareMaterial(material);
+        ivec2 sk_texel = ivec2(gl_FragCoord.xy);
+        output_skMatrix = sk_motion_matrix(sk_texel.y)[sk_texel.x];
+    }}
+}}
+",
+        library = build_motion_library(has_curl)
+    )
 }

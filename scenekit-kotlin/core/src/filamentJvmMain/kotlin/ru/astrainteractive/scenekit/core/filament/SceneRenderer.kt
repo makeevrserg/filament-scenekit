@@ -150,6 +150,7 @@ internal class SceneRenderer(
     private val moduleRenderer = SceneModuleRenderer(
         engine = engine,
         scene = scene,
+        motionPasses = stage.motionPasses,
         description = description,
         materials = materials,
         meshBuilder = meshBuilder,

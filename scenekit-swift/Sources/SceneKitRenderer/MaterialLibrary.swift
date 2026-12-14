@@ -51,6 +51,15 @@ internal final class MaterialLibrary {
 
     internal func hasMotion(_ id: String) -> Bool { state(id)?.params.shaders["motion"] != nil }
 
+    internal func hasMotionPass(_ id: String) -> Bool {
+        let shaders: [String: String] = state(id)?.params.shaders ?? [:]
+        return shaders["motionPass"] != nil && shaders["instanced"] != nil
+    }
+
+    internal func motionPassMaterial(_ id: String) -> OpaquePointer? {
+        state(id).flatMap { resolveShader($0.params, kind: .motionPass, priority: SKFCompileHigh)?.material }
+    }
+
     internal func prepare(_ id: String, kind: MeshKind, priority: SKFCompilePriority) {
         guard let state = state(id) else {
             return
@@ -159,6 +168,9 @@ internal final class MaterialLibrary {
 
         case .motion:
             [params.shaders["motion"]].compactMap(\.self)
+
+        case .motionPass:
+            [params.shaders["motionPass"]].compactMap(\.self)
 
         case .flow:
             [params.shaders["flow"]].compactMap(\.self)

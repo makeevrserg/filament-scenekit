@@ -17,6 +17,7 @@ typedef struct SKFVertexBuffer SKFVertexBuffer;
 typedef struct SKFIndexBuffer SKFIndexBuffer;
 typedef struct SKFTexture SKFTexture;
 typedef struct SKFRenderableBuilder SKFRenderableBuilder;
+typedef struct SKFMotionPass SKFMotionPass;
 
 typedef enum {
     SKFLightPoint = 0,
@@ -242,6 +243,12 @@ void skf_texture_set_image(SKFEngine *engine, SKFTexture *texture, uint32_t leve
 void skf_texture_generate_mipmaps(SKFEngine *engine, SKFTexture *texture);
 uint8_t skf_texture_levels(SKFTexture *texture);
 void skf_texture_destroy(SKFEngine *engine, SKFTexture *texture);
+
+SKFMotionPass *skf_motion_pass_create(SKFStage *stage, SKFMaterial *material, SKFTexture *table, uint32_t rows);
+SKFTexture *skf_motion_pass_output(SKFMotionPass *pass);
+void skf_motion_pass_set_uniforms(SKFMotionPass *pass, const float *values, size_t count);
+void skf_motion_pass_set_enabled(SKFMotionPass *pass, bool enabled);
+void skf_motion_pass_destroy(SKFStage *stage, SKFMotionPass *pass);
 
 #ifdef __cplusplus
 }

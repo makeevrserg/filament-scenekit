@@ -6,4 +6,5 @@ internal enum class MeshKind {
     INSTANCED,
     FLOW,
     MOTION,
+    MOTION_PASS,
 }

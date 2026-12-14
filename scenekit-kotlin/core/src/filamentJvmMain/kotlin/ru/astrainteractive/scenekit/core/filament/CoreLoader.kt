@@ -7,9 +7,11 @@ import kotlinx.coroutines.withContext
 import okio.ByteString.Companion.toByteString
 import ru.astrainteractive.scenekit.core.folder.okio.SceneFolder
 import ru.astrainteractive.scenekit.core.log.api.SceneLogger
+import ru.astrainteractive.scenekit.core.manifest.model.MotionMode
 import ru.astrainteractive.scenekit.core.manifest.model.RenderOptions
 import ru.astrainteractive.scenekit.core.manifest.util.buildMotionCommand
 import ru.astrainteractive.scenekit.core.manifest.util.isIndirectLightDisabled
+import ru.astrainteractive.scenekit.core.manifest.util.motionMode
 import ru.astrainteractive.scenekit.core.manifest.util.skippedMaterials
 import ru.astrainteractive.scenekit.core.pacing.memory.LoadTiming
 import ru.astrainteractive.scenekit.core.pacing.model.LoadStage
@@ -25,6 +27,8 @@ private const val SOURCE_MANIFEST = "manifest.json"
 private const val PACKED_PARAMS_ROOT = "packed/materials"
 private const val PARAMS_ROOT = "materials"
 private const val MOTION_SHADER = "motion"
+private const val MOTION_PASS_SHADER = "motionPass"
+private const val INSTANCED_SHADER = "instanced"
 private const val LOG_TAG = "SceneKitCoreLoader"
 
 private fun collectBlockMaterialIds(block: DatablockDesc, skipped: Set<String>): List<String> {
@@ -131,9 +135,17 @@ internal suspend fun loadSceneCore(
             options = options,
         )
         loadJob.ensureActive()
+        val requiredShaders = when (options.motionMode) {
+            MotionMode.CPU -> null
+            MotionMode.PASS -> listOf(MOTION_PASS_SHADER, INSTANCED_SHADER)
+            MotionMode.VERTEX -> listOf(MOTION_SHADER)
+        }
         val motionDatablocks = description.datablocks.indices.filter { index ->
             val ids = collectBlockMaterialIds(description.datablocks[index], skipped)
-            ids.isNotEmpty() && ids.all { id -> preloadedMaterials[id]?.params?.shaders?.containsKey(MOTION_SHADER) == true }
+            requiredShaders != null && ids.isNotEmpty() && ids.all { id ->
+                val shaders = preloadedMaterials[id]?.params?.shaders.orEmpty()
+                requiredShaders.all(shaders::containsKey)
+            }
         }
         if (motionDatablocks.isNotEmpty()) {
             loaded.command(buildMotionCommand(motionDatablocks).encode())

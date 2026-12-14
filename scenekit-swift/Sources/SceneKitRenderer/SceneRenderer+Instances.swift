@@ -2,6 +2,8 @@ import Foundation
 import SceneKitFilament
 
 extension SceneRenderer {
+    internal var motionMode: MotionMode { .current }
+
     internal func buildModuleChunks(_ module: ModuleInstances, node: Int) -> [ModuleChunk] {
         let chunks: [ModuleChunk] = buildChunks(
             datablock: module.datablock,
@@ -21,9 +23,16 @@ extension SceneRenderer {
     }
 
     private func buildChunks(datablock: UInt32?, count: Int, motionWidth: Int) -> [ModuleChunk] {
-        let kind: MeshKind = motionWidth > 0 ? .motion : .instanced
+        let usesPass: Bool = motionWidth > 0 && motionMode == .pass
+        let kind: MeshKind = motionWidth > 0 && !usesPass ? .motion : .instanced
         guard let datablock, let block = description.datablocks[safe: Int(datablock)], let geo = geometryFor(block)
         else {
+            return []
+        }
+        let passMaterial: OpaquePointer? = usesPass
+            ? geo.parts.lazy.compactMap(\.materialId).compactMap(materials.motionPassMaterial).first
+            : nil
+        if usesPass, passMaterial == nil {
             return []
         }
         return stride(from: 0, to: count, by: chunkRows).compactMap { start in
@@ -32,15 +41,20 @@ extension SceneRenderer {
                 rows: rows,
                 columns: motionWidth > 0 ? motionWidth : MaterialLibrary.instanceColumns
             )
+            let pass: OpaquePointer? = passMaterial.flatMap { material in
+                skf_motion_pass_create(stage.stage, material, texture, UInt32(rows))
+            }
+            let transforms: OpaquePointer = pass.flatMap(skf_motion_pass_output) ?? texture
             let drawables: [Drawable] = geo.parts.compactMap { part -> Drawable? in
                 guard let id = part.materialId,
-                    let instance = materials.instantiate(id, kind: kind, instanceTransforms: texture)
+                    let instance = materials.instantiate(id, kind: kind, instanceTransforms: transforms)
                 else {
                     return nil
                 }
                 return Drawable(part: part, materialId: id, instance: instance)
             }
             if drawables.isEmpty {
+                if let pass { skf_motion_pass_destroy(stage.stage, pass) }
                 materials.releaseTexture(texture)
                 return nil
             }
@@ -48,7 +62,8 @@ extension SceneRenderer {
                 entity: renderable(drawables, instances: rows),
                 rows: rows,
                 texture: texture,
-                drawables: drawables
+                drawables: drawables,
+                pass: pass
             )
         }
     }
@@ -58,6 +73,7 @@ extension SceneRenderer {
             skf_stage_remove(stage.stage, chunk.entity)
             skf_entity_destroy(engine, chunk.entity)
             chunk.drawables.forEach { materials.release($0.materialId, instance: $0.instance) }
+            if let pass = chunk.pass { skf_motion_pass_destroy(stage.stage, pass) }
             materials.releaseTexture(chunk.texture)
         }
     }
@@ -132,19 +148,26 @@ extension SceneRenderer {
         }
         for chunk in chunks {
             if isMoved, isBuilt { setWorld(chunk.entity, node) }
-            if isToggled { chunk.inScene = toggle(chunk.entity, chunk.inScene, show) }
+            if isToggled {
+                chunk.inScene = toggle(chunk.entity, chunk.inScene, show)
+                if let pass = chunk.pass { skf_motion_pass_set_enabled(pass, chunk.inScene) }
+            }
         }
         return target
     }
 
     internal func moduleKind(_ module: Sceneapi_V1_ModuleFrame) -> MeshKind {
-        module.hasMotion ? .motion : .instanced
+        module.hasMotion && motionMode == .vertex ? .motion : .instanced
     }
 
     internal func enableMotion() throws {
+        guard motionMode != .cpu else {
+            return
+        }
         let datablocks: [Int] = description.datablocks.indices.filter { index in
             let ids: [String] = materialIds(description.datablocks[index])
-            return !ids.isEmpty && ids.allSatisfy(materials.hasMotion)
+            let isSupported: (String) -> Bool = motionMode == .pass ? materials.hasMotionPass : materials.hasMotion
+            return !ids.isEmpty && ids.allSatisfy(isSupported)
         }
         guard !datablocks.isEmpty else {
             return
@@ -166,7 +189,11 @@ extension SceneRenderer {
         let uniforms: UnsafeRawBufferPointer = span(motion.uniforms)
         motionUniforms = Array(uniforms.bindMemory(to: Float.self))
         for chunk in module.chunks {
-            chunk.drawables.forEach { materials.setMotionUniforms($0.instance, motionUniforms) }
+            if let pass = chunk.pass {
+                motionUniforms.withUnsafeBufferPointer { skf_motion_pass_set_uniforms(pass, $0.baseAddress, $0.count) }
+            } else {
+                chunk.drawables.forEach { materials.setMotionUniforms($0.instance, motionUniforms) }
+            }
         }
     }
 
