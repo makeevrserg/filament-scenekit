@@ -107,3 +107,33 @@ impl Session {
         self.publisher.data()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::v1::{Reset, SetNumber};
+
+    fn command(action: Action) -> Command {
+        Command {
+            action: Some(action),
+        }
+    }
+
+    #[test]
+    fn reset_restores_initial_binding() {
+        let json = r#"{"bindings":[{"id":"x","kind":"number","default":{"value":0.0}}]}"#;
+        let mut session = Session::load(json).expect("load");
+        session
+            .apply(command(Action::SetNumber(SetNumber {
+                id: "x".into(),
+                value: 5.0,
+            })))
+            .expect("set");
+        session.tick(Duration::from_millis(16));
+        assert_eq!(session.scene().find_binding("x"), Some(Value::Number(5.0)));
+        session
+            .apply(command(Action::Reset(Reset {})))
+            .expect("reset");
+        assert_eq!(session.scene().find_binding("x"), Some(Value::Number(0.0)));
+    }
+}

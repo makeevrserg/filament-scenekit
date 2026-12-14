@@ -211,3 +211,38 @@ pub fn compute_mesh_quats(
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::compute_mesh_quats;
+
+    #[test]
+    fn cube_quats_are_unit_with_non_negative_w() {
+        let positions: Vec<f32> = [
+            [-1.0, -1.0, -1.0],
+            [1.0, -1.0, -1.0],
+            [1.0, 1.0, -1.0],
+            [-1.0, 1.0, -1.0],
+            [-1.0, -1.0, 1.0],
+            [1.0, -1.0, 1.0],
+            [1.0, 1.0, 1.0],
+            [-1.0, 1.0, 1.0],
+        ]
+        .concat();
+        let indices: Vec<u32> = vec![
+            0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 1, 2, 6, 1, 6,
+            5, 0, 4, 7, 0, 7, 3,
+        ];
+        let quats = compute_mesh_quats(&positions, None, None, None, &indices);
+        assert_eq!(quats.len(), 8 * 4);
+        for quat in quats.chunks_exact(4) {
+            let len = quat
+                .iter()
+                .map(|&value| (value as f32 / 32767.0).powi(2))
+                .sum::<f32>()
+                .sqrt();
+            assert!((len - 1.0).abs() < 1e-3, "len {len}");
+            assert!(quat[3] >= 0);
+        }
+    }
+}
