@@ -2,10 +2,13 @@ use crate::model::{
     DeformRestPart, DeformedMesh, DeformedMeshView, Exchange, FrameView, GeometryGroup,
     GeometryView, SkCore, SkError,
 };
-use crate::util::{decode_floats, encode_floats, push_le_f32s, push_le_i16s, push_le_u32s};
+use crate::util::{
+    decode_floats, decode_u32s, encode_floats, push_le_f32s, push_le_i16s, push_le_u32s,
+};
 use parking_lot::Mutex;
 use prost::Message as _;
 use sk_api::session::model::Session;
+use sk_core::math::util::compute_mesh_quats;
 use std::collections::HashMap;
 use std::str::from_utf8;
 use std::sync::Arc;
@@ -84,10 +87,14 @@ impl SkCore {
         part_index: u32,
         positions: Vec<u8>,
         normals: Vec<u8>,
+        uvs: Vec<u8>,
+        indices: Vec<u8>,
     ) {
         let rest = DeformRestPart {
             positions: decode_floats(&positions),
             normals: decode_floats(&normals),
+            uvs: decode_floats(&uvs),
+            indices: decode_u32s(&indices),
         };
         self.exchange
             .lock()
@@ -118,14 +125,25 @@ impl SkCore {
         deform_normals.extend_from_slice(&rest.normals);
         let stack = session.scene().build_deform_stack(&node_uid);
         stack.apply(deform_points, deform_normals);
+        let normal_slice = (!deform_normals.is_empty()).then_some(deform_normals.as_slice());
+        let uv_slice = (!rest.uvs.is_empty()).then_some(rest.uvs.as_slice());
+        let quats = compute_mesh_quats(
+            deform_points,
+            normal_slice,
+            uv_slice,
+            None,
+            &rest.indices,
+        );
         deformed.clear();
         let positions = push_le_f32s(deformed, deform_points);
         let normals = push_le_f32s(deformed, deform_normals);
+        let tangents = push_le_i16s(deformed, &quats);
         Some(DeformedMeshView {
             address: deformed.as_ptr().expose_provenance() as u64,
             length: deformed.len() as u32,
             positions,
             normals,
+            tangents,
         })
     }
 

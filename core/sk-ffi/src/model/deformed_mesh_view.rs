@@ -6,4 +6,5 @@ pub struct DeformedMeshView {
     pub length: u32,
     pub positions: ByteRange,
     pub normals: ByteRange,
+    pub tangents: ByteRange,
 }

@@ -13,7 +13,10 @@ use crate::scene::model::{
 use crate::scene::util::{
     build_empty_module_output, collect_ancestors, compute_local_matrix, replace_text,
 };
+use rayon::prelude::{IntoParallelRefIterator as _, ParallelIterator as _};
 use std::collections::HashMap;
+
+const PARALLEL_THRESHOLD: usize = 2048;
 
 fn collect_source_meshes<'a>(
     ctx: &Context<'a>,
@@ -143,7 +146,13 @@ fn apply_cloner_effectors(
     }
 }
 
+fn build_instance_mat4(instance: &Instance) -> Mat4 {
+    let rotation = build_quat_from_euler_xyz_degrees(instance.euler) * instance.rotation;
+    build_mat4_from_trs(instance.position, rotation, instance.scale)
+}
+
 fn write_cloner_transforms(
+    ctx: &Context<'_>,
     instances: &[Instance],
     selection: &[usize],
     slots: &[Vec<ModuleSlot>],
@@ -153,12 +162,23 @@ fn write_cloner_transforms(
     for module in &mut output.modules {
         module.transforms.reserve(estimate);
     }
-    for (instance, &slot) in instances.iter().zip(selection.iter()) {
-        let rotation = build_quat_from_euler_xyz_degrees(instance.euler) * instance.rotation;
-        let clone = build_mat4_from_trs(instance.position, rotation, instance.scale);
-        for slot_entry in slots.get(slot).into_iter().flatten() {
-            let transform = (clone * slot_entry.orientation).0;
-            output.modules[slot_entry.module].transforms.push(transform);
+    if ctx.workers.count() >= 2 && instances.len() >= PARALLEL_THRESHOLD {
+        let clones: Vec<Mat4> = ctx
+            .workers
+            .run(|| instances.par_iter().map(build_instance_mat4).collect());
+        for (clone, &slot) in clones.into_iter().zip(selection.iter()) {
+            for slot_entry in slots.get(slot).into_iter().flatten() {
+                let transform = (clone * slot_entry.orientation).0;
+                output.modules[slot_entry.module].transforms.push(transform);
+            }
+        }
+    } else {
+        for (instance, &slot) in instances.iter().zip(selection.iter()) {
+            let clone = build_instance_mat4(instance);
+            for slot_entry in slots.get(slot).into_iter().flatten() {
+                let transform = (clone * slot_entry.orientation).0;
+                output.modules[slot_entry.module].transforms.push(transform);
+            }
         }
     }
 }
@@ -221,7 +241,7 @@ pub(crate) fn update_cloner_output(
             module.motion = None;
         }
         apply_cloner_effectors(ctx, node_index, def, &cloner_world, instances, curl_paths);
-        write_cloner_transforms(instances, selection, &slots, output);
+        write_cloner_transforms(ctx, instances, selection, &slots, output);
     }
     replace_text(&mut output.id, id);
     replace_text(&mut output.node, &ctx.manifest.nodes[node_index].uid);

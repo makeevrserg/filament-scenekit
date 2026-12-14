@@ -4,6 +4,8 @@ use std::collections::HashMap;
 pub(crate) struct DeformRestPart {
     pub(crate) positions: Vec<f32>,
     pub(crate) normals: Vec<f32>,
+    pub(crate) uvs: Vec<f32>,
+    pub(crate) indices: Vec<u32>,
 }
 
 pub(crate) struct Exchange {
