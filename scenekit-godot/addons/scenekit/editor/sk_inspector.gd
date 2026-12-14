@@ -1,6 +1,8 @@
 @tool
 extends EditorInspectorPlugin
 
+const PreviewHudScript := preload("res://addons/scenekit/preview/sk_preview_hud.gd")
+
 
 func _can_handle(object: Object) -> bool:
 	return object is SKScene
@@ -94,19 +96,39 @@ func _row(binding: SKBinding) -> HBoxContainer:
 
 func _number_row(scene: SKScene, binding: SKBinding) -> Control:
 	var row := _row(binding)
+	var initial := float(scene.preview_values.get(binding.id, binding.default_number))
+	var cfg: Dictionary = PreviewHudScript.resolve_number_range(binding, initial)
+	var has_range := bool(cfg.has_range)
+	var slider := HSlider.new()
+	slider.min_value = float(cfg.slider_min)
+	slider.max_value = float(cfg.slider_max)
+	slider.step = float(cfg.step)
+	slider.value = clampf(initial, slider.min_value, slider.max_value)
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var spin := SpinBox.new()
 	spin.step = 0.001
-	spin.allow_greater = true
-	spin.allow_lesser = true
-	if binding.maximum > binding.minimum:
-		spin.min_value = binding.minimum
-		spin.max_value = binding.maximum
-	else:
-		spin.min_value = -1000000.0
-		spin.max_value = 1000000.0
-	spin.value = float(scene.preview_values.get(binding.id, binding.default_number))
-	spin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	spin.value_changed.connect(func(value: float): scene.set_preview_value(binding.id, value))
+	spin.allow_greater = not has_range
+	spin.allow_lesser = not has_range
+	spin.min_value = float(cfg.spin_min)
+	spin.max_value = float(cfg.spin_max)
+	spin.value = initial
+	spin.custom_minimum_size.x = 76.0
+	var updating := [false]
+	slider.value_changed.connect(func(value: float):
+		if updating[0]:
+			return
+		updating[0] = true
+		spin.value = value
+		scene.set_preview_value(binding.id, value)
+		updating[0] = false)
+	spin.value_changed.connect(func(value: float):
+		if updating[0]:
+			return
+		updating[0] = true
+		slider.value = clampf(value, slider.min_value, slider.max_value)
+		scene.set_preview_value(binding.id, value)
+		updating[0] = false)
+	row.add_child(slider)
 	row.add_child(spin)
 	return row
 

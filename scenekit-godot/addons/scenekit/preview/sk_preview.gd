@@ -7,12 +7,15 @@ const LIGHT_ENERGY_DIVISOR := 100000.0
 
 var core: Object
 var is_ready := false
+var free_camera := false
 var last_events := PackedStringArray()
 var stats := {"tick_ms": 0.0, "apply_ms": 0.0, "instances": 0, "modules": 0}
 
 var _root: Node3D
 var _manifest: Dictionary
 var _built: Dictionary
+var _camera: Camera3D
+var _camera_index := -1
 var _mesh_nodes := {}
 var _lights := {}
 var _modules := {}
@@ -65,11 +68,14 @@ func load_built(owner: Node3D, built: Dictionary, scrub_clip: String, values: Di
 
 func clear() -> void:
 	is_ready = false
+	free_camera = false
 	if _root != null and is_instance_valid(_root):
 		if _root.get_parent() != null:
 			_root.get_parent().remove_child(_root)
 		_root.free()
 	_root = null
+	_camera = null
+	_camera_index = -1
 	_mesh_nodes.clear()
 	_lights.clear()
 	_modules.clear()
@@ -106,6 +112,31 @@ func scrub(seconds: float) -> void:
 	var fraction := clampf(seconds / _clip_duration, 0.0, 1.0) if _clip_duration > 0.0 else 0.0
 	core.set_binding(SCRUB_BINDING, fraction)
 	step(0.0)
+
+
+func active_camera() -> Camera3D:
+	return _camera
+
+
+func scene_camera_transform() -> Transform3D:
+	if not is_ready or _camera_index < 0:
+		return Transform3D.IDENTITY
+	var worlds: PackedFloat32Array = core.node_worlds()
+	if (_camera_index + 1) * 16 > worlds.size():
+		return Transform3D.IDENTITY
+	return transform_at(worlds, _camera_index)
+
+
+func sim_time() -> float:
+	if core == null or not is_ready:
+		return 0.0
+	return float(core.time())
+
+
+func layer_states() -> Dictionary:
+	if core == null or not is_ready:
+		return {}
+	return core.layer_states()
 
 
 func _build_visuals() -> void:
@@ -161,6 +192,82 @@ func _build_visuals() -> void:
 			total += int(module.count)
 	stats.instances = total
 	stats.modules = _modules.size()
+	if not Engine.is_editor_hint():
+		_build_runtime_camera(nodes)
+		_build_runtime_environment()
+
+
+func _build_runtime_camera(nodes: Array) -> void:
+	var active_id := String(_manifest.get("activeCamera", ""))
+	var fallback_index := -1
+	for index in nodes.size():
+		var node: Dictionary = nodes[index]
+		if String(node.get("kind", "")) != "camera":
+			continue
+		if fallback_index < 0:
+			fallback_index = index
+		if active_id != "" and String(node.get("camera", "")) == active_id:
+			_camera_index = index
+			break
+	if _camera_index < 0:
+		_camera_index = fallback_index
+	var camera := Camera3D.new()
+	camera.name = "_SKPreviewCamera"
+	var cam_id := String(nodes[_camera_index].get("camera", "")) if _camera_index >= 0 else active_id
+	for entry in _manifest.get("cameras", []):
+		if String(entry.get("id", "")) == cam_id:
+			camera.fov = clampf(rad_to_deg(float(entry.get("yfov", 0.785))), 5.0, 170.0)
+			camera.near = maxf(float(entry.get("znear", 0.05)), 0.001)
+			camera.far = maxf(float(entry.get("zfar", 1000.0)), camera.near + 1.0)
+			break
+	_root.add_child(camera, false, Node.INTERNAL_MODE_FRONT)
+	camera.current = true
+	_camera = camera
+
+
+func _build_runtime_environment() -> void:
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	var bg_color := Color.BLACK
+	var has_ibl := false
+	var scene_block: Dictionary = _manifest.get("scene", {})
+	for item in scene_block.get("environments", []):
+		var source: Dictionary = item.get("source", {})
+		var source_type := String(source.get("type", ""))
+		if source_type == "color":
+			var rgb: Array = source.get("color", [0.0, 0.0, 0.0])
+			if rgb.size() >= 3:
+				bg_color = Color(float(rgb[0]), float(rgb[1]), float(rgb[2]))
+		elif source_type == "custom":
+			has_ibl = true
+	env.background_color = bg_color
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.28, 0.30, 0.36)
+	env.ambient_light_energy = 0.35 if has_ibl else 0.05
+	var render_settings: Dictionary = _manifest.get("renderSettings", {})
+	var tone: Dictionary = render_settings.get("toneMapping", {})
+	match String(tone.get("operator", "ACES")):
+		"FILMIC":
+			env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+		"LINEAR":
+			env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+		"AGX":
+			env.tonemap_mode = Environment.TONE_MAPPER_AGX
+		_:
+			env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	var exposure_ev := float(tone.get("exposure", 0.0))
+	env.tonemap_exposure = clampf(pow(2.0, exposure_ev), 0.25, 4.0)
+	var bloom: Dictionary = render_settings.get("bloom", {})
+	if bool(bloom.get("enabled", false)):
+		env.glow_enabled = true
+		env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
+		env.glow_intensity = 0.65
+		env.glow_bloom = clampf(float(bloom.get("strength", 0.2)), 0.05, 0.5)
+		env.glow_hdr_threshold = 0.85
+	var world_env := WorldEnvironment.new()
+	world_env.name = "_SKPreviewWorldEnv"
+	world_env.environment = env
+	_root.add_child(world_env, false, Node.INTERNAL_MODE_FRONT)
 
 
 func _hide_subtree(nodes: Array, index: int, hidden: Dictionary) -> void:
@@ -279,4 +386,7 @@ func apply() -> void:
 			if properties.has(pointer):
 				var watched: Dictionary = _watch[pointer]
 				SKMatShader.apply_property(watched.material, watched.uniforms, watched.property, properties[pointer])
+	if _camera != null and _camera_index >= 0 and not free_camera:
+		if (_camera_index + 1) * 16 <= worlds.size():
+			_camera.transform = transform_at(worlds, _camera_index)
 	stats.apply_ms = (Time.get_ticks_usec() - started) / 1000.0
