@@ -8,13 +8,21 @@ pub(crate) const COLOR_ROW_BYTES: usize = 4 * size_of::<f32>();
 const UNIT_SCALE: [f32; 3] = [1.0; 3];
 const CHUNK_FLOATS: usize = 16;
 
-fn store_chunk(target: &mut [u8], values: &[f32]) -> bool {
-    let mut bytes = [0u8; CHUNK_FLOATS * size_of::<f32>()];
-    let encoded = &mut bytes[..target.len()];
-    let (slots, _) = encoded.as_chunks_mut::<{ size_of::<f32>() }>();
+fn write_le_floats(target: &mut [u8], values: &[f32]) {
+    let (slots, _) = target.as_chunks_mut::<{ size_of::<f32>() }>();
     for (slot, value) in slots.iter_mut().zip(values) {
         *slot = value.to_le_bytes();
     }
+}
+
+fn store_chunk(target: &mut [u8], values: &[f32], already_changed: bool) -> bool {
+    if already_changed {
+        write_le_floats(target, values);
+        return true;
+    }
+    let mut bytes = [0u8; CHUNK_FLOATS * size_of::<f32>()];
+    let encoded = &mut bytes[..target.len()];
+    write_le_floats(encoded, values);
     if target == encoded {
         return false;
     }
@@ -26,10 +34,13 @@ pub(crate) fn store_rows<const N: usize>(
     out: &mut [u8],
     rows: impl Iterator<Item = [f32; N]>,
 ) -> bool {
+    const {
+        assert!(N <= CHUNK_FLOATS);
+    }
     out.chunks_exact_mut(N * size_of::<f32>())
         .zip(rows)
         .fold(false, |overwritten, (target, row)| {
-            overwritten | store_chunk(target, &row)
+            store_chunk(target, &row, overwritten)
         })
 }
 
@@ -38,7 +49,7 @@ pub(crate) fn store_floats(out: &mut [u8], values: &[f32]) -> bool {
     out.chunks_mut(chunk_bytes)
         .zip(values.chunks(CHUNK_FLOATS))
         .fold(false, |overwritten, (target, chunk)| {
-            overwritten | store_chunk(target, chunk)
+            store_chunk(target, chunk, overwritten)
         })
 }
 

@@ -7,6 +7,10 @@ version = "0.2.0"
 edition = "2024"
 publish = false
 
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
 [workspace.lints.rust]
 unsafe_code = "deny"
 unreachable_pub = "warn"

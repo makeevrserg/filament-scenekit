@@ -53,6 +53,20 @@ impl Prepared {
         datablocks
     }
 
+    pub fn select_motion_curl_datablocks(&self) -> Vec<String> {
+        let mut datablocks: Vec<String> = self
+            .plan
+            .generators
+            .iter()
+            .filter_map(|generator| generator.motion.as_ref())
+            .filter(|program| program.curl.is_some() || program.attract.is_some())
+            .flat_map(|program| program.datablocks.iter().cloned())
+            .collect();
+        datablocks.sort_unstable();
+        datablocks.dedup();
+        datablocks
+    }
+
     pub fn select_property_pointers(&self) -> impl Iterator<Item = &str> {
         self.plan
             .properties

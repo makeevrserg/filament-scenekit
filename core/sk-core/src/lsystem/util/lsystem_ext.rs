@@ -84,14 +84,21 @@ fn build_derive_key(
 }
 
 fn refresh_grammar(system: &mut LSystem, recipe: &Recipe) {
-    let param_names: Vec<String> = recipe.params.keys().cloned().collect();
+    let same_params = system.source.param_names.len() == recipe.params.len()
+        && system
+            .source
+            .param_names
+            .iter()
+            .zip(recipe.params.keys())
+            .all(|(existing, current)| existing == current);
     let changed = system.grammar.is_none()
         || system.source.premise != recipe.premise
         || system.source.rules != recipe.rules
-        || system.source.param_names != param_names;
+        || !same_params;
     if !changed {
         return;
     }
+    let param_names: Vec<String> = recipe.params.keys().cloned().collect();
     system.source = GrammarSource {
         premise: recipe.premise.clone(),
         rules: recipe.rules.clone(),

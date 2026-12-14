@@ -6,6 +6,9 @@ impl MeshBuffers {
         for [_, v] in pairs {
             *v = 1.0 - *v;
         }
+        for value in &mut self.tangents {
+            *value = value.saturating_neg();
+        }
     }
 
     pub fn compute_bounds(&self) -> [f32; 6] {

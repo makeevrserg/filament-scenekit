@@ -203,8 +203,6 @@ impl CurlPaths {
         }
         let share = missing.div_ceil(tracers * SEGMENTS_PER_TRACER);
         let segments = whole.split_by_work(share);
-        workers.drain(segments.into_iter(), |segment| {
-            segment.extend(noise, params)
-        });
+        workers.drain_vec(segments, |segment| segment.extend(noise, params));
     }
 }

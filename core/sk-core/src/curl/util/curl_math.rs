@@ -1,7 +1,7 @@
 use crate::curl::model::{DampingPoint, DriveTiming, PathSample};
 use crate::manifest::model::{Curl, Drive};
 use crate::math::model::{Quat, Vec3};
-use crate::math::util::{add, compute_length, lerp, mul, normalize, smoothstep, sub};
+use crate::math::util::{add, lerp, mul, normalize, smoothstep, sub};
 use crate::noise::api::Noise;
 use crate::noise::util::{compute_fbm, compute_seed_offset, hash01};
 use std::array::from_fn;
@@ -180,6 +180,6 @@ pub(crate) fn sample_path(path: &[Vec3], distance: f32) -> PathSample {
     let tangent = sub(end, start);
     PathSample {
         point: add(start, mul(tangent, fraction)),
-        tangent: normalize(tangent).filter(|_| compute_length(tangent) > 0.0),
+        tangent: normalize(tangent),
     }
 }

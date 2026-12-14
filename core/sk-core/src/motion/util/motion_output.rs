@@ -1,12 +1,17 @@
 use crate::curl::util::{compute_motion_row, trace_motion_paths};
 use crate::effector::model::EffectorCache;
+use crate::effector::util::compute_random_frame;
 use crate::manifest::model::{Curl, Distribution, EffectorParams, Grid};
 use crate::math::model::Vec3;
+use crate::math::util::{add, mul};
 use crate::motion::model::{ModuleMotion, ModuleSlot, MotionInput, MotionState};
 use crate::motion::util::{TEXEL_PATH, build_motion_uniforms};
+use crate::noise::util::compute_fbm;
+use crate::parallel::util::build_serial_worker_pool;
 use crate::scene::model::{Context, ModuleOutput};
 
 const TEXEL_FLOATS: usize = 4;
+const SCALE_CHANNEL: usize = 6;
 
 fn build_empty_module_motion() -> ModuleMotion {
     ModuleMotion {
@@ -23,6 +28,7 @@ fn write_module_row(
     grid_texel: [f32; 4],
     birth: f32,
     slot_entry: &ModuleSlot,
+    pre_scale: f32,
     path: &[Vec3],
     points: usize,
 ) {
@@ -33,10 +39,10 @@ fn write_module_row(
     let matrix = &slot_entry.orientation.0;
     for axis in 0..3 {
         table.extend_from_slice(&[
-            matrix[axis],
-            matrix[4 + axis],
-            matrix[8 + axis],
-            matrix[12 + axis],
+            matrix[axis] * pre_scale,
+            matrix[4 + axis] * pre_scale,
+            matrix[8 + axis] * pre_scale,
+            matrix[12 + axis] * pre_scale,
         ]);
     }
     for point in &path[..length] {
@@ -46,32 +52,67 @@ fn write_module_row(
     motion.rows += 1;
 }
 
+fn compute_pre_scales(ctx: &Context, input: &MotionInput) -> Vec<f32> {
+    let count = input.instances.len();
+    let Some(pre_slot) = input.program.pre_random else {
+        return vec![1.0; count];
+    };
+    let EffectorParams::Random(random) = &ctx.manifest.effectors[pre_slot.effector].params else {
+        return vec![1.0; count];
+    };
+    let strength = random.plain.strength;
+    let scale = random.plain.scale;
+    if strength == 0.0 || scale == 0.0 {
+        return vec![1.0; count];
+    }
+    let frame = compute_random_frame(random, pre_slot.slot);
+    let octaves = random.noise.octaves;
+    let offset = frame.offsets[SCALE_CHANNEL];
+    input
+        .instances
+        .iter()
+        .map(|instance| {
+            let base = add(mul(instance.position, frame.inverse_scale), frame.lane_shift);
+            let sample = compute_fbm(ctx.noise, add(base, offset), octaves, 2.0, 0.5);
+            (1.0 + scale * sample * strength).max(0.0)
+        })
+        .collect()
+}
+
 fn write_tables(
     input: &MotionInput,
     grid: &Grid,
-    params: &Curl,
+    params: Option<&Curl>,
     paths: &[Vec<Vec3>],
+    pre_scales: &[f32],
     revision: u64,
     modules: &mut [ModuleOutput],
 ) {
     let points = input.program.path_points;
     let width = TEXEL_PATH + points;
     let [columns, rows, _] = grid.count.map(|axis| axis as usize);
+    let estimate = input.instances.len() / modules.len().max(1);
+    let reserve_floats = estimate * width * TEXEL_FLOATS;
     for module in modules.iter_mut() {
         let motion = module.motion.get_or_insert_with(build_empty_module_motion);
         motion.table.clear();
+        motion.table.reserve(reserve_floats);
         motion.rows = 0;
         motion.width = width as u32;
         motion.table_revision = revision;
     }
     for (instance, &slot) in input.instances.iter().zip(input.selection) {
-        let row = compute_motion_row(params, instance.index as u64);
+        let (laps, birth) = params.map_or((0.0, 0.0), |curl| {
+            let row = compute_motion_row(curl, instance.index as u64);
+            (row.laps as f32, row.birth)
+        });
         let grid_texel = [
             (instance.index % columns) as f32,
             (instance.index / columns % rows) as f32,
             (instance.index / (columns * rows)) as f32,
-            row.laps as f32,
+            laps,
         ];
+        let pre_scale = pre_scales.get(instance.index).copied().unwrap_or(1.0);
         let path = paths
             .get(instance.index)
             .map(Vec::as_slice)
@@ -83,7 +124,15 @@ fn write_tables(
             else {
                 continue;
             };
-            write_module_row(motion, grid_texel, row.birth, slot_entry, path, points);
+            write_module_row(
+                motion,
+                grid_texel,
+                birth,
+                slot_entry,
+                pre_scale,
+                path,
+                points,
+            );
         }
     }
 }
@@ -107,18 +156,32 @@ pub(crate) fn update_motion_output(
     let Distribution::Grid(grid) = &input.cloner.distribution else {
         return;
     };
-    let EffectorParams::Curl(params) = &ctx.manifest.effectors[program.curl.effector].params else {
-        return;
+    let curl_params = match program.curl {
+        Some(curl_slot) => {
+            let EffectorParams::Curl(params) = &ctx.manifest.effectors[curl_slot.effector].params
+            else {
+                return;
+            };
+            Some(params)
+        }
+        None => None,
     };
-    let paths = trace_motion_paths(
-        ctx.noise,
-        ctx.workers,
-        params,
-        input.instances,
-        &mut caches.curl,
-        program.path_points,
-    );
-    let is_stale = paths.is_changed
+    let (paths_changed, paths_slice) = match curl_params {
+        Some(params) => {
+            let serial_workers = build_serial_worker_pool();
+            let traced = trace_motion_paths(
+                ctx.noise,
+                &serial_workers,
+                params,
+                input.instances,
+                &mut caches.curl,
+                program.path_points,
+            );
+            (traced.is_changed, traced.paths)
+        }
+        None => (false, [].as_slice()),
+    };
+    let is_stale = paths_changed
         || state.count != input.instances.len()
         || state.slots.as_slice() != input.slots
         || modules.iter().any(|module| module.motion.is_none());
@@ -126,9 +189,18 @@ pub(crate) fn update_motion_output(
         state.revision += 1;
         state.count = input.instances.len();
         state.slots = input.slots.to_vec();
-        write_tables(input, grid, params, paths.paths, state.revision, modules);
+        let pre_scales = compute_pre_scales(ctx, input);
+        write_tables(
+            input,
+            grid,
+            curl_params,
+            paths_slice,
+            &pre_scales,
+            state.revision,
+            modules,
+        );
     }
-    let uniforms = build_motion_uniforms(ctx, input, grid, params);
+    let uniforms = build_motion_uniforms(ctx, input, grid, curl_params);
     for motion in modules
         .iter_mut()
         .filter_map(|module| module.motion.as_mut())

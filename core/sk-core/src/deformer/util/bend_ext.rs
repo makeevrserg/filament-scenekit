@@ -59,34 +59,62 @@ fn bend_normal(bend: &Bend, frame: &DeformerFrame, eval: &BendEval, normal: &mut
     }
 }
 
+struct PreparedBend {
+    theta: f32,
+    length: f32,
+    half_length: f32,
+    cos_angle: f32,
+    sin_angle: f32,
+    bounds: BendBounds,
+    radius: f32,
+}
+
 impl Bend {
-    pub(crate) fn apply(
+    fn prepare(&self) -> Option<PreparedBend> {
+        let theta = self.strength.to_radians();
+        let length = self.size[1];
+        if theta.abs() < 1e-9 || length <= 0.0 {
+            return None;
+        }
+        let angle_rad = self.angle.to_radians();
+        let (sin_angle, cos_angle) = angle_rad.sin_cos();
+        let bounds = resolve_bend_bounds(self.origin, length);
+        let radius_offset = if self.keep_length {
+            0.0
+        } else {
+            self.size[0] / 2.0
+        };
+        Some(PreparedBend {
+            theta,
+            length,
+            half_length: length / 2.0,
+            cos_angle,
+            sin_angle,
+            bounds,
+            radius: length / theta + radius_offset,
+        })
+    }
+
+    fn apply_prepared(
         &self,
+        prepared: &PreparedBend,
         frame: &DeformerFrame,
         position: &mut Vec3,
         normal: Option<&mut Vec3>,
     ) {
-        let theta = self.strength.to_radians();
-        let length = self.size[1];
-        if theta.abs() < 1e-9 || length <= 0.0 {
-            return;
-        }
         let local = frame.transform_point_to_local(*position);
-        let half_length = length / 2.0;
-        if self.mode == BendMode::WithinBox && !(-half_length..=half_length).contains(&local[1]) {
+        let in_box = (-prepared.half_length..=prepared.half_length).contains(&local[1]);
+        if self.mode == BendMode::WithinBox && !in_box {
             return;
         }
-        let angle_rad = self.angle.to_radians();
-        let cos_angle = angle_rad.cos();
-        let sin_angle = angle_rad.sin();
-        let xb = cos_angle * local[0] - sin_angle * local[2];
-        let zb = sin_angle * local[0] + cos_angle * local[2];
-        let bounds = resolve_bend_bounds(self.origin, length);
+        let xb = prepared.cos_angle * local[0] - prepared.sin_angle * local[2];
+        let zb = prepared.sin_angle * local[0] + prepared.cos_angle * local[2];
         let mirror = if self.origin == BendOrigin::CenterS && local[1] < 0.0 {
             -1.0
         } else {
             1.0
         };
+        let bounds = prepared.bounds;
         let height = (local[1] - bounds.origin_y) * bounds.flip * mirror;
         let xm = xb * mirror;
         let clamped_height = if self.mode == BendMode::Unlimited {
@@ -94,37 +122,45 @@ impl Bend {
         } else {
             height.clamp(bounds.low, bounds.high)
         };
-        let radius_offset = if self.keep_length {
-            0.0
-        } else {
-            self.size[0] / 2.0
-        };
-        let radius = length / theta + radius_offset;
-        let phi = clamped_height / length * theta;
-        let cos_phi = phi.cos();
-        let sin_phi = phi.sin();
+        let phi = clamped_height / prepared.length * prepared.theta;
+        let (sin_phi, cos_phi) = phi.sin_cos();
         let rest = height - clamped_height;
+        let radius = prepared.radius;
         let xn = (radius - (radius - xm) * cos_phi + rest * sin_phi) * mirror;
         let bent_y = (radius - xm) * sin_phi + rest * cos_phi;
         let yn = bent_y * bounds.flip * mirror + bounds.origin_y;
         *position = frame.transform_point_to_parent([
-            cos_angle * xn + sin_angle * zb,
+            prepared.cos_angle * xn + prepared.sin_angle * zb,
             yn,
-            -sin_angle * xn + cos_angle * zb,
+            -prepared.sin_angle * xn + prepared.cos_angle * zb,
         ]);
         if let Some(normal) = normal {
             let eval = BendEval {
                 bounds,
-                cos_angle,
-                sin_angle,
+                cos_angle: prepared.cos_angle,
+                sin_angle: prepared.sin_angle,
                 cos_phi,
                 sin_phi,
                 height,
                 xm,
                 radius,
-                theta,
+                theta: prepared.theta,
             };
             bend_normal(self, frame, &eval, normal);
+        }
+    }
+
+    pub(crate) fn apply_batch(
+        &self,
+        frame: &DeformerFrame,
+        positions: &mut [Vec3],
+        normals: &mut [Vec3],
+    ) {
+        let Some(prepared) = self.prepare() else {
+            return;
+        };
+        for (index, position) in positions.iter_mut().enumerate() {
+            self.apply_prepared(&prepared, frame, position, normals.get_mut(index));
         }
     }
 }
