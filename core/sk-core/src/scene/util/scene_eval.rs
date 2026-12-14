@@ -194,6 +194,7 @@ fn evaluate_cloner_generator(
         noise: &scene.noise,
         workers: &prepared.workers,
         time: scene.time,
+        baked_curls: &prepared.baked_curls,
     };
     let target = ClonerTarget {
         node: generator.node,

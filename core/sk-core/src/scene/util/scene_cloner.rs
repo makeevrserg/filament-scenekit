@@ -1,4 +1,5 @@
 use crate::cloner::util::write_selection;
+use crate::curl::util::build_seeded_curl_cache;
 use crate::effector::model::EffectorCache;
 use crate::effector::util::{apply_effector, build_empty_effector_cache};
 use crate::manifest::model::ClonerDef;
@@ -17,6 +18,17 @@ use rayon::prelude::{IntoParallelRefIterator as _, ParallelIterator as _};
 use std::collections::HashMap;
 
 const PARALLEL_THRESHOLD: usize = 2048;
+
+fn build_seeded_effector_cache(
+    ctx: &Context<'_>,
+    key: CurlSlotKey,
+    instances: &[Instance],
+) -> EffectorCache {
+    EffectorCache {
+        curl: build_seeded_curl_cache(ctx.baked_curls.get(&key), instances),
+        ..build_empty_effector_cache()
+    }
+}
 
 fn collect_source_meshes<'a>(
     ctx: &Context<'a>,
@@ -141,7 +153,7 @@ fn apply_cloner_effectors(
         };
         let cache = curl_paths
             .entry(key)
-            .or_insert_with(build_empty_effector_cache);
+            .or_insert_with(|| build_seeded_effector_cache(ctx, key, instances));
         apply_effector(ctx, effector, cloner_world, instances, cache, slot);
     }
 }
@@ -231,7 +243,7 @@ pub(crate) fn update_cloner_output(
         };
         let caches = curl_paths
             .entry(key)
-            .or_insert_with(build_empty_effector_cache);
+            .or_insert_with(|| build_seeded_effector_cache(ctx, key, instances));
         let state = motion
             .entry(node_index)
             .or_insert_with(build_empty_motion_state);

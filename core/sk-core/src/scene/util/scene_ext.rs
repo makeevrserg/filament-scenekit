@@ -1,8 +1,9 @@
 use crate::binding::util::build_bindings;
+use crate::curl::util::encode_baked_curl_paths;
 use crate::deformer::model::{BendStack, BendStep, DeformerParams};
 use crate::deformer::util::build_deformer_frame;
 use crate::lsystem::model::LSystem;
-use crate::manifest::model::{Manifest, SceneDef};
+use crate::manifest::model::{BakedCurlPaths, Manifest, SceneDef};
 use crate::math::model::{Mat4, Vec3};
 use crate::noise::perlin::Perlin;
 use crate::scene::model::{
@@ -48,6 +49,7 @@ fn build_runtime_manifest(base: &Manifest) -> Manifest {
         active_camera: None,
         render_settings: serde_json::Value::Null,
         textures: Vec::new(),
+        baked_curl_paths: Vec::new(),
         images: Vec::new(),
     }
 }
@@ -315,6 +317,18 @@ impl Scene {
 
     pub fn time(&self) -> Duration {
         self.time
+    }
+
+    pub fn collect_baked_curl_paths(&self) -> Vec<BakedCurlPaths> {
+        let mut keys: Vec<_> = self.curl_paths.keys().copied().collect();
+        keys.sort_by_key(|key| (key.node, key.slot));
+        keys.iter()
+            .filter_map(|key| {
+                let built = self.curl_paths[key].curl.paths.as_ref()?;
+                let node = &self.manifest.nodes.get(key.node)?.uid;
+                encode_baked_curl_paths(node, key.slot, built)
+            })
+            .collect()
     }
 
     pub fn manifest(&self) -> &Manifest {

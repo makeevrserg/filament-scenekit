@@ -2,8 +2,8 @@ use crate::astc::model::Basisu;
 use crate::pack::model::PackError;
 use crate::pack::util::{
     ASTC_DIR, MANIFEST_FILE, MESHES_DIR, PACKED_DIR, STAGING_DIR, TEXTURES_DIR, WORK_DIR,
-    bake_meshes, bake_textures, collect_used_images, create_dir, format_texture_report,
-    pack_material_params, remove_dir, write_bytes,
+    bake_curl_paths, bake_meshes, bake_textures, collect_used_images, create_dir,
+    format_texture_report, pack_material_params, remove_dir, write_bytes,
 };
 use crate::verify::util::verify_same_scene;
 use serde_json::Value;
@@ -20,6 +20,12 @@ fn parse_manifest(source: &str, path: &Path) -> Result<Manifest, PackError> {
 fn parse_tree(source: &str, path: &Path) -> Result<Value, PackError> {
     serde_json::from_str(source).map_err(|error| PackError::ParseJson {
         path: path.to_path_buf(),
+        source: Box::new(error),
+    })
+}
+
+fn serialize_tree(tree: &Value) -> Result<String, PackError> {
+    serde_json::to_string(tree).map_err(|error| PackError::SerializeJson {
         source: Box::new(error),
     })
 }
@@ -42,9 +48,21 @@ pub(crate) fn pack_scene(folder: &Path, basisu: &Basisu) -> Result<String, PackE
     remove_dir(&staging.join(WORK_DIR))?;
     let meshes = bake_meshes(folder, &staging, &manifest, &mut tree)?;
     let params = pack_material_params(folder, &staging)?;
-    let packed = serde_json::to_string(&tree).map_err(|error| PackError::SerializeJson {
-        source: Box::new(error),
-    })?;
+    let packed = serialize_tree(&tree)?;
+    let curls = bake_curl_paths(&packed)?;
+    let packed = if curls.is_empty() {
+        packed
+    } else {
+        let value = serde_json::to_value(&curls).map_err(|error| PackError::SerializeJson {
+            source: Box::new(error),
+        })?;
+        tree.as_object_mut()
+            .ok_or(PackError::MissingField {
+                part: "root object".to_string(),
+            })?
+            .insert("bakedCurlPaths".to_string(), value);
+        serialize_tree(&tree)?
+    };
     verify_same_scene(&source, &packed)?;
     write_bytes(&staging.join(MANIFEST_FILE), packed.as_bytes())?;
     let target = folder.join(PACKED_DIR);
@@ -54,11 +72,12 @@ pub(crate) fn pack_scene(folder: &Path, basisu: &Basisu) -> Result<String, PackE
         source: Box::new(error),
     })?;
     let summary = format!(
-        "packed {}: manifest {} -> {} bytes, {} textures, {meshes} meshes, {params} material params",
+        "packed {}: manifest {} -> {} bytes, {} textures, {meshes} meshes, {params} material params, {} baked curl paths",
         folder.display(),
         source.len(),
         packed.len(),
-        textures.len()
+        textures.len(),
+        curls.len()
     );
     let lines: Vec<String> = std::iter::once(summary)
         .chain(format_texture_report(&textures))

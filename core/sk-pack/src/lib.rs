@@ -89,6 +89,7 @@ pub(crate) mod pack {
 
     pub(crate) mod util {
         pub(crate) use pack_bake::{bake_meshes, bake_textures};
+        pub(crate) use pack_curl::{bake_curl_paths, enable_all_motion};
         pub(crate) use pack_fs::{
             ASTC_DIR, MANIFEST_FILE, MATERIALS_DIR, MESHES_DIR, PACKED_DIR, STAGING_DIR,
             TEXTURES_DIR, WORK_DIR, create_dir, list_params, read_json, remove_dir, set_json_field,
@@ -98,6 +99,7 @@ pub(crate) mod pack {
         pub(crate) use pack_report::format_texture_report;
         pub(crate) use pack_scene::pack_scene;
         mod pack_bake;
+        mod pack_curl;
         mod pack_fs;
         mod pack_params;
         mod pack_report;

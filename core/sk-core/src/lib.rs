@@ -88,6 +88,9 @@ pub(crate) mod curl {
 
     pub(crate) mod util {
         pub(crate) use curl_apply::{apply_curl, build_empty_curl_cache};
+        pub(crate) use curl_bake::{
+            build_seeded_curl_cache, decode_baked_curl_paths, encode_baked_curl_paths,
+        };
         pub(crate) use curl_math::{
             LIFE_CYCLE_MAX_CLONES, STEP, compute_damping, compute_flow, compute_intro,
             compute_laps, compute_ramp, compute_velocity, resolve_align_axis, resolve_drive_timing,
@@ -99,6 +102,7 @@ pub(crate) mod curl {
         pub(crate) use curl_paths_ext::ensure_curl_paths;
         pub(crate) use curl_wobble::apply_wobble;
         mod curl_apply;
+        mod curl_bake;
         mod curl_math;
         mod curl_motion;
         mod curl_paths_ext;
@@ -344,6 +348,7 @@ pub mod manifest {
         pub use accessor::Accessor;
         pub use action::Action;
         pub use attract::Attract;
+        pub use baked_curl_paths::BakedCurlPaths;
         pub use binding_def::BindingDef;
         pub use blend::Blend;
         pub use camera::Camera;
@@ -396,6 +401,7 @@ pub mod manifest {
         mod accessor;
         mod action;
         mod attract;
+        mod baked_curl_paths;
         mod binding_def;
         mod blend;
         mod camera;

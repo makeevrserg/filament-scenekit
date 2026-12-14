@@ -1,7 +1,7 @@
 use crate::deformer::model::Deformer;
 use crate::manifest::model::{
-    BindingDef, Camera, Datablock, Effector, EventDef, Field, Generator, Image, Light, Node,
-    SceneDef, Texture, Timeline,
+    BakedCurlPaths, BindingDef, Camera, Datablock, Effector, EventDef, Field, Generator, Image,
+    Light, Node, SceneDef, Texture, Timeline,
 };
 use serde::Deserialize;
 
@@ -25,4 +25,5 @@ pub struct Manifest {
     pub render_settings: serde_json::Value,
     pub textures: Vec<Texture>,
     pub images: Vec<Image>,
+    pub baked_curl_paths: Vec<BakedCurlPaths>,
 }

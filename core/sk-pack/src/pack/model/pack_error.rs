@@ -2,6 +2,7 @@ use crate::astc::model::AstcError;
 use crate::mesh::model::MeshError;
 use crate::pixel::model::PixelError;
 use crate::verify::model::VerifyError;
+use sk_api::session::model::SessionError;
 use sk_core::bundle::model::BundleError;
 use std::error::Error;
 use std::path::PathBuf;
@@ -63,6 +64,11 @@ pub(crate) enum PackError {
     MissingDatablock { index: usize },
     #[error("manifest has no {part}")]
     MissingField { part: String },
+    #[error("bake curl paths: {source}")]
+    BakeCurl {
+        #[source]
+        source: SessionError,
+    },
     #[error("{path} entry {index} is not an object")]
     InvalidEntry { path: String, index: usize },
 }
