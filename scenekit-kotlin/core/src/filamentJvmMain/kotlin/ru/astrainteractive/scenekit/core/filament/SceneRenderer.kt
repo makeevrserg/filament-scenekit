@@ -4,6 +4,8 @@ import com.sun.jna.Pointer
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import okio.Buffer
 import ru.astrainteractive.scenekit.core.folder.okio.SceneFolder
@@ -72,6 +74,9 @@ internal class SceneRenderer(
         node.light?.let(description.lights::getOrNull)
     }
     private val castsShadows: Boolean = sceneLights.any { light -> light.shouldCastShadows(options) }
+    private val hasRefraction: Boolean = loadedCore.preloadedMaterials.values.any { state ->
+        state?.params?.uniforms?.any { uniform -> uniform.name == TRANSMISSION_UNIFORM } == true
+    }
     private val nodeState = SceneNodeState(
         engine = engine,
         scene = scene,
@@ -84,6 +89,7 @@ internal class SceneRenderer(
             viewDesc = description.view,
             environment = description.environment,
             castsShadows = castsShadows,
+            hasRefraction = hasRefraction,
             folder = folder,
             preloadedEnvironment = loadedCore.preloadedEnvironment,
             options = options,
@@ -288,17 +294,29 @@ internal class SceneRenderer(
     suspend fun build() {
         try {
             yield()
-            timing.measure(LoadStage.MATERIALS) { deferredBuilder.prewarmFirstFrameMaterials(frame, loadDispatcher) }
-            timing.measure(LoadStage.IMAGE_ARRAYS) { materials.catalog.preloadImageArrays(loadDispatcher) }
-            timing.measure(LoadStage.GEOMETRY) {
-                val meshBlocks = description.nodes
-                    .filter(meshBuilder::isDrawnMesh)
-                    .mapNotNull { node -> node.datablock?.let(description.datablocks::getOrNull) }
-                val moduleBlocks = frame.generators
-                    .flatMap(GeneratorFrame::modules)
-                    .filter { module -> module.count > 0 }
-                    .mapNotNull { module -> module.datablock?.let(description.datablocks::getOrNull) }
-                geometry.prepare(meshBlocks.plus(moduleBlocks).distinctBy(DatablockDesc::uid), loadDispatcher)
+            coroutineScope {
+                val materialJob = launch {
+                    timing.measure(LoadStage.MATERIALS) {
+                        deferredBuilder.prewarmFirstFrameMaterials(frame, loadDispatcher)
+                    }
+                    timing.measure(LoadStage.IMAGE_ARRAYS) {
+                        materials.catalog.preloadImageArrays(loadDispatcher)
+                    }
+                }
+                val geometryJob = launch {
+                    timing.measure(LoadStage.GEOMETRY) {
+                        val meshBlocks = description.nodes
+                            .filter(meshBuilder::isDrawnMesh)
+                            .mapNotNull { node -> node.datablock?.let(description.datablocks::getOrNull) }
+                        val moduleBlocks = frame.generators
+                            .flatMap(GeneratorFrame::modules)
+                            .filter { module -> module.count > 0 }
+                            .mapNotNull { module -> module.datablock?.let(description.datablocks::getOrNull) }
+                        geometry.prepare(meshBlocks.plus(moduleBlocks).distinctBy(DatablockDesc::uid), loadDispatcher)
+                    }
+                }
+                materialJob.join()
+                geometryJob.join()
             }
             yield()
             timing.measure(LoadStage.NODES) {
@@ -374,6 +392,17 @@ internal class SceneRenderer(
     }
 
     fun step(dtSeconds: Float) {
+        val isDebugLogs = stage.settings.debugLogs
+        if (!isDebugLogs) {
+            val view = core.tick(dtSeconds)
+            if (!view.changed && view.revision.toLong() == seenRevision + 1) {
+                seenRevision = view.revision.toLong()
+                return
+            }
+            frame = decodeFrame(view)
+            applyFrame()
+            return
+        }
         val start = TimeSource.Monotonic.markNow()
         val view = core.tick(dtSeconds)
         val tickDuration = start.elapsedNow()
@@ -384,7 +413,7 @@ internal class SceneRenderer(
                 receive = Duration.ZERO,
                 compare = Duration.ZERO,
                 apply = Duration.ZERO,
-                isDebugLogs = stage.settings.debugLogs,
+                isDebugLogs = true,
             )
             return
         }
@@ -398,7 +427,7 @@ internal class SceneRenderer(
             receive = decodeDuration,
             compare = Duration.ZERO,
             apply = applyStart.elapsedNow(),
-            isDebugLogs = stage.settings.debugLogs,
+            isDebugLogs = true,
         )
     }
 
@@ -448,5 +477,6 @@ internal class SceneRenderer(
         const val MAX_SHUTTER = 60f
         const val PACKED_PARAMS_ROOT = "packed/materials"
         const val PARAMS_ROOT = "materials"
+        const val TRANSMISSION_UNIFORM = "transmissionFactor"
     }
 }

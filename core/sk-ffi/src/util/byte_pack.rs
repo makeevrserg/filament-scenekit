@@ -40,3 +40,8 @@ pub(crate) fn decode_floats(bytes: &[u8]) -> Vec<f32> {
     let (chunks, _) = bytes.as_chunks::<4>();
     chunks.iter().copied().map(f32::from_le_bytes).collect()
 }
+
+pub(crate) fn decode_u32s(bytes: &[u8]) -> Vec<u32> {
+    let (chunks, _) = bytes.as_chunks::<4>();
+    chunks.iter().copied().map(u32::from_le_bytes).collect()
+}

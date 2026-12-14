@@ -186,6 +186,7 @@ internal class SceneFrameDriver(
     }
 
     fun updateSettings(renderSettings: RenderSettings) {
+        if (settings.value == renderSettings) return
         settings.value = renderSettings
         executor.runOnLane {
             target.stage.updateSettings(renderSettings)

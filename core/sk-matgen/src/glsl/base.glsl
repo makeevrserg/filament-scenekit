@@ -1,21 +1,27 @@
     const vec3 SK_LUMA = vec3(0.2126, 0.7152, 0.0722);
     float sk_luma(vec3 c) { return clamp(dot(c, SK_LUMA), 0.0, 1.0); }
 
-    // transform node, 3D (noise): rotation XYZ in degrees, order Rx*Ry*Rz, scale 0 behaves as +1e-6 magnitude
     vec3 sk_xf3(vec3 p, vec3 scale, vec3 rotDeg, vec3 translation) {
-        vec3 r = radians(rotDeg);
-        float cx = cos(r.x), sx = sin(r.x), cy = cos(r.y), sy = sin(r.y), cz = cos(r.z), sz = sin(r.z);
-        mat3 Rx = mat3(vec3(1.0, 0.0, 0.0), vec3(0.0, cx, -sx), vec3(0.0, sx, cx));
-        mat3 Ry = mat3(vec3(cy, 0.0, sy), vec3(0.0, 1.0, 0.0), vec3(-sy, 0.0, cy));
-        mat3 Rz = mat3(vec3(cz, -sz, 0.0), vec3(sz, cz, 0.0), vec3(0.0, 0.0, 1.0));
-        return ((Rx * Ry) * Rz * (p - translation)) / (max(abs(scale), vec3(1e-6)) * (step(vec3(0.0), scale) * 2.0 - vec3(1.0)));
+        vec3 d = p - translation;
+        if (any(notEqual(rotDeg, vec3(0.0)))) {
+            vec3 r = radians(rotDeg);
+            float cx = cos(r.x), sx = sin(r.x), cy = cos(r.y), sy = sin(r.y), cz = cos(r.z), sz = sin(r.z);
+            mat3 Rx = mat3(vec3(1.0, 0.0, 0.0), vec3(0.0, cx, -sx), vec3(0.0, sx, cx));
+            mat3 Ry = mat3(vec3(cy, 0.0, sy), vec3(0.0, 1.0, 0.0), vec3(-sy, 0.0, cy));
+            mat3 Rz = mat3(vec3(cz, -sz, 0.0), vec3(sz, cz, 0.0), vec3(0.0, 0.0, 1.0));
+            d = Rx * (Ry * (Rz * d));
+        }
+        return d / (max(abs(scale), vec3(1e-6)) * (step(vec3(0.0), scale) * 2.0 - vec3(1.0)));
     }
-    // transform node, 2D (uv): input is (u, 1-v); pivot is the centre
     vec2 sk_xf2(vec2 uv, vec3 scale, vec3 rotDeg, vec3 translation) {
-        float a = radians(rotDeg.z);
-        float c = cos(a), s = sin(a);
+        vec2 d = (uv - vec2(0.5)) - translation.xy;
+        if (rotDeg.z != 0.0) {
+            float a = radians(rotDeg.z);
+            float c = cos(a), s = sin(a);
+            d = mat2(vec2(c, -s), vec2(s, c)) * d;
+        }
         vec2 sc = scale.xy;
-        return (mat2(vec2(c, -s), vec2(s, c)) * ((uv - vec2(0.5)) - translation.xy)) / (max(abs(sc), vec2(1e-6)) * (step(vec2(0.0), sc) * 2.0 - vec2(1.0))) + vec2(0.5);
+        return d / (max(abs(sc), vec2(1e-6)) * (step(vec2(0.0), sc) * 2.0 - vec2(1.0))) + vec2(0.5);
     }
     // gradient_generator
     float sk_rep(float x, float repetition, bool mirror) {

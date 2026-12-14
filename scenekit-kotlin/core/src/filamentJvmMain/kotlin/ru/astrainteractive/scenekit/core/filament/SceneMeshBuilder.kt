@@ -14,7 +14,6 @@ import ru.astrainteractive.scenekit.core.manifest.util.isDrawClonerSources
 import ru.astrainteractive.scenekit.core.manifest.util.resolveLightScale
 import ru.astrainteractive.scenekit.core.manifest.util.skippedMaterials
 import ru.astrainteractive.scenekit.core.material.model.MeshKind
-import ru.astrainteractive.scenekit.core.util.copyToDirectBuffer
 import ru.astrainteractive.scenekit.core.util.shouldCastShadows
 import ru.astrainteractive.scenekit.core.util.sliceLittleEndianRegion
 import ru.astrainteractive.scenekit.core.util.toFilamentLightType
@@ -60,9 +59,14 @@ internal class SceneMeshBuilder(
         node.parts.forEachIndexed { partIndex, part ->
             val bent = core.deformCachedPart(node.uid, partIndex.toUInt()) ?: return@forEachIndexed
             val buffer = Pointer(bent.address.toLong()).getByteBuffer(0, bent.length.toLong())
-            val positions = buffer.sliceLittleEndianRegion(bent.positions).copyToDirectBuffer()
+            val positions = buffer.sliceLittleEndianRegion(bent.positions)
             val normals = if (bent.normals.length > 0u) {
                 buffer.sliceLittleEndianRegion(bent.normals).asFloatBuffer()
+            } else {
+                null
+            }
+            val tangents = if (bent.tangents.length > 0u) {
+                buffer.sliceLittleEndianRegion(bent.tangents)
             } else {
                 null
             }
@@ -70,6 +74,7 @@ internal class SceneMeshBuilder(
                 part = part,
                 positions = positions,
                 normals = normals,
+                tangents = tangents,
             )
         }
     }
@@ -93,13 +98,15 @@ internal class SceneMeshBuilder(
         return geometryByDatablock.getOrPut(block.uid) { geometry.build(block) }
     }
 
-    fun buildRenderable(drawables: List<Drawable>, instanceCount: Int?): Int {
+    fun buildRenderable(
+        drawables: List<Drawable>,
+        instanceCount: Int?,
+    ): Int {
         val entity = entities.create()
         transforms.create(entity)
         val hasAdditive = drawables.any { item -> materials.catalog.resolveBlending(item.materialId) == "add" }
         val shadows = castsShadows && !hasAdditive
         val builder = RenderableManager.Builder(drawables.size)
-            .boundingBox(drawables.first().part.box)
             .culling(false)
             .castShadows(shadows)
             .receiveShadows(shadows)
@@ -124,7 +131,8 @@ internal class SceneMeshBuilder(
     ) {
         if (node.cloner_source && !options.isDrawClonerSources) return
         val block = node.datablock?.let(description.datablocks::getOrNull) ?: return
-        val built = if (index in deformedNodeIndexes) {
+        val isDeformed = index in deformedNodeIndexes
+        val built = if (isDeformed) {
             geometry.build(block)?.also { created ->
                 created.parts.forEachIndexed { partIndex, part ->
                     val data = part.data
@@ -133,6 +141,8 @@ internal class SceneMeshBuilder(
                         partIndex.toUInt(),
                         data.positions.toLittleEndianByteArray(),
                         (data.normals ?: FloatArray(0)).toLittleEndianByteArray(),
+                        (data.uvs ?: FloatArray(0)).toLittleEndianByteArray(),
+                        data.indices.toLittleEndianByteArray(),
                     )
                 }
                 deformedNodes += DeformedNode(
@@ -161,7 +171,10 @@ internal class SceneMeshBuilder(
             logger.warn(LOG_TAG, "mesh node ${node.name} has no drawable material")
             return
         }
-        val entity = buildRenderable(drawables, null)
+        val entity = buildRenderable(
+            drawables = drawables,
+            instanceCount = null,
+        )
         nodeState.setWorld(entity, index)
         meshNodes += MeshNode(index, entity)
         val deformerState = deformers.firstOrNull { state -> state.node == index } ?: return

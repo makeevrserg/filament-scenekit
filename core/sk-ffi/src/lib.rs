@@ -29,7 +29,7 @@ pub mod model {
 
 pub(crate) mod util {
     pub(crate) use byte_pack::{
-        decode_floats, encode_floats, push_le_f32s, push_le_i16s, push_le_u32s,
+        decode_floats, decode_u32s, encode_floats, push_le_f32s, push_le_i16s, push_le_u32s,
     };
     pub(crate) use mesh_convert::build_mesh_data;
     mod byte_pack;

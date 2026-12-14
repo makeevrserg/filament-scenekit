@@ -32,6 +32,8 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.Executor
 
 internal class SceneGeometryStore(
     private val engine: Engine,
@@ -43,6 +45,29 @@ internal class SceneGeometryStore(
     private val bakedFiles = ConcurrentHashMap<String, ByteBuffer>()
     private val prepared = HashMap<String, List<PreparedPart>>()
     private val created = mutableListOf<GeometryPart>()
+    private val uploadPool = ConcurrentHashMap<Int, ConcurrentLinkedQueue<ByteBuffer>>()
+    private val runInline = Executor(Runnable::run)
+
+    private fun computeBucketCapacity(bytes: Int): Int {
+        val target = bytes.coerceAtLeast(MIN_POOL_BYTES)
+        val highest = Integer.highestOneBit(target)
+        return if (highest == target) target else highest shl 1
+    }
+
+    private fun copyToPooledBuffer(source: ByteBuffer): ByteBuffer {
+        val capacity = computeBucketCapacity(source.remaining())
+        val queue = uploadPool.computeIfAbsent(capacity) { ConcurrentLinkedQueue() }
+        val buffer = queue.poll() ?: ByteBuffer.allocateDirect(capacity).order(ByteOrder.nativeOrder())
+        buffer.clear()
+        buffer.put(source.duplicate())
+        buffer.flip()
+        return buffer
+    }
+
+    private fun releaseUploadBuffer(buffer: ByteBuffer) {
+        val queue = uploadPool[buffer.capacity()] ?: return
+        if (queue.size < MAX_POOL_PER_BUCKET) queue.offer(buffer)
+    }
 
     private fun readSliceBytes(slice: Slice): ByteArray {
         val file = files.computeIfAbsent(slice.uri, folder::readBytes)
@@ -235,11 +260,33 @@ internal class SceneGeometryStore(
         part: GeometryPart,
         positions: ByteBuffer,
         normals: FloatBuffer?,
+        tangents: ByteBuffer? = null,
     ) {
         val positionFloats = positions.duplicate().order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
         val count = positionFloats.remaining() / 3
         val data = part.data
         if (count != data.positions.size / 3) return
+        val pooledPositions = copyToPooledBuffer(positions)
+        part.vertices.setBufferAt(
+            engine,
+            0,
+            pooledPositions,
+            0,
+            pooledPositions.remaining(),
+            runInline,
+        ) { releaseUploadBuffer(pooledPositions) }
+        if (tangents != null && tangents.remaining() == count * QUAT_BYTES) {
+            val pooledTangents = copyToPooledBuffer(tangents)
+            part.vertices.setBufferAt(
+                engine,
+                1,
+                pooledTangents,
+                0,
+                pooledTangents.remaining(),
+                runInline,
+            ) { releaseUploadBuffer(pooledTangents) }
+            return
+        }
         val validNormals = normals?.takeIf { buffer -> buffer.remaining() == positionFloats.remaining() }
         val quats = computeSurfaceOrientation(
             count = count,
@@ -251,17 +298,13 @@ internal class SceneGeometryStore(
         )
         part.vertices.setBufferAt(
             engine,
-            0,
-            positions,
-        )
-        part.vertices.setBufferAt(
-            engine,
             1,
             quats,
         )
     }
 
     override fun close() {
+        uploadPool.clear()
         created.forEach { part ->
             engine.destroyVertexBuffer(part.vertices)
             engine.destroyIndexBuffer(part.indices)
@@ -278,5 +321,7 @@ internal class SceneGeometryStore(
         const val BAKED_BOUNDS_AT = 16
         const val BOUNDS_SIZE = 6
         const val QUAT_BYTES = 4 * Short.SIZE_BYTES
+        const val MIN_POOL_BYTES = 4096
+        const val MAX_POOL_PER_BUCKET = 4
     }
 }

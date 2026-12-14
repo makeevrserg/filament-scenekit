@@ -1,7 +1,7 @@
-use crate::emit::util::format_uniform_decl;
+use crate::emit::model::SceneVariants;
+use crate::emit::util::{format_uniform_decl, format_variant_filter};
 use crate::graph::model::Compiled;
 
-const VARIANT_FILTER: &str = "[ skinning, stereo ]";
 const FLOW_PARAMS: [&str; 5] = [
     "baseColorFactor",
     "metallicFactor",
@@ -26,7 +26,12 @@ fn build_flow_params(compiled: &Compiled) -> String {
     params.join(",\n")
 }
 
-pub(crate) fn emit_flow_source(name: &str, compiled: &Compiled) -> String {
+pub(crate) fn emit_flow_source(
+    name: &str,
+    compiled: &Compiled,
+    variants: SceneVariants,
+) -> String {
+    let filter = format_variant_filter(variants, true);
     let params = build_flow_params(compiled);
     let has_emissive = compiled
         .surface
@@ -43,7 +48,7 @@ pub(crate) fn emit_flow_source(name: &str, compiled: &Compiled) -> String {
     shadingModel : lit,
     blending : opaque,
     culling : back,
-    variantFilter : {VARIANT_FILTER},
+    variantFilter : {filter},
     flipUV : false,
     requires : [ color, custom0 ],
     variables : [ {{ name : flow, precision : high }} ],
