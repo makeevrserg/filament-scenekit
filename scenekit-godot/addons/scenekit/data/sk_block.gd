@@ -86,10 +86,21 @@ func _property_get_revert(property: StringName) -> Variant:
 	return schema.default_of(String(property))
 
 
+func _find_scene() -> SKScene:
+	var parent := get_parent()
+	while parent != null:
+		if parent is SKScene:
+			return parent as SKScene
+		parent = parent.get_parent()
+	return null
+
+
 func _changed() -> void:
 	var parent := get_parent()
 	while parent != null:
 		if parent.has_method("mark_dirty"):
 			parent.mark_dirty()
-			return
+			break
 		parent = parent.get_parent()
+	if is_inside_tree() and Engine.is_editor_hint():
+		update_configuration_warnings()

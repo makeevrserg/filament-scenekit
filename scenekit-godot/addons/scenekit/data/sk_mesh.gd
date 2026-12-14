@@ -29,3 +29,12 @@ func _rewire(old: Resource, current: Resource) -> void:
 		old.changed.disconnect(_changed)
 	if current != null and not current.changed.is_connected(_changed):
 		current.changed.connect(_changed)
+
+
+func _get_configuration_warnings() -> PackedStringArray:
+	var scene := _find_scene()
+	if scene != null:
+		var cached = scene.cached_node_warnings(self)
+		if cached is Array:
+			return SKPerfAudit.format_node_warnings(cached as Array)
+	return SKPerfAudit.format_node_warnings(SKPerfAudit.audit_mesh(self, scene))

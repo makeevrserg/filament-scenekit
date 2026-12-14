@@ -66,6 +66,7 @@ static func export_scene(scene: Node3D, out_dir := "", run_matgen := true) -> Di
 	var report := exporter.write(built, dir, run_matgen)
 	report["dir"] = dir
 	report["warnings"] = built.warnings
+	report["audit"] = built.get("audit", {})
 	return report
 
 
@@ -78,6 +79,13 @@ func build(scene: Node3D, scrub_clip := "") -> Dictionary:
 	var manifest := _manifest(scene)
 	if scrub_clip != "":
 		_scrub_manifest(manifest, scrub_clip)
+	var audit := {}
+	if scene is SKScene:
+		audit = SKPerfAudit.audit_scene(scene as SKScene)
+		for entry in audit.get("findings", []):
+			var severity := String(entry.get("severity", SKPerfAudit.SEVERITY_LOW))
+			if severity == SKPerfAudit.SEVERITY_HIGH or severity == SKPerfAudit.SEVERITY_MED:
+				_warn(SKPerfAudit.format_warning(entry))
 	var image_list: Array = []
 	for texture in _images:
 		image_list.append(texture)
@@ -88,6 +96,7 @@ func build(scene: Node3D, scrub_clip := "") -> Dictionary:
 		"files": _files,
 		"copies": _copies,
 		"warnings": warnings,
+		"audit": audit,
 		"clip_ids": _timelines.clip_ids,
 		"clip_durations": _timelines.durations,
 	}
