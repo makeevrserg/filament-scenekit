@@ -12,6 +12,11 @@ pub(crate) fn build_mesh_data(mut mesh: MeshBuffers, flip_v: bool) -> MeshData {
         bounds: mesh.compute_bounds().to_vec(),
         positions: encode_floats(mesh.positions),
         normals: encode_floats(mesh.normals),
+        tangents: mesh
+            .tangents
+            .into_iter()
+            .flat_map(i16::to_le_bytes)
+            .collect(),
         uvs: encode_floats(mesh.uvs),
         colors: vec![u8::MAX; vertex_count * 4],
         indices: mesh

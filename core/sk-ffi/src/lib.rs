@@ -7,7 +7,8 @@ uniffi::setup_scaffolding!();
 pub mod model {
     pub use byte_range::ByteRange;
     pub use deformed_mesh::DeformedMesh;
-    pub(crate) use exchange::Exchange;
+    pub use deformed_mesh_view::DeformedMeshView;
+    pub(crate) use exchange::{DeformRestPart, Exchange};
     pub use frame_view::FrameView;
     pub use geometry_group::GeometryGroup;
     pub use geometry_view::GeometryView;
@@ -16,6 +17,7 @@ pub mod model {
     pub use sk_error::SkError;
     mod byte_range;
     mod deformed_mesh;
+    mod deformed_mesh_view;
     mod exchange;
     mod frame_view;
     mod geometry_group;
@@ -26,7 +28,9 @@ pub mod model {
 }
 
 pub(crate) mod util {
-    pub(crate) use byte_pack::{decode_floats, encode_floats, push_le_f32s, push_le_u32s};
+    pub(crate) use byte_pack::{
+        decode_floats, encode_floats, push_le_f32s, push_le_i16s, push_le_u32s,
+    };
     pub(crate) use mesh_convert::build_mesh_data;
     mod byte_pack;
     mod exchange_ext;

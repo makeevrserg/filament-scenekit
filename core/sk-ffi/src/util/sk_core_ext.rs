@@ -1,10 +1,12 @@
 use crate::model::{
-    DeformedMesh, Exchange, FrameView, GeometryGroup, GeometryView, SkCore, SkError,
+    DeformRestPart, DeformedMesh, DeformedMeshView, Exchange, FrameView, GeometryGroup,
+    GeometryView, SkCore, SkError,
 };
-use crate::util::{decode_floats, encode_floats, push_le_f32s, push_le_u32s};
+use crate::util::{decode_floats, encode_floats, push_le_f32s, push_le_i16s, push_le_u32s};
 use parking_lot::Mutex;
 use prost::Message as _;
 use sk_api::session::model::Session;
+use std::collections::HashMap;
 use std::str::from_utf8;
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,6 +25,10 @@ impl SkCore {
             session,
             message: Vec::new(),
             geometry: Vec::new(),
+            deform_rest: HashMap::new(),
+            deform_points: Vec::new(),
+            deform_normals: Vec::new(),
+            deformed: Vec::new(),
         };
         Ok(Arc::new(Self {
             exchange: Mutex::new(exchange),
@@ -48,6 +54,19 @@ impl SkCore {
             })
     }
 
+    pub fn commands(&self, commands: Vec<Vec<u8>>) -> Result<(), SkError> {
+        let mut exchange = self.exchange.lock();
+        for command in commands {
+            exchange
+                .session
+                .apply_encoded(&command)
+                .map_err(|error| SkError::Command {
+                    reason: error.to_string(),
+                })?;
+        }
+        Ok(())
+    }
+
     pub fn tick(&self, dt_seconds: f32) -> FrameView {
         let dt = Duration::try_from_secs_f32(dt_seconds).unwrap_or(Duration::ZERO);
         let mut exchange = self.exchange.lock();
@@ -57,6 +76,57 @@ impl SkCore {
 
     pub fn frame(&self) -> FrameView {
         self.exchange.lock().publish(self.module_colors)
+    }
+
+    pub fn register_deform_part(
+        &self,
+        node_uid: String,
+        part_index: u32,
+        positions: Vec<u8>,
+        normals: Vec<u8>,
+    ) {
+        let rest = DeformRestPart {
+            positions: decode_floats(&positions),
+            normals: decode_floats(&normals),
+        };
+        self.exchange
+            .lock()
+            .deform_rest
+            .entry(node_uid)
+            .or_default()
+            .insert(part_index, rest);
+    }
+
+    pub fn deform_cached_part(
+        &self,
+        node_uid: String,
+        part_index: u32,
+    ) -> Option<DeformedMeshView> {
+        let mut exchange = self.exchange.lock();
+        let Exchange {
+            session,
+            deform_rest,
+            deform_points,
+            deform_normals,
+            deformed,
+            ..
+        } = &mut *exchange;
+        let rest = deform_rest.get(&node_uid)?.get(&part_index)?;
+        deform_points.clear();
+        deform_points.extend_from_slice(&rest.positions);
+        deform_normals.clear();
+        deform_normals.extend_from_slice(&rest.normals);
+        let stack = session.scene().build_deform_stack(&node_uid);
+        stack.apply(deform_points, deform_normals);
+        deformed.clear();
+        let positions = push_le_f32s(deformed, deform_points);
+        let normals = push_le_f32s(deformed, deform_normals);
+        Some(DeformedMeshView {
+            address: deformed.as_ptr().expose_provenance() as u64,
+            length: deformed.len() as u32,
+            positions,
+            normals,
+        })
     }
 
     pub fn deform_mesh(
@@ -92,9 +162,15 @@ impl SkCore {
         out.clear();
         let positions = push_le_f32s(out, &geometry.positions);
         let normals = push_le_f32s(out, &geometry.normals);
+        let tangents = push_le_i16s(out, &geometry.tangents);
         let uvs = push_le_f32s(out, &geometry.uvs);
         let flow = push_le_f32s(out, &geometry.flow);
         let indices = push_le_u32s(out, &geometry.indices);
+        let bounds = if geometry.positions.is_empty() {
+            Vec::new()
+        } else {
+            geometry.bounds.to_vec()
+        };
         let groups = geometry
             .groups
             .iter()
@@ -111,9 +187,11 @@ impl SkCore {
             length: out.len() as u32,
             positions,
             normals,
+            tangents,
             uvs,
             flow,
             indices,
+            bounds,
             groups,
         })
     }

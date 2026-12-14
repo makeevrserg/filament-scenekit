@@ -20,6 +20,18 @@ pub(crate) fn push_le_u32s(out: &mut Vec<u8>, values: &[u32]) -> ByteRange {
     push_le_bytes(out, values.iter().copied().map(u32::to_le_bytes))
 }
 
+pub(crate) fn push_le_i16s(out: &mut Vec<u8>, values: &[i16]) -> ByteRange {
+    let start = out.len();
+    out.reserve(values.len() * 2);
+    for value in values {
+        out.extend_from_slice(&value.to_le_bytes());
+    }
+    ByteRange {
+        offset: start as u32,
+        length: (out.len() - start) as u32,
+    }
+}
+
 pub(crate) fn encode_floats(values: impl IntoIterator<Item = f32>) -> Vec<u8> {
     values.into_iter().flat_map(f32::to_le_bytes).collect()
 }
