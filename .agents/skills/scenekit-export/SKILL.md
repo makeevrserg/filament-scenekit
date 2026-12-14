@@ -16,6 +16,7 @@ Export chain: `Godot headless → manifest.json + assets → sk-matgen → sk-pa
    ```sh
    GODOT=/Applications/Godot.app/Contents/MacOS/Godot   # Godot 4.7.x executable
    PROJECT=<dir with project.godot>  # the separate Godot project with the scenes; ask if unknown
+   "$GODOT" --headless --path "$PROJECT" --import
    "$GODOT" --headless --path "$PROJECT" --script res://addons/scenekit/export_cli.gd -- \
      res://scenes/<scene>.tscn "$(git rev-parse --show-toplevel)/build/scenes/godot_<name>"
    ```

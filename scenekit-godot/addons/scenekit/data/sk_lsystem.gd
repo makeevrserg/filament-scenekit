@@ -14,12 +14,3 @@ extends SKBlock
 @export var modules: Dictionary = {}
 @export var pens: Dictionary = {}
 @export var pulse: Dictionary = {}
-
-
-func _get_configuration_warnings() -> PackedStringArray:
-	var scene := _find_scene()
-	if scene != null:
-		var cached = scene.cached_node_warnings(self)
-		if cached is Array:
-			return SKPerfAudit.format_node_warnings(cached as Array)
-	return SKPerfAudit.format_node_warnings(SKPerfAudit.audit_lsystem(self))
