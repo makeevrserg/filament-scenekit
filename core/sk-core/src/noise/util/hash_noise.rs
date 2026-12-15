@@ -40,6 +40,40 @@ pub(crate) fn compute_seed_offset(seed: u64, channel: u64) -> Vec3 {
     std::array::from_fn(|axis| hash01(seed, channel, axis as u64) * 256.0)
 }
 
+pub(crate) fn compute_fbm4(
+    noise: &(impl Noise + ?Sized),
+    points: [Vec3; 4],
+    octaves: u32,
+    lacunarity: f32,
+    gain: f32,
+) -> [f32; 4] {
+    let mut sum = [0.0f32; 4];
+    let mut norm = 0.0;
+    let mut amplitude = 1.0;
+    let mut frequency = 1.0;
+    for _ in 0..octaves.max(1) {
+        if amplitude == 0.0 {
+            break;
+        }
+        let scaled = std::array::from_fn(|lane| {
+            let point: Vec3 = points[lane];
+            [
+                point[0] * frequency,
+                point[1] * frequency,
+                point[2] * frequency,
+            ]
+        });
+        let values = noise.noise3x4(scaled);
+        for lane in 0..4 {
+            sum[lane] += amplitude * values[lane];
+        }
+        norm += amplitude;
+        amplitude *= gain;
+        frequency *= lacunarity;
+    }
+    std::array::from_fn(|lane| if norm > 0.0 { sum[lane] / norm } else { 0.0 })
+}
+
 pub(crate) fn compute_fbm(
     noise: &(impl Noise + ?Sized),
     point: Vec3,
@@ -52,6 +86,9 @@ pub(crate) fn compute_fbm(
     let mut amplitude = 1.0;
     let mut frequency = 1.0;
     for _ in 0..octaves.max(1) {
+        if amplitude == 0.0 {
+            break;
+        }
         sum += amplitude
             * noise.noise3([
                 point[0] * frequency,

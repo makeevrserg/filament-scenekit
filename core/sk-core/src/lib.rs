@@ -540,7 +540,8 @@ pub mod noise {
 
     pub(crate) mod util {
         pub(crate) use hash_noise::{
-            compute_fade, compute_fbm, compute_grad, compute_seed_offset, hash01, mix_scalar,
+            compute_fade, compute_fbm, compute_fbm4, compute_grad, compute_seed_offset, hash01,
+            mix_scalar,
         };
         mod hash_noise;
     }
