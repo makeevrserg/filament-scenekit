@@ -3,6 +3,7 @@ class_name SKScene
 extends Node3D
 
 const DEBOUNCE_MS := 250
+const PreviewHudScript := preload("res://addons/scenekit/preview/sk_preview_hud.gd")
 
 @export_node_path("AnimationPlayer") var animation_player: NodePath
 @export_node_path("Camera3D") var active_camera: NodePath
@@ -42,6 +43,7 @@ const DEBOUNCE_MS := 250
 		if not value and _preview != null:
 			_preview.clear()
 		mark_dirty()
+@export var run_preview_hud := true
 @export_enum("state_machine", "animation") var preview_mode := "state_machine":
 	set(value):
 		preview_mode = value
@@ -57,6 +59,7 @@ var preview_values := {}
 var force_preview := false
 
 var _preview: SKPreview
+var _runtime_hud: CanvasLayer
 var _dirty := true
 var _dirty_at := 0
 var _scrub_at := -1.0
@@ -93,7 +96,25 @@ func _enter_tree() -> void:
 	mark_dirty()
 
 
+func _ready() -> void:
+	if Engine.is_editor_hint() or not preview_enabled:
+		return
+	if DisplayServer.get_name() == "headless":
+		return
+	force_preview = true
+	playing = true
+	rebuild_preview()
+	if run_preview_hud and _runtime_hud == null:
+		_runtime_hud = PreviewHudScript.new()
+		_runtime_hud.name = "_SKPreviewHud"
+		add_child(_runtime_hud, false, Node.INTERNAL_MODE_FRONT)
+		_runtime_hud.attach(self)
+
+
 func _exit_tree() -> void:
+	if _runtime_hud != null and is_instance_valid(_runtime_hud):
+		_runtime_hud.queue_free()
+		_runtime_hud = null
 	if _preview != null:
 		_preview.clear()
 		_preview = null
@@ -198,6 +219,11 @@ func fire_trigger(id: String) -> void:
 
 func restart_preview() -> void:
 	preview_values.clear()
+	if _preview != null:
+		_preview.free_camera = false
+	if not Engine.is_editor_hint() and preview_active():
+		rebuild_preview()
+		return
 	mark_dirty()
 	_dirty_at = 0
 

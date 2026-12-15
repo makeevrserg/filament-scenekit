@@ -58,23 +58,37 @@ static func output_dir(scene_name: String) -> String:
 	return root.path_join("build/scenes").path_join(SKUtil.id_safe(scene_name))
 
 
-static func export_scene(scene: Node3D, out_dir := "", run_matgen := true) -> Dictionary:
+static func resolve_export_plan(scene: Node3D, out_dir := "", run_matgen := true) -> Dictionary:
 	var target := (out_dir if out_dir != "" else output_dir(String(scene.name))).rstrip("/")
 	if target == "":
 		return {"ok": false, "dir": "", "bundle": "", "warnings": PackedStringArray(["no output dir: " + ROOT_HINT]), "matgen": {}, "pack": {}}
 	var is_bundle_target := target.ends_with(BUNDLE_EXTENSION)
 	if is_bundle_target and not run_matgen:
 		return {"ok": false, "dir": target, "bundle": "", "warnings": PackedStringArray(["cannot write .sks bundle with --no-matgen"]), "matgen": {}, "pack": {}}
+	return {
+		"ok": true,
+		"dir": target,
+		"is_bundle_target": is_bundle_target,
+		"work_dir": target + ".staging" if is_bundle_target else target,
+		"bundle_path": target if is_bundle_target else target + BUNDLE_EXTENSION,
+		"run_matgen": run_matgen,
+	}
+
+
+static func export_scene(scene: Node3D, out_dir := "", run_matgen := true) -> Dictionary:
+	var plan := resolve_export_plan(scene, out_dir, run_matgen)
+	if not bool(plan.ok):
+		return plan
 	var exporter := SKExporter.new()
 	var built := exporter.build(scene)
-	var work_dir := target + ".staging" if is_bundle_target else target
-	var bundle_path := target if is_bundle_target else target + BUNDLE_EXTENSION
+	var work_dir := String(plan.work_dir)
+	var bundle_path := String(plan.bundle_path)
 	var report := exporter.write(built, work_dir, run_matgen, bundle_path)
-	if is_bundle_target:
+	if bool(plan.is_bundle_target):
 		_remove_dir_recursive(work_dir)
-	report["dir"] = target
+	report["dir"] = String(plan.dir)
 	report["bundle"] = bundle_path if run_matgen and report.ok else ""
-	report["warnings"] = built.warnings
+	report["warnings"] = exporter.warnings
 	report["audit"] = built.get("audit", {})
 	return report
 
@@ -111,93 +125,138 @@ func build(scene: Node3D, scrub_clip := "") -> Dictionary:
 	}
 
 
-func write(built: Dictionary, dir: String, run_matgen: bool, bundle_path := "") -> Dictionary:
-	var report := {"ok": true, "matgen": {}, "matgen_mobile": {}, "pack": {}}
-	DirAccess.make_dir_recursive_absolute(dir)
+func write_image(built: Dictionary, dir: String, index: int) -> void:
 	var manifest: Dictionary = built.manifest
-	for i in manifest.images.size():
-		var texture: Texture2D = built.images[i]
-		var path: String = dir + "/" + manifest.images[i].uri
-		DirAccess.make_dir_recursive_absolute(path.get_base_dir())
-		var image := texture.get_image()
-		if image == null:
-			warnings.append("texture %d has no image data" % i)
-			continue
-		if image.is_compressed():
-			image.decompress()
-		image.save_png(path)
+	var texture: Texture2D = built.images[index]
+	var path: String = dir + "/" + String(manifest.images[index].uri)
+	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	var image := texture.get_image()
+	if image == null:
+		warnings.append("texture %d has no image data" % index)
+		return
+	if image.is_compressed():
+		image.decompress()
+	image.save_png(path)
+
+
+func write_manifest_and_files(built: Dictionary, dir: String) -> bool:
+	var ok := true
+	DirAccess.make_dir_recursive_absolute(dir)
 	for relative in built.files:
-		var path: String = dir + "/" + relative
+		var path: String = dir + "/" + String(relative)
 		DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 		var file := FileAccess.open(path, FileAccess.WRITE)
 		if file == null:
-			report.ok = false
+			ok = false
 			continue
 		file.store_buffer(built.files[relative])
 	for relative in built.copies:
-		var path: String = dir + "/" + relative
+		var path: String = dir + "/" + String(relative)
 		DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 		DirAccess.copy_absolute(ProjectSettings.globalize_path(built.copies[relative]), path)
 	var manifest_path := dir + "/manifest.json"
 	DirAccess.remove_absolute(dir + "/" + PACKED_MANIFEST)
 	var out := FileAccess.open(manifest_path, FileAccess.WRITE)
 	if out == null:
+		return false
+	out.store_string(JSON.stringify(built.manifest, "\t"))
+	out.close()
+	return ok
+
+
+static func tool_steps(dir: String, bundle_path := "") -> Array[Dictionary]:
+	var manifest_path := dir + "/manifest.json"
+	var pack_args: PackedStringArray = [dir]
+	if bundle_path != "":
+		pack_args.append_array(PackedStringArray([
+			"--bundle",
+			bundle_path,
+			"--profile",
+			"universal",
+			"--mobile-materials",
+			dir + "/materials-mobile",
+			"--desktop-materials",
+			dir + "/materials",
+		]))
+	return [
+		{
+			"key": "matgen",
+			"label": "Compiling desktop shaders",
+			"tool": "sk-matgen",
+			"args": PackedStringArray([
+				manifest_path,
+				dir + "/materials",
+				"--compile",
+				"desktop",
+				"--matc-arg",
+				"-a",
+				"--matc-arg",
+				"opengl",
+				"--matc-arg",
+				"-a",
+				"--matc-arg",
+				"vulkan",
+			]),
+		},
+		{
+			"key": "matgen_mobile",
+			"label": "Compiling mobile shaders",
+			"tool": "sk-matgen",
+			"args": PackedStringArray([
+				manifest_path,
+				dir + "/materials-mobile",
+				"--compile",
+				"android",
+			]),
+		},
+		{
+			"key": "pack",
+			"label": "Packing textures & bundle",
+			"tool": "sk-pack",
+			"args": pack_args,
+		},
+	]
+
+
+static func resolve_tool(name: String) -> Dictionary:
+	var root := repo_root()
+	if root == "":
+		return {"ok": false, "path": "", "error": name + " not found: " + ROOT_HINT}
+	var tool := root.path_join("core/target/release").path_join(name)
+	if not FileAccess.file_exists(tool):
+		return {"ok": false, "path": "", "error": name + " not found at " + tool + ": cargo build --release -p sk-matgen -p sk-pack"}
+	return {"ok": true, "path": tool, "error": ""}
+
+
+static func cleanup_dir(path: String) -> void:
+	_remove_dir_recursive(path)
+
+
+func write(built: Dictionary, dir: String, run_matgen: bool, bundle_path := "") -> Dictionary:
+	var report := {"ok": true, "matgen": {}, "matgen_mobile": {}, "pack": {}}
+	DirAccess.make_dir_recursive_absolute(dir)
+	var manifest: Dictionary = built.manifest
+	for i in manifest.images.size():
+		write_image(built, dir, i)
+	if not write_manifest_and_files(built, dir):
 		report.ok = false
 		return report
-	out.store_string(JSON.stringify(manifest, "\t"))
-	out.close()
 	if run_matgen:
-		report["matgen"] = _run_matgen_desktop(manifest_path, dir + "/materials")
-		if report.matgen.get("code", 1) != 0:
-			report.ok = false
-			return report
-		report["matgen_mobile"] = _run_matgen_mobile(manifest_path, dir + "/materials-mobile")
-		if report.matgen_mobile.get("code", 1) != 0:
-			report.ok = false
-			return report
-		var pack_args: PackedStringArray = [dir]
-		if bundle_path != "":
-			pack_args.append_array(PackedStringArray([
-				"--bundle",
-				bundle_path,
-				"--profile",
-				"universal",
-				"--mobile-materials",
-				dir + "/materials-mobile",
-				"--desktop-materials",
-				dir + "/materials",
-			]))
-		report["pack"] = _run_tool("sk-pack", pack_args)
-		if report.pack.get("code", 1) != 0:
-			report.ok = false
+		for step in tool_steps(dir, bundle_path):
+			var key := String(step.key)
+			var result := _run_tool(String(step.tool), step.args)
+			report[key] = result
+			if int(result.get("code", 1)) != 0:
+				report.ok = false
+				return report
 	return report
-
-
-func _run_matgen_mobile(manifest_path: String, out_dir: String) -> Dictionary:
-	return _run_tool("sk-matgen", [manifest_path, out_dir, "--compile", "android"])
-
-
-func _run_matgen_desktop(manifest_path: String, out_dir: String) -> Dictionary:
-	return _run_tool("sk-matgen", [
-		manifest_path,
-		out_dir,
-		"--compile",
-		"desktop",
-		"--matc-arg",
-		"-a",
-		"--matc-arg",
-		"opengl",
-		"--matc-arg",
-		"-a",
-		"--matc-arg",
-		"vulkan",
-	])
 
 
 static func _remove_dir_recursive(path: String) -> void:
 	var dir := DirAccess.open(path)
 	if dir == null:
 		return
+	dir.include_hidden = true
 	dir.list_dir_begin()
 	var name := dir.get_next()
 	while name != "":
@@ -213,14 +272,11 @@ static func _remove_dir_recursive(path: String) -> void:
 
 
 func _run_tool(name: String, arguments: PackedStringArray) -> Dictionary:
-	var root := repo_root()
-	if root == "":
-		return {"code": -1, "output": name + " not found: " + ROOT_HINT}
-	var tool := root.path_join("core/target/release").path_join(name)
-	if not FileAccess.file_exists(tool):
-		return {"code": -1, "output": name + " not found at " + tool + ": cargo build --release -p sk-matgen -p sk-pack"}
+	var resolved := resolve_tool(name)
+	if not bool(resolved.ok):
+		return {"code": -1, "output": String(resolved.error)}
 	var lines := []
-	var code := OS.execute(tool, arguments, lines, true)
+	var code := OS.execute(String(resolved.path), arguments, lines, true)
 	return {"code": code, "output": "\n".join(lines)}
 
 
