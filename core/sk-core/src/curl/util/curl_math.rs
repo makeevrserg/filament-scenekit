@@ -3,7 +3,7 @@ use crate::manifest::model::{Curl, Drive};
 use crate::math::model::{Quat, Vec3};
 use crate::math::util::{add, lerp, mul, normalize, smoothstep, sub};
 use crate::noise::api::Noise;
-use crate::noise::util::{compute_fbm, compute_seed_offset, hash01};
+use crate::noise::util::{compute_fbm4, compute_seed_offset, hash01};
 use std::array::from_fn;
 use std::ops::Div as _;
 use std::time::Duration;
@@ -119,25 +119,34 @@ pub(crate) fn compute_flow(
     let seed = params.seed;
     let base = 3 * field;
     let offsets: [Vec3; 3] = from_fn(|channel| compute_seed_offset(seed, channel as u64 + base));
-    let potential = |channel: usize, delta: Vec3| {
-        compute_fbm(
+    let channel_partials = |channel: usize, first: usize, second: usize| {
+        let shift = |axis: usize, sign: f32| {
+            let mut delta = [0.0; 3];
+            delta[axis] = epsilon;
+            let delta = if sign < 0.0 { mul(delta, -1.0) } else { delta };
+            add(add(scaled, delta), offsets[channel])
+        };
+        let values = compute_fbm4(
             noise,
-            add(add(scaled, delta), offsets[channel]),
+            [
+                shift(first, 1.0),
+                shift(first, -1.0),
+                shift(second, 1.0),
+                shift(second, -1.0),
+            ],
             octaves,
             2.0,
             params.roughness,
+        );
+        (
+            (values[0] - values[1]) / (2.0 * epsilon),
+            (values[2] - values[3]) / (2.0 * epsilon),
         )
     };
-    let partial = |channel: usize, axis: usize| {
-        let mut delta = [0.0; 3];
-        delta[axis] = epsilon;
-        (potential(channel, delta) - potential(channel, mul(delta, -1.0))) / (2.0 * epsilon)
-    };
-    [
-        partial(2, 1) - partial(1, 2),
-        partial(0, 2) - partial(2, 0),
-        partial(1, 0) - partial(0, 1),
-    ]
+    let (d0z, d0y) = channel_partials(0, 2, 1);
+    let (d1z, d1x) = channel_partials(1, 2, 0);
+    let (d2y, d2x) = channel_partials(2, 1, 0);
+    [d2y - d1z, d0z - d2x, d1x - d0y]
 }
 
 pub(crate) fn compute_velocity(noise: &impl Noise, params: &Curl, scale: f32, point: Vec3) -> Vec3 {
@@ -181,5 +190,52 @@ pub(crate) fn sample_path(path: &[Vec3], distance: f32) -> PathSample {
     PathSample {
         point: add(start, mul(tangent, fraction)),
         tangent: normalize(tangent),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::noise::perlin::Perlin;
+    use crate::noise::util::compute_fbm;
+
+    fn scalar_flow(noise: &Perlin, params: &Curl, scale: f32, point: Vec3) -> Vec3 {
+        let scaled = mul(point, 1.0 / scale.max(1e-6));
+        let epsilon = 1e-3;
+        let offsets: [Vec3; 3] =
+            from_fn(|channel| compute_seed_offset(params.seed, channel as u64));
+        let potential = |channel: usize, delta: Vec3| {
+            let at = add(add(scaled, delta), offsets[channel]);
+            compute_fbm(noise, at, params.octaves, 2.0, params.roughness)
+        };
+        let partial = |channel: usize, axis: usize| {
+            let mut delta = [0.0; 3];
+            delta[axis] = epsilon;
+            (potential(channel, delta) - potential(channel, mul(delta, -1.0))) / (2.0 * epsilon)
+        };
+        [
+            partial(2, 1) - partial(1, 2),
+            partial(0, 2) - partial(2, 0),
+            partial(1, 0) - partial(0, 1),
+        ]
+    }
+
+    #[test]
+    fn flow_matches_scalar_reference() {
+        let noise = Perlin::new(3);
+        for (octaves, roughness) in [(1, 0.0), (2, 0.0), (3, 0.5)] {
+            let params = Curl {
+                seed: 7,
+                octaves,
+                roughness,
+                ..Curl::default()
+            };
+            for index in 0..20_000u64 {
+                let point: Vec3 = from_fn(|axis| (hash01(index, 9, axis as u64) - 0.5) * 40.0);
+                let scale = 0.5 + hash01(index, 10, 0) * 3.0;
+                let lanes = compute_flow(&noise, &params, scale, point, 0, octaves);
+                assert_eq!(lanes, scalar_flow(&noise, &params, scale, point));
+            }
+        }
     }
 }

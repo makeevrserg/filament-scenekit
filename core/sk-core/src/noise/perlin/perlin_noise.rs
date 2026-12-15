@@ -45,6 +45,27 @@ impl Perlin {
     ];
 }
 
+impl Perlin {
+    fn find_cell(&self, point: Vec3) -> (Vec3, [u8; 8]) {
+        let [x, y, z] = point;
+        let fx = x.floor();
+        let fy = y.floor();
+        let fz = z.floor();
+        let xi = (fx as i64 & 255) as usize;
+        let yi = (fy as i64 & 255) as usize;
+        let zi = (fz as i64 & 255) as usize;
+        let perm = &self.perm;
+        let a = perm[xi] as usize + yi;
+        let aa = perm[a] as usize + zi;
+        let ab = perm[a + 1] as usize + zi;
+        let b = perm[xi + 1] as usize + yi;
+        let ba = perm[b] as usize + zi;
+        let bb = perm[b + 1] as usize + zi;
+        let corners = [aa, ba, ab, bb, aa + 1, ba + 1, ab + 1, bb + 1];
+        ([x - fx, y - fy, z - fz], corners.map(|index| perm[index]))
+    }
+}
+
 impl Noise for Perlin {
     fn noise3(&self, point: Vec3) -> f32 {
         let x = point[0];
@@ -98,5 +119,82 @@ impl Noise for Perlin {
                 ),
             ),
         )
+    }
+
+    fn noise3x4(&self, points: [Vec3; 4]) -> [f32; 4] {
+        let mut xf = [0.0f32; 4];
+        let mut yf = [0.0f32; 4];
+        let mut zf = [0.0f32; 4];
+        let mut hashes = [[0u8; 4]; 8];
+        for lane in 0..4 {
+            let (fraction, corners) = self.find_cell(points[lane]);
+            [xf[lane], yf[lane], zf[lane]] = fraction;
+            for (corner, &hash) in corners.iter().enumerate() {
+                hashes[corner][lane] = hash;
+            }
+        }
+        let u: [f32; 4] = std::array::from_fn(|l| compute_fade(xf[l]));
+        let v: [f32; 4] = std::array::from_fn(|l| compute_fade(yf[l]));
+        let w: [f32; 4] = std::array::from_fn(|l| compute_fade(zf[l]));
+        let x1: [f32; 4] = std::array::from_fn(|l| xf[l] - 1.0);
+        let y1: [f32; 4] = std::array::from_fn(|l| yf[l] - 1.0);
+        let z1: [f32; 4] = std::array::from_fn(|l| zf[l] - 1.0);
+        let g000: [f32; 4] =
+            std::array::from_fn(|l| compute_grad(hashes[0][l], xf[l], yf[l], zf[l]));
+        let g100: [f32; 4] =
+            std::array::from_fn(|l| compute_grad(hashes[1][l], x1[l], yf[l], zf[l]));
+        let g010: [f32; 4] =
+            std::array::from_fn(|l| compute_grad(hashes[2][l], xf[l], y1[l], zf[l]));
+        let g110: [f32; 4] =
+            std::array::from_fn(|l| compute_grad(hashes[3][l], x1[l], y1[l], zf[l]));
+        let g001: [f32; 4] =
+            std::array::from_fn(|l| compute_grad(hashes[4][l], xf[l], yf[l], z1[l]));
+        let g101: [f32; 4] =
+            std::array::from_fn(|l| compute_grad(hashes[5][l], x1[l], yf[l], z1[l]));
+        let g011: [f32; 4] =
+            std::array::from_fn(|l| compute_grad(hashes[6][l], xf[l], y1[l], z1[l]));
+        let g111: [f32; 4] =
+            std::array::from_fn(|l| compute_grad(hashes[7][l], x1[l], y1[l], z1[l]));
+        std::array::from_fn(|l| {
+            mix_scalar(
+                w[l],
+                mix_scalar(
+                    v[l],
+                    mix_scalar(u[l], g000[l], g100[l]),
+                    mix_scalar(u[l], g010[l], g110[l]),
+                ),
+                mix_scalar(
+                    v[l],
+                    mix_scalar(u[l], g001[l], g101[l]),
+                    mix_scalar(u[l], g011[l], g111[l]),
+                ),
+            )
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::noise::util::{compute_fbm, compute_fbm4, hash01};
+
+    #[test]
+    fn lanes_match_scalar() {
+        let noise = Perlin::new(7);
+        for index in 0..200_000u64 {
+            let points: [Vec3; 4] = std::array::from_fn(|lane| {
+                std::array::from_fn(|axis| (hash01(index, lane as u64, axis as u64) - 0.5) * 600.0)
+            });
+            let lanes = noise.noise3x4(points);
+            for lane in 0..4 {
+                assert_eq!(lanes[lane].to_bits(), noise.noise3(points[lane]).to_bits());
+            }
+            for gain in [0.0, 0.5] {
+                let fbm = compute_fbm4(&noise, points, 2, 2.0, gain);
+                for lane in 0..4 {
+                    assert_eq!(fbm[lane], compute_fbm(&noise, points[lane], 2, 2.0, gain));
+                }
+            }
+        }
     }
 }
