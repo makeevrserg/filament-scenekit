@@ -53,6 +53,21 @@ float sk_fbm(vec3 p, float octaves, float omega, float lacunarity) {
 	}
 	return acc / max(norm, 1e-5);
 }
+float sk_bump_luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+vec3 sk_bump(float h, vec3 P, vec3 N) {
+	vec3 dpdx = dFdx(P);
+	vec3 dpdy = dFdy(P);
+	vec3 r1 = cross(dpdy, N);
+	float det = dot(dpdx, r1);
+	float dhx = dFdx(h);
+	float dhy = dFdy(h);
+	if (abs(det) <= 1e-10) {
+		return N;
+	}
+	vec3 perturbed = N * abs(det) - ((r1 * dhx + cross(N, dpdx) * dhy) * sign(det));
+	float plen = length(perturbed);
+	return (plen > 1e-10) ? (perturbed / plen) : N;
+}
 """
 
 var _material: Dictionary
@@ -94,22 +109,26 @@ func _generate(material: Dictionary, images: Array) -> Dictionary:
 	_material = material
 	_images = images
 	var links: Dictionary = material.get("links", {})
+	var lit: bool = material.get("materialType", "lit") == "lit"
 	var base_expr := ""
 	var emissive_expr := ""
 	var opacity_expr := ""
+	var bump_expr := ""
 	if links.has("baseColor"):
 		base_expr = _node(String(links.baseColor))
 	if links.has("emissive"):
 		emissive_expr = _node(String(links.emissive))
 	if links.has("opacity"):
 		opacity_expr = _node(String(links.opacity))
+	if lit and links.has("bump"):
+		bump_expr = _node(String(links.bump))
+		_declare("u_bump_height", "float", _f(material.get("bumpHeight", 0.0)), "bumpHeight")
 	var base_color: Array = material.get("baseColor", [1, 1, 1, 1])
 	var emissive: Array = material.get("emissive", [0, 0, 0])
 	_declare("u_base", "vec4", "vec4(%s, %s, %s, %s)" % [_f(base_color[0]), _f(base_color[1]), _f(base_color[2]), _f(base_color[3] if base_color.size() > 3 else 1.0)], "baseColor")
 	_declare("u_emissive", "vec3", _v3(emissive), "emissive")
 	_declare("u_strength", "float", _f(material.get("emissiveStrength", 1.0)), "emissiveStrength")
 	var rim: Dictionary = material.get("rim", {})
-	var lit: bool = material.get("materialType", "lit") == "lit"
 	var blend := String(material.get("alphaMode", "opaque"))
 	var modes := PackedStringArray(["cull_disabled"])
 	if not lit:
@@ -123,10 +142,15 @@ func _generate(material: Dictionary, images: Array) -> Dictionary:
 	code.append("shader_type spatial;")
 	code.append("render_mode %s;" % ", ".join(modes))
 	code.append("varying vec3 v_obj;")
+	if lit:
+		code.append("varying vec3 v_view_normal;")
 	for name in _declared:
 		code.append(_declared[name])
 	code.append(LIB)
-	code.append("void vertex() {\n\tv_obj = VERTEX;\n}")
+	if lit:
+		code.append("void vertex() {\n\tv_obj = VERTEX;\n\tv_view_normal = MODELVIEW_NORMAL_MATRIX * NORMAL;\n}")
+	else:
+		code.append("void vertex() {\n\tv_obj = VERTEX;\n}")
 	code.append("void fragment() {")
 	code.append("\tvec2 uv0 = UV;")
 	for line in _body:
@@ -143,6 +167,14 @@ func _generate(material: Dictionary, images: Array) -> Dictionary:
 		emission = "max(%s.rgb, vec3(0.0)) * u_strength * %s" % [emissive_expr, _f(EMISSION_SCALE)]
 	if not rim.is_empty():
 		emission += " + %s * pow(max(1.0 - dot(NORMAL, VIEW), 0.0), max(%s, 0.001))" % [_v3(rim.get("color", [0, 0, 0])), _f(rim.get("power", 3.0))]
+	if lit:
+		code.append("\tfloat sk_n_len = length(v_view_normal);")
+		code.append("\tvec3 sk_n = (sk_n_len > 1e-6) ? (v_view_normal / sk_n_len) : NORMAL;")
+		code.append("\tif (dot(sk_n, VIEW) < 0.0) { sk_n = -sk_n; }")
+		if bump_expr != "":
+			code.append("\tNORMAL = sk_bump(sk_bump_luma(%s.rgb) * u_bump_height, VERTEX, sk_n);" % bump_expr)
+		else:
+			code.append("\tNORMAL = sk_n;")
 	code.append("\tvec3 base_rgb = %s;" % base_rgb)
 	code.append("\tvec3 emission_rgb = %s;" % emission)
 	if lit:
@@ -354,7 +386,8 @@ func _color_correction(ctx: Dictionary) -> void:
 	var v: String = "cc_" + ctx.variable
 	_body.append("vec3 %s = %s * %s;" % [v, x, brightness])
 	_body.append("%s = mix(%s, vec3(1.0) - %s, clamp(%s, 0.0, 1.0));" % [v, v, v, invert])
-	_body.append("%s = mix(vec3(dot(%s, vec3(0.2126, 0.7152, 0.0722))), %s, max(%s, 0.0));" % [v, v, v, saturation])
+	_body.append("float %s_max = max(%s.r, max(%s.g, %s.b));" % [v, v, v, v])
+	_body.append("%s = mix(vec3(%s_max), %s, max(%s, 0.0));" % [v, v, v, saturation])
 	_body.append("%s = (pow(max(%s, vec3(0.0)), vec3(1.0 / max(%s, 0.01))) - vec3(0.5)) * (1.0 + %s) + vec3(0.5);" % [v, v, gamma, contrast])
 	_body.append("%s *= %s * exp2(%s);" % [v, gain, exposure])
 	_body.append("vec4 %s = vec4(mix(%s, %s, clamp(%s, 0.0, 1.0)), 1.0);" % [ctx.variable, x, v, mask])
