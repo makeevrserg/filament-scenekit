@@ -24,8 +24,8 @@ use std::time::Duration;
 
 const STEPS_PER_SECOND: f64 = 60.0;
 const NANOS_PER_SECOND: f64 = 1e9;
-const STEP_HYSTERESIS: f64 = 0.01;
-const STEP_FLOOR: f64 = 0.005;
+const STEP_HYSTERESIS: f64 = 0.5;
+const STEP_FLOOR: f64 = 0.5;
 const STEP_DURATION: Duration = Duration::from_nanos(16_666_667);
 
 fn build_runtime_manifest(base: &Manifest) -> Manifest {
