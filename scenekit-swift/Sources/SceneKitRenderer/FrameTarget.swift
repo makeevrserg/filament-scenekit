@@ -1,3 +1,4 @@
+import Dispatch
 import QuartzCore
 import SceneKitFilament
 
@@ -25,6 +26,7 @@ internal final class FrameTarget: NSObject {
     private var size: (width: Int, height: Int) = (0, 0)
     private var linkFps: Int?
     private var isIdle: Bool = false
+    private var isLinkPaused: Bool = false
 
     internal init(layer: CAMetalLayer) {
         self.layer = layer
@@ -35,13 +37,21 @@ internal final class FrameTarget: NSObject {
     }
 
     internal func attach(_ newLink: CADisplayLink?) {
-        link?.invalidate()
+        let oldLink: CADisplayLink? = link
         link = newLink
         linkFps = nil
         isIdle = false
+        isLinkPaused = false
+        DispatchQueue.main.async { oldLink?.invalidate() }
         scene?.resumeDisplay()
         updatePlayback()
-        newLink?.add(to: .current, forMode: .common)
+        DispatchQueue.main.async { newLink?.add(to: .main, forMode: .common) }
+    }
+
+    @objc
+    internal func hop(_ link: CADisplayLink) {
+        let timestamp: CFTimeInterval = link.targetTimestamp
+        RenderLane.shared.post { [weak self] in self?.step(link, timestamp) }
     }
 
     internal func resize(width: Int, height: Int) {
@@ -64,22 +74,22 @@ internal final class FrameTarget: NSObject {
         self.swapChain = nil
     }
 
-    @objc
-    internal func step(_ link: CADisplayLink) {
+    private func step(_ link: CADisplayLink, _ timestamp: CFTimeInterval) {
         guard let scene, let swapChain, size.width > 0, size.height > 0 else {
             return
         }
         if scene.targetFps != linkFps {
             linkFps = scene.targetFps
-            link.preferredFrameRateRange = linkFps.map { fps in
+            let range: CAFrameRateRange = linkFps.map { fps in
                 CAFrameRateRange(minimum: Float(fps), maximum: Float(fps), preferred: Float(fps))
             } ?? .default
+            DispatchQueue.main.async { link.preferredFrameRateRange = range }
         }
-        scene.advance(to: link.targetTimestamp)
+        scene.advance(to: timestamp)
         scene.draw(into: swapChain, width: size.width, height: size.height)
         if !scene.isPlaying, !scene.isDirty, !scene.stage.isStale {
             isIdle = true
-            link.isPaused = true
+            setPaused(link, true)
         }
     }
 
@@ -96,10 +106,15 @@ internal final class FrameTarget: NSObject {
             return
         }
         let paused: Bool = isIdle || !visible || scene == nil || size.width <= 0 || size.height <= 0
-        if link.isPaused, !paused {
+        if isLinkPaused, !paused {
             scene?.resumeDisplay()
         }
-        link.isPaused = paused
+        setPaused(link, paused)
+    }
+
+    private func setPaused(_ link: CADisplayLink, _ paused: Bool) {
+        isLinkPaused = paused
+        DispatchQueue.main.async { link.isPaused = paused }
     }
 
     deinit {}

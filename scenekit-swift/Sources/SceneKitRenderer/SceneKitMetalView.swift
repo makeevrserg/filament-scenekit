@@ -68,7 +68,7 @@ public final class SceneKitMetalView: PlatformView {
     override public func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         let link: CADisplayLink? = window.map { _ in
-            displayLink(target: target, selector: #selector(FrameTarget.step))
+            displayLink(target: target, selector: #selector(FrameTarget.hop))
         }
         onLane { $0.attach(link) }
     }
@@ -83,7 +83,7 @@ public final class SceneKitMetalView: PlatformView {
     override public func didMoveToWindow() {
         super.didMoveToWindow()
         let link: CADisplayLink? = window.map { _ in
-            CADisplayLink(target: target, selector: #selector(FrameTarget.step))
+            CADisplayLink(target: target, selector: #selector(FrameTarget.hop))
         }
         onLane { $0.attach(link) }
     }

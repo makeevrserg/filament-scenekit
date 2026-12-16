@@ -1,3 +1,4 @@
+import Dispatch
 import QuartzCore
 @testable import SceneKitRenderer
 import XCTest
@@ -18,29 +19,46 @@ internal final class FrameVisibilityTests: XCTestCase {
         let target: FrameTarget = .init(layer: CAMetalLayer())
         #if os(macOS)
         guard let screen = NSScreen.main else { throw XCTSkip("No screen for a display link") }
-        let link: CADisplayLink = screen.displayLink(target: target, selector: #selector(FrameTarget.step))
+        let link: CADisplayLink = screen.displayLink(target: target, selector: #selector(FrameTarget.hop))
         #else
-        let link: CADisplayLink = .init(target: target, selector: #selector(FrameTarget.step))
+        let link: CADisplayLink = .init(target: target, selector: #selector(FrameTarget.hop))
         #endif
         await RenderLane.shared.run {
             target.scene = core
             target.attach(link)
-            XCTAssertTrue(link.isPaused)
-            target.resize(width: 32, height: 32)
-            XCTAssertFalse(link.isPaused)
+        }
+        await settle()
+        XCTAssertTrue(link.isPaused)
+        await RenderLane.shared.run { target.resize(width: 32, height: 32) }
+        await settle()
+        XCTAssertFalse(link.isPaused)
+        await RenderLane.shared.run {
             core.isPlaying = true
             core.advance(to: 10)
             target.visible = false
-            XCTAssertTrue(link.isPaused)
+        }
+        await settle()
+        XCTAssertTrue(link.isPaused)
+        await RenderLane.shared.run {
             core.stage.isStale = false
             target.visible = true
-            XCTAssertFalse(link.isPaused)
+        }
+        await settle()
+        XCTAssertFalse(link.isPaused)
+        await RenderLane.shared.run {
             XCTAssertTrue(core.stage.isStale)
             XCTAssertEqual(core.advance(to: 15), 1.0 / 60, accuracy: 0.00001)
             XCTAssertEqual(core.advance(to: 15.04), 0.04, accuracy: 0.00001)
             target.close()
         }
         withExtendedLifetime(scene) { _ = $0 }
+    }
+
+    @MainActor
+    private func settle() async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
     }
 
     deinit {}
