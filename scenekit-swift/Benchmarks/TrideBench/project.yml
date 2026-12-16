@@ -19,7 +19,7 @@ settings:
 packages:
   TrideKit:
     url: https://github.com/trideapp/tride-ios
-    exactVersion: 0.25.0
+    exactVersion: 0.25.1
 
 targets:
   TrideBench:
