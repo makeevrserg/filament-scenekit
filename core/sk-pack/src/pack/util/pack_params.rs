@@ -102,6 +102,7 @@ pub(crate) fn pack_material_params(folder: &Path, staging: &Path) -> Result<usiz
             "uniforms": keep("uniforms", &["name", "type", "default"]),
             "samplers": keep("samplers", &["name", "type", "srgb", "width", "height", "textures"]),
             "paths": paths,
+            "clearWhen": params.get("clearWhen"),
         });
         let name = path
             .file_name()

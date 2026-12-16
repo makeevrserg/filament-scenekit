@@ -47,6 +47,11 @@ internal final class MaterialLibrary {
 
     internal func blending(_ id: String) -> String { state(id)?.params.blending ?? "" }
 
+    internal func clearable(_ ids: [String]) -> [MaterialState] {
+        let states: [MaterialState] = ids.compactMap { state($0) }.filter { !$0.params.clearWhen.isEmpty }
+        return states.count == ids.count ? states : []
+    }
+
     internal func hasFlow(_ id: String) -> Bool { state(id)?.params.shaders["flow"] != nil }
 
     internal func hasMotion(_ id: String) -> Bool { state(id)?.params.shaders["motion"] != nil }

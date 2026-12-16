@@ -12,7 +12,9 @@ extension SceneRenderer {
         if isVisibilityPass { buildVisiblePendingMeshes() }
         for mesh in meshNodes {
             if nodeChanged[mesh.node] { setWorld(mesh.entity, mesh.node) }
-            if isVisibilityPass { mesh.inScene = toggle(mesh.entity, mesh.inScene, isVisible(mesh.node)) }
+            if isVisibilityPass || !mesh.clearable.isEmpty {
+                mesh.inScene = toggle(mesh.entity, mesh.inScene, isVisible(mesh.node) && !mesh.isClear)
+            }
         }
         for light in lightNodes {
             if nodeChanged[light.node] { setWorld(light.entity, light.node) }

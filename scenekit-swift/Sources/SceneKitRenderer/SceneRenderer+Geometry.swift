@@ -70,7 +70,7 @@ extension SceneRenderer {
         }
         let entity: UInt32 = renderable(drawables, instances: 0)
         setWorld(entity, index)
-        meshNodes.append(MeshNode(node: index, entity: entity))
+        meshNodes.append(MeshNode(node: index, entity: entity, clearable: materials.clearable(drawables.map(\.materialId))))
         if let state = frame.deformers.first(where: { Int($0.node) == index }),
             let deformed = deformedNodes.first(where: { $0.node == index }) {
             applyDeformer(state.revision, deformed)

@@ -49,7 +49,8 @@ extension MaterialParams {
             paths: paths,
             blending: root["blending"] as? String ?? "",
             shaders: shaders,
-            shaderKeys: shaderKeys
+            shaderKeys: shaderKeys,
+            clearWhen: root["clearWhen"] as? [String: String] ?? [:]
         )
     }
 

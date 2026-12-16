@@ -5,4 +5,5 @@ internal struct MaterialParams {
     internal let blending: String
     internal let shaders: [String: String]
     internal let shaderKeys: [String: String]
+    internal let clearWhen: [String: String]
 }

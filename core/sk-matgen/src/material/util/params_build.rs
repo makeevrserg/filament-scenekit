@@ -110,6 +110,39 @@ fn build_samplers_json(compiled: &Compiled, variants: &[Variant]) -> Vec<Value> 
     samplers
 }
 
+fn build_clear_when(material: &Value, compiled: &Compiled) -> Value {
+    if resolve_blending(material) != "fade" {
+        return Value::Null;
+    }
+    let Some(node_id) = material.pointer("/links/opacity").and_then(Value::as_str) else {
+        return Value::Null;
+    };
+    let node = material.pointer(&format!("/nodes/{node_id}"));
+    if node
+        .and_then(|node| node.get("type"))
+        .and_then(Value::as_str)
+        != Some("mix")
+    {
+        return Value::Null;
+    }
+    if node.and_then(|node| node.pointer("/links/bg")).is_some() {
+        return Value::Null;
+    }
+    let uniform = |input: &str| {
+        compiled
+            .nodes
+            .iter()
+            .find(|uniform| {
+                uniform.node.as_deref() == Some(node_id) && uniform.input.as_deref() == Some(input)
+            })
+            .map(|uniform| uniform.name.clone())
+    };
+    match (uniform("mix"), uniform("bg")) {
+        (Some(mix), Some(color)) => json!({ "mix": mix, "color": color }),
+        _ => Value::Null,
+    }
+}
+
 pub(crate) fn build_params_json(
     id: &str,
     material: &Value,
@@ -151,5 +184,6 @@ pub(crate) fn build_params_json(
         "uniforms": uniform_values,
         "samplers": samplers,
         "paths": paths,
+        "clearWhen": build_clear_when(material, compiled),
     })
 }
