@@ -10,10 +10,10 @@ internal enum MotionMode {
         case "cpu":
             .cpu
 
-        case "pass":
-            .pass
+        case "vertex":
+            .vertex
 
         default:
-            .vertex
+            .pass
         }
 }
