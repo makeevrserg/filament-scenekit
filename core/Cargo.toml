@@ -11,6 +11,25 @@ publish = false
 lto = "thin"
 codegen-units = 1
 
+# OxiKT 1.5.0 builds with the dev profile unless -PreleaseBuild=true, so dev builds the release code.
+[profile.dev]
+opt-level = 3
+debug = false
+debug-assertions = false
+overflow-checks = false
+incremental = false
+lto = "thin"
+codegen-units = 1
+
+[profile.test]
+opt-level = 0
+debug = true
+debug-assertions = true
+overflow-checks = true
+incremental = true
+lto = false
+codegen-units = 256
+
 [workspace.lints.rust]
 unsafe_code = "deny"
 unreachable_pub = "warn"
@@ -43,7 +62,7 @@ serde_json = "1"
 thiserror = "2.0.21"
 parking_lot = "0.12.5"
 godot = { version = "0.5.6", features = ["api-4-7"] }
-uniffi = "0.33.0"
+uniffi = "=0.32.0"
 prost = "0.14"
 rayon = "1"
 prost-build = "0.14"

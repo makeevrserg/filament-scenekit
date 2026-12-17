@@ -38,7 +38,7 @@ flowchart LR
   subgraph App["App process"]
     F[SceneFolder okio] --> RT[SceneKitRuntime<br/>one Filament Engine, one render lane]
     RT --> SC[SceneKitScene]
-    SC -->|UniFFI JNA| FFI[sk-ffi SkCore<br/>sk-api Session<br/>sk-core Scene]
+    SC -->|OxiKT UniFFI over JNA| FFI[sk-ffi SkCore<br/>sk-api Session<br/>sk-core Scene]
     SC --> R[SceneRenderer<br/>Filament]
     R --> V[SceneKitSceneView<br/>TextureView / SurfaceView / desktop Canvas]
   end
@@ -66,13 +66,13 @@ Tracked in git:
 | `core/proto/sceneapi/v1/` | `scene_api.proto` (Command, Frame) and `scene_description.proto` (SceneDescription). Shared by Rust (prost via protox, no protoc) and Kotlin (Wire). |
 | `core/sk-core` | Scene evaluation: manifest model, timelines, state machine, bindings graph, cloners, effectors, fields, curl, noise, deformers, L-system, GPU motion eligibility. Bins `sk-bench`, `sk-probe`. |
 | `core/sk-api` | `Session` (load, tick, commands, reset) and the frame `Publisher` (revisions, changed-only data). Bin `sk-frame-bench`. |
-| `core/sk-ffi` | UniFFI 0.33 API for Kotlin: `SkCore`, `sphere_mesh`, `plane_mesh`. `cdylib` + `lib`. Bin `uniffi-bindgen`. |
+| `core/sk-ffi` | UniFFI 0.32 API (pinned `=0.32.0`, the version OxiKT 1.5.0 supports) for Kotlin and Swift: `SkCore`, `sphere_mesh`, `plane_mesh`. `cdylib` + `staticlib` + `lib`. Bin `uniffi-bindgen` (Swift bindings). |
 | `core/sk-godot` | gdext 0.5.6 (`api-4-7`) GDExtension, class `SKCore` for the editor preview. |
 | `core/sk-matgen` | Generates Filament `.mat` sources and `.params.json` from the manifest material graphs; optionally compiles them with `matc`. GLSL snippets in `src/glsl/`. |
 | `core/sk-pack` | Packs an exported folder into `packed/`: compact manifest, ASTC and RGBA8 KTX2 textures, baked `.skmesh` meshes, trimmed params. Verifies that the packed scene evaluates identically. |
 | `scenekit-godot/addons/scenekit` | The Godot addon: `data/` (`SK*` nodes and resources), `preview/` (drives `SKCore`), `export/` (`sk_exporter.gd`, `sk_timelines.gd`), `editor/` (inspector), `export_cli.gd`, `plugin.cfg`, `bin/` (`scenekit.gdextension` and a relative symlink to `core/target/release/libsk_godot.dylib`). Godot projects link it in (section 4). |
-| `scenekit-kotlin/` | Kotlin Multiplatform library, targets Android and JVM desktop. Gradle 9.7, Kotlin 2.4.0, AGP 9.2.1, Compose Multiplatform 1.12.1. |
-| `scenekit-kotlin/ffi` | Gradle unit `:scenekit-ffi`: builds `sk-ffi` with cargo (host) and cargo-ndk (Android arm64-v8a), generates the UniFFI Kotlin bindings, generates Wire classes from `core/proto`. |
+| `scenekit-kotlin/` | Kotlin Multiplatform library, targets Android and JVM desktop; `:scenekit-ffi` also targets iOS and macOS on a macOS host. Gradle 9.7, Kotlin 2.5.0, AGP 9.2.1, Compose Multiplatform 1.12.1. |
+| `scenekit-kotlin/ffi` | Gradle unit `:scenekit-ffi`: the OxiKT Gradle plugin builds `sk-ffi` (JVM host, Android arm64-v8a, and on macOS iosArm64, iosSimulatorArm64, macosArm64) and generates the Kotlin Multiplatform bindings; Wire generates classes from `core/proto`. |
 | `scenekit-kotlin/core` | Gradle unit `:scenekit-core`: runtime, scene, Filament renderer, render settings, frame statistics. No Compose. |
 | `scenekit-kotlin/compose` | Gradle unit `:scenekit-compose`: `SceneKitSceneView` and `SceneCapture.toImageBitmap()`. |
 | `scenekit-tride-converter/` | Standalone Rust CLI that converts Tride manifests (`tride_*` material nodes and `trideRuntimeVersion`) into SceneKit manifests for the iOS comparison benchmark. |
@@ -100,9 +100,10 @@ Outside this repository:
 | Tool | Version | Used for |
 |---|---|---|
 | Rust | 1.99.0 (pinned by `core/rust-toolchain.toml`) | all crates |
-| Rust target `aarch64-linux-android` | - | Android `sk-ffi` |
-| cargo-ndk | 4.x (4.1.2 used) | Android `sk-ffi` |
+| OxiKT Gradle plugin | 1.5.0 (Gradle Plugin Portal) | Kotlin `sk-ffi` bindings and Rust builds |
+| Rust targets `aarch64-linux-android`, `aarch64-apple-darwin`, `aarch64-apple-ios`, `aarch64-apple-ios-sim` | - | Android and Apple `sk-ffi`; the OxiKT plugin runs `rustup target add` for a missing one |
 | Android NDK | 26.1.10909125 (`scenekit.ndk.version` in `scenekit-kotlin/gradle.properties`) | Android `sk-ffi` |
+| Xcode command line tools | - | Apple `sk-ffi` targets, macOS hosts only |
 | Android SDK | compileSdk 37, minSdk 26 | Kotlin library |
 | JDK | 21 (kbench uses `jvmToolchain(21)`) | Gradle |
 | Godot | 4.7.2 (`compatibility_minimum = 4.7`) | authoring, export |
@@ -117,7 +118,6 @@ cd core
 cargo check --workspace --all-targets
 cargo build --release -p sk-matgen -p sk-pack          # exporter tools -> core/target/release/
 cargo build --release -p sk-api --bin sk-frame-bench    # core benchmark
-cargo ndk -t arm64-v8a --platform 26 build --release -p sk-ffi   # what Gradle runs for Android
 ```
 
 Do not run `cargo build --release -p sk-godot` (or a workspace-wide release build) while a Godot editor has the extension loaded. See section 4.
@@ -126,20 +126,22 @@ Do not run `cargo build --release -p sk-godot` (or a workspace-wide release buil
 
 ```sh
 cd scenekit-kotlin
-./gradlew :scenekit-core:compileKotlinDesktop :scenekit-core:compileAndroidMain           :scenekit-compose:compileKotlinDesktop :scenekit-compose:compileAndroidMain
+./gradlew :scenekit-core:compileKotlinJvm :scenekit-core:compileAndroidMain           :scenekit-compose:compileKotlinJvm :scenekit-compose:compileAndroidMain
 ./gradlew publishToMavenLocal
 ```
 
 What the ffi unit does (`scenekit-kotlin/ffi/build.gradle.kts`):
 
-- `cargoBuildHost`: `cargo build --release -p sk-ffi` in `core/` (from `scenekit.rust.dir`). Output `core/target/release/libsk_ffi.{dylib,so,dll}`. It is packed into the desktop jar under the JNA resource prefix of the build host (for example `darwin-aarch64`). So the desktop artifact carries only the host's native library.
-- `generateUniffiKotlin`: runs `core/target/release/uniffi-bindgen generate --language kotlin` into `ffi/build/generated/uniffi/kotlin`, added to `jvmSharedMain`.
-- `cargoBuildAndroid<Variant>`: `cargo ndk -t arm64-v8a --platform 26 build --release -p sk-ffi`, copied into the variant's `jniLibs/arm64-v8a`. **Android ships arm64-v8a only.**
+- The OxiKT Gradle plugin (`dev.oxikt.gradle.plugin`, `uniffi { }` and `cargo { }` blocks) builds `core/sk-ffi` (from `scenekit.rust.dir`) once per Rust target and generates the bindings in package `uniffi.sk_ffi` into `ffi/build/uniffi/bindings/` (`commonMain`, `jvmMain`, `androidMain`, `nativeMain`). It installs its generator `uniffi-bindgen-kotlin-multiplatform` with `cargo install` from the OxiKT Git tag `v1.5.0` on first use; the runtime `dev.oxikt:runtime` 1.5.0 comes from Maven Central. Its Cargo tasks are named `cargoBuild<RustTarget><Debug|Release>`, the suffix following `-PreleaseBuild`, not the profile. In the default workspace mode each runs `cargo build --lib --target <triple> --package sk-ffi` from the workspace root `core/`, so on an Apple silicon host the JVM library, the bindings and `macosArm64` share `cargoBuildAarch64AppleDarwinDebug`.
+- OxiKT 1.5.0 runs Cargo with the dev profile unless `-PreleaseBuild=true` is set, and has no option to choose the profile. `[profile.dev]` in `core/Cargo.toml` therefore has the settings of `[profile.release]` (`opt-level = 3`, no debug info, debug assertions or overflow checks, no incremental build, `lto = "thin"`, `codegen-units = 1`), so these builds compile the same code as `--release`. This holds for every `cargo build` in the workspace; `[profile.test]` keeps `cargo test` unoptimized and checked.
+- Without `-PreleaseBuild=true` JVM gets the build host's library under its JNA resource prefix (for example `darwin-aarch64`), Android gets `arm64-v8a` only (`androidDebugAbis`). With `-PreleaseBuild=true` Cargo builds for macOS and Linux (`aarch64`, `x86_64`) and Windows `x86_64` on JVM and for `arm64-v8a`, `armeabi-v7a`, `x86_64` on Android, which needs a cross toolchain per foreign desktop target.
+- On a macOS host the unit also has the Kotlin/Native targets `iosArm64`, `iosSimulatorArm64` and `macosArm64`, which link `libsk_ffi.a` through cinterop.
 - Wire generates the protobuf classes from `core/proto` into `commonMain`.
 
-Published coordinates (group `com.flipperdevices.scenekit`, version `0.1.0` from `scenekit-kotlin/gradle.properties`), in `~/.m2/repository/com/flipperdevices/scenekit/`:
+Published coordinates (group `ru.astrainteractive.scenekit` from `klibs.publish.groupId`, version `0.4.0` from `klibs.project.version.string` in `scenekit-kotlin/gradle.properties`), in `~/.m2/repository/ru/astrainteractive/scenekit/`:
 
-- `scenekit-ffi`, `scenekit-core`, `scenekit-compose` (KMP root) and their `-android` and `-desktop` variants.
+- `scenekit-ffi`, `scenekit-core`, `scenekit-compose` (KMP root) and their `-android` and `-jvm` variants.
+- `scenekit-ffi-iosarm64`, `scenekit-ffi-iossimulatorarm64` and `scenekit-ffi-macosarm64`, published only from a macOS host.
 
 A consumer must declare `mavenLocal()` and must republish after every library or Rust change. A stale mavenLocal copy is the most common reason a fix "does not work" in the consumer.
 
@@ -260,7 +262,7 @@ implementation("com.flipperdevices.scenekit:scenekit-compose:0.1.0")
 
 - `scenekit-core` exposes coroutines and okio as `api`; on Android also `okio-assetfilesystem`.
 - Desktop needs the Filament natives at runtime. `.ignore/kbench` uses `runtimeOnly("ws.tride:tridekit-jvm-runtime-macos-arm64:0.23.0")`. Only macOS on Apple silicon is exercised: the desktop backend is always Metal (`selectPlatformBackend`), the exporter compiles Metal materials only, and the desktop jar carries only the build host's `libsk_ffi`.
-- The ffi unit publishes consumer R8 rules (`scenekit-kotlin/ffi/consumer-rules.pro`): keep JNA and `uniffi.sk_ffi.**`.
+- The ffi unit publishes consumer R8 rules (`scenekit-kotlin/ffi/consumer-rules.pro`): keep JNA and `uniffi.sk_ffi.**`. The OxiKT runtime (`dev.oxikt:runtime`) ships its own JNA rules as well.
 
 ### Minimal Compose example
 
