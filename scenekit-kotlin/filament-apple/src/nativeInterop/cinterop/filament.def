@@ -1,0 +1,7 @@
+package = ru.astrainteractive.scenekit.filamentapple
+language = Objective-C
+headers = scenekit_filament.h
+headerFilter = scenekit_filament.h
+staticLibraries = libscenekit_filament.a
+linkerOpts.osx = -lc++ -framework Metal -framework QuartzCore -framework CoreVideo -framework Foundation -framework OpenGL -framework AppKit -framework IOKit -framework IOSurface
+linkerOpts.ios = -lc++ -framework Metal -framework QuartzCore -framework CoreVideo -framework CoreGraphics -framework OpenGLES -framework UIKit -framework Foundation
