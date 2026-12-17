@@ -26,7 +26,7 @@ use std::collections::{HashMap, HashSet};
 
 #[derive(GodotClass)]
 #[class(tool, no_init, base = RefCounted, rename = SKPerfAudit)]
-struct SkPerfAudit {
+pub(crate) struct SkPerfAudit {
     findings: Vec<VarDictionary>,
     by_node: VarDictionary,
     summary: AuditSummary,
@@ -1129,7 +1129,7 @@ impl SkPerfAudit {
 #[godot_api]
 impl SkPerfAudit {
     #[func]
-    fn audit_scene(scene: Option<Gd<Node>>) -> VarDictionary {
+    pub(crate) fn audit_scene(scene: Option<Gd<Node>>) -> VarDictionary {
         let mut audit = Self::new();
         let Some(scene) = scene else {
             return audit.into_scene_audit();
@@ -1207,7 +1207,7 @@ impl SkPerfAudit {
     }
 
     #[func]
-    fn format_warning(entry: AnyDictionary) -> GString {
+    pub(crate) fn format_warning(entry: AnyDictionary) -> GString {
         let entry = entry.into_var_dictionary();
         Self::format_warning_text(&entry).unwrap_or_else(|error| {
             godot_error!("SKPerfAudit.format_warning: {error}");

@@ -17,4 +17,6 @@ pub(crate) enum ScriptValueError {
     Call { method: String },
     #[error("string formatting error in {template}")]
     Format { template: String },
+    #[error("global class {class_name} is not registered")]
+    MissingClass { class_name: String },
 }

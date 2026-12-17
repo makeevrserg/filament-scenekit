@@ -1,8 +1,13 @@
 pub(crate) mod godot {
+    pub(crate) use sk_exporter::SkExporter;
+    pub(crate) use sk_perf_audit::SkPerfAudit;
+    pub(crate) use sk_timelines::SkTimelines;
     mod scene_kit_extension;
     mod sk_core;
+    mod sk_exporter;
     mod sk_mat_shader;
     mod sk_perf_audit;
+    mod sk_timelines;
 }
 
 pub(crate) mod model {
@@ -10,9 +15,11 @@ pub(crate) mod model {
     pub(crate) use audit_summary::AuditSummary;
     pub(crate) use cloner_sources::ClonerSources;
     pub(crate) use cloner_stats::ClonerStats;
+    pub(crate) use exporter_state::{ExportedNode, ExporterState};
     pub(crate) use finding_severity::FindingSeverity;
     pub(crate) use frame_snapshot::FrameSnapshot;
     pub(crate) use gpu_motion::GpuMotion;
+    pub(crate) use manifest_scene_parts::ManifestSceneParts;
     pub(crate) use material_analysis::{MaterialAnalysis, OversizedTexture};
     pub(crate) use material_slot_expressions::MaterialSlotExpressions;
     pub(crate) use module_snapshot::ModuleSnapshot;
@@ -22,9 +29,11 @@ pub(crate) mod model {
     mod audit_summary;
     mod cloner_sources;
     mod cloner_stats;
+    mod exporter_state;
     mod finding_severity;
     mod frame_snapshot;
     mod gpu_motion;
+    mod manifest_scene_parts;
     mod material_analysis;
     mod material_slot_expressions;
     mod module_snapshot;
@@ -40,6 +49,9 @@ pub(crate) mod util {
     };
     pub(crate) use cloner_source_resolve::resolve_cloner_sources;
     pub(crate) use cloner_stats_compute::compute_cloner_stats;
+    pub(crate) use global_script::{
+        call_global_static, create_global_instance, find_global_script,
+    };
     pub(crate) use gpu_motion_check::check_gpu_motion;
     pub(crate) use material_graph_analysis::analyze_material_graph;
     pub(crate) use mesh_material_collect::collect_mesh_materials;
@@ -65,6 +77,8 @@ pub(crate) mod util {
     mod buffer_convert;
     mod cloner_source_resolve;
     mod cloner_stats_compute;
+    mod exporter_state_ext;
+    mod global_script;
     mod gpu_motion_check;
     mod material_graph_analysis;
     mod mesh_material_collect;
