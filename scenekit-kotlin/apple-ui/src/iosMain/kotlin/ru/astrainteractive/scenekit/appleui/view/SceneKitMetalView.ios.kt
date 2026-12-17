@@ -32,4 +32,16 @@ public actual class SceneKitMetalView actual constructor() {
         set(value) {
             hostView.pixelScale = value
         }
+
+    public actual fun load(path: String) {
+        hostView.frameTarget.load(path)
+    }
+
+    public actual fun play() {
+        hostView.frameTarget.play()
+    }
+
+    public actual fun pause() {
+        hostView.frameTarget.pause()
+    }
 }

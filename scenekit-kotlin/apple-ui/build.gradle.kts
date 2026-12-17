@@ -32,5 +32,11 @@ kotlin {
             languageSettings.optIn("kotlinx.cinterop.ExperimentalForeignApi")
             languageSettings.optIn("kotlinx.cinterop.BetaInteropApi")
         }
+
+        if (RustHost.Platform.MacOS.isCurrent) {
+            appleMain.dependencies {
+                implementation(projects.scenekitCore)
+            }
+        }
     }
 }

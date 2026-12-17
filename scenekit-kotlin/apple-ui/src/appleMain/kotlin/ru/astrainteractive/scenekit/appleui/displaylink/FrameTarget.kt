@@ -5,47 +5,51 @@ import kotlinx.cinterop.ObjCAction
 import platform.CoreGraphics.CGRect
 import platform.CoreGraphics.CGRectGetHeight
 import platform.CoreGraphics.CGRectGetWidth
-import platform.CoreGraphics.CGSizeMake
-import platform.Foundation.NSRunLoop
-import platform.Foundation.NSRunLoopCommonModes
 import platform.QuartzCore.CADisplayLink
 import platform.QuartzCore.CAMetalLayer
 import platform.darwin.NSObject
+import ru.astrainteractive.scenekit.core.filament.MetalSceneTarget
+import ru.astrainteractive.scenekit.core.filament.SceneKitScene
 
 internal const val FRAME_TARGET_STEP_SELECTOR = "step:"
 
 internal class FrameTarget(private val layer: CAMetalLayer) : NSObject() {
-    private var link: CADisplayLink? = null
-    private var drawableWidth: Int = 0
-    private var drawableHeight: Int = 0
+    private val target: MetalSceneTarget = MetalSceneTarget(layer)
+    private var scene: SceneKitScene? = null
 
     var isVisible: Boolean = true
         set(value) {
             field = value
-            updatePlayback()
+            target.updateVisibility(value)
         }
 
-    private fun updatePlayback() {
-        val currentLink = link ?: return
-        currentLink.paused = !isVisible || drawableWidth <= 0 || drawableHeight <= 0
-    }
-
     fun attach(newLink: CADisplayLink?) {
-        link?.invalidate()
-        link = newLink
-        updatePlayback()
-        newLink?.addToRunLoop(NSRunLoop.currentRunLoop, NSRunLoopCommonModes)
+        target.attach(newLink)
     }
 
     fun resize(bounds: CValue<CGRect>, scale: Double) {
-        drawableWidth = CGRectGetWidth(bounds).times(scale).toInt()
-        drawableHeight = CGRectGetHeight(bounds).times(scale).toInt()
         layer.contentsScale = scale
-        layer.drawableSize = CGSizeMake(drawableWidth.toDouble(), drawableHeight.toDouble())
-        updatePlayback()
+        target.resize(CGRectGetWidth(bounds).times(scale).toInt(), CGRectGetHeight(bounds).times(scale).toInt())
+    }
+
+    fun load(path: String) {
+        scene?.close()
+        val loaded = SceneKitScene(path)
+        scene = loaded
+        target.show(loaded)
+        loaded.play()
+    }
+
+    fun play() {
+        scene?.play()
+    }
+
+    fun pause() {
+        scene?.pause()
     }
 
     @ObjCAction
     fun step(link: CADisplayLink) {
+        target.step(link.targetTimestamp)
     }
 }
