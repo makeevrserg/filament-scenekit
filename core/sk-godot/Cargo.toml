@@ -11,6 +11,7 @@ crate-type = ["cdylib"]
 sk-api.workspace = true
 sk-core.workspace = true
 godot.workspace = true
+thiserror.workspace = true
 
 [lints]
 workspace = true
