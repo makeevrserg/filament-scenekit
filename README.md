@@ -71,9 +71,9 @@ Tracked in git:
 | `core/sk-matgen` | Generates Filament `.mat` sources and `.params.json` from the manifest material graphs; optionally compiles them with `matc`. GLSL snippets in `src/glsl/`. |
 | `core/sk-pack` | Packs an exported folder into `packed/`: compact manifest, ASTC and RGBA8 KTX2 textures, baked `.skmesh` meshes, trimmed params. Verifies that the packed scene evaluates identically. |
 | `scenekit-godot/addons/scenekit` | The Godot addon: `data/` (`SK*` nodes and resources), `preview/` (drives `SKCore`), `export/` (`sk_exporter.gd`, `sk_timelines.gd`), `editor/` (inspector), `export_cli.gd`, `plugin.cfg`, `bin/` (`scenekit.gdextension` and a relative symlink to `core/target/release/libsk_godot.dylib`). Godot projects link it in (section 4). |
-| `scenekit-kotlin/` | Kotlin Multiplatform library, targets Android and JVM desktop; `:scenekit-ffi` also targets iOS and macOS on a macOS host. Gradle 9.7, Kotlin 2.5.0, AGP 9.2.1, Compose Multiplatform 1.12.1. |
+| `scenekit-kotlin/` | Kotlin Multiplatform library, targets Android and JVM desktop; `:scenekit-ffi` and `:scenekit-core` also target iOS and macOS on a macOS host. Gradle 9.7, Kotlin 2.5.0, AGP 9.2.1, Compose Multiplatform 1.12.1. |
 | `scenekit-kotlin/ffi` | Gradle unit `:scenekit-ffi`: the OxiKT Gradle plugin builds `sk-ffi` (JVM host, Android arm64-v8a, and on macOS iosArm64, iosSimulatorArm64, macosArm64) and generates the Kotlin Multiplatform bindings; Wire generates classes from `core/proto`. |
-| `scenekit-kotlin/core` | Gradle unit `:scenekit-core`: runtime, scene, Filament renderer, render settings, frame statistics. No Compose. |
+| `scenekit-kotlin/core` | Gradle unit `:scenekit-core`: runtime, scene, Filament renderer, render settings, frame statistics. No Compose. On a macOS host it also has iosArm64, iosSimulatorArm64 and macosArm64 with the shared models and settings only; the Filament renderer stays on Android and JVM. |
 | `scenekit-kotlin/compose` | Gradle unit `:scenekit-compose`: `SceneKitSceneView` and `SceneCapture.toImageBitmap()`. |
 | `scenekit-tride-converter/` | Standalone Rust CLI that converts Tride manifests (`tride_*` material nodes and `trideRuntimeVersion`) into SceneKit manifests for the iOS comparison benchmark. |
 | `tools/build_scene.sh` | Legacy path: builds a scene folder from a reference SceneKit manifest under `.ignore/reference/` with sk-matgen. It does not run sk-pack. Not used for Godot exports. |
@@ -141,7 +141,7 @@ What the ffi unit does (`scenekit-kotlin/ffi/build.gradle.kts`):
 Published coordinates (group `ru.astrainteractive.scenekit` from `klibs.publish.groupId`, version `0.4.0` from `klibs.project.version.string` in `scenekit-kotlin/gradle.properties`), in `~/.m2/repository/ru/astrainteractive/scenekit/`:
 
 - `scenekit-ffi`, `scenekit-core`, `scenekit-compose` (KMP root) and their `-android` and `-jvm` variants.
-- `scenekit-ffi-iosarm64`, `scenekit-ffi-iossimulatorarm64` and `scenekit-ffi-macosarm64`, published only from a macOS host.
+- `scenekit-ffi-iosarm64`, `scenekit-ffi-iossimulatorarm64`, `scenekit-ffi-macosarm64` and the same three variants of `scenekit-core`, published only from a macOS host.
 
 A consumer must declare `mavenLocal()` and must republish after every library or Rust change. A stale mavenLocal copy is the most common reason a fix "does not work" in the consumer.
 
