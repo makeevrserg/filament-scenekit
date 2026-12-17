@@ -35,3 +35,6 @@ project(":scenekit-core").projectDir = file("core")
 
 include(":scenekit-compose")
 project(":scenekit-compose").projectDir = file("compose")
+
+include(":scenekit-apple-ui")
+project(":scenekit-apple-ui").projectDir = file("apple-ui")
