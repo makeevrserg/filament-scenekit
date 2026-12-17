@@ -16,7 +16,9 @@ import java.io.File
 import javax.inject.Inject
 
 @DisableCachingByDefault(because = "The Xcode toolchain and SDK that compile the shim are not tracked inputs")
-abstract class BuildFilamentShimTask @Inject constructor(
+abstract class BuildFilamentShimTask
+@Inject
+constructor(
     private val exec: ExecOperations,
 ) : DefaultTask() {
     @get:Input
@@ -36,7 +38,12 @@ abstract class BuildFilamentShimTask @Inject constructor(
     private fun runXcrun(vararg arguments: String): String {
         val out = ByteArrayOutputStream()
         exec.exec {
-            commandLine(listOf("xcrun", "--sdk", target.get().sdk) + arguments)
+            val command = listOf(
+                "xcrun",
+                "--sdk",
+                target.get().sdk,
+            )
+            commandLine(command + arguments)
             standardOutput = out
         }
         return out.toString().trim()
@@ -86,11 +93,11 @@ abstract class BuildFilamentShimTask @Inject constructor(
             "arm64",
             "-o",
             archive.path,
-            *(objects + libraries).map(File::getPath).toTypedArray(),
+            *objects.plus(libraries).map(File::getPath).toTypedArray(),
         )
     }
 
     companion object {
-        const val SHIM_LIBRARY = "libscenekit_filament.a"
+        private const val SHIM_LIBRARY = "libscenekit_filament.a"
     }
 }

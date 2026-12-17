@@ -1,4 +1,4 @@
-package ru.astrainteractive.scenekit.core.filament
+package ru.astrainteractive.scenekit.core.util
 
 import kotlinx.cinterop.set
 import ru.astrainteractive.scenekit.filamentapple.SKFViewDesc
@@ -6,36 +6,6 @@ import sceneapi.v1.AntiAliasing
 import sceneapi.v1.DepthOfFieldFilter
 import sceneapi.v1.Dithering
 import sceneapi.v1.ViewDesc
-
-private const val UNSET_INT = Int.MIN_VALUE
-private const val UNSET_FLAG: Byte = -1
-
-private fun Float?.orUnset(): Float = this ?: Float.NaN
-
-private fun Int?.orUnset(): Int = this ?: UNSET_INT
-
-private fun Boolean?.toFlag(): Byte = when (this) {
-    null -> UNSET_FLAG
-    true -> 1
-    false -> 0
-}
-
-internal fun SKFViewDesc.writeView(view: ViewDesc) {
-    writeBloom(view)
-    writeFog(view)
-    writeVignette(view)
-    writeSsao(view)
-    writeDepthOfField(view)
-    writeScreenSpaceReflections(view)
-    writeDynamicResolution(view)
-    writeShadows(view)
-    writeAntiAliasing(view)
-    antiAliasingNone = view.anti_aliasing == AntiAliasing.ANTI_ALIASING_NONE
-    ditheringNone = view.dithering == Dithering.DITHERING_NONE
-    postProcessing = view.post_processing
-    shadowingEnabled = view.shadowing_enabled
-    shadowType = view.shadow_type.value
-}
 
 private fun SKFViewDesc.writeBloom(view: ViewDesc) {
     val bloom = view.bloom ?: return
@@ -162,4 +132,21 @@ private fun SKFViewDesc.writeAntiAliasing(view: ViewDesc) {
         taaFilterWidth = taa.filter_width.orUnset()
         taaSharpness = taa.sharpness.orUnset()
     }
+}
+
+internal fun SKFViewDesc.writeView(view: ViewDesc) {
+    writeBloom(view)
+    writeFog(view)
+    writeVignette(view)
+    writeSsao(view)
+    writeDepthOfField(view)
+    writeScreenSpaceReflections(view)
+    writeDynamicResolution(view)
+    writeShadows(view)
+    writeAntiAliasing(view)
+    antiAliasingNone = view.anti_aliasing == AntiAliasing.ANTI_ALIASING_NONE
+    ditheringNone = view.dithering == Dithering.DITHERING_NONE
+    postProcessing = view.post_processing
+    shadowingEnabled = view.shadowing_enabled
+    shadowType = view.shadow_type.value
 }

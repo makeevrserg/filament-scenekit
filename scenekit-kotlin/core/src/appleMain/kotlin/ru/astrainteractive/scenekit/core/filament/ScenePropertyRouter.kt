@@ -20,61 +20,18 @@ internal class ScenePropertyRouter(
     private var routes: List<PropertyRoute> = emptyList()
     private val lightTargets = HashMap<String, LightTarget>()
 
-    fun buildRoutes(pointers: List<String>, lightNodes: List<LightNode>) {
-        routes = pointers.map { pointer -> buildRoute(pointer, lightNodes) }
+    private fun findFirstComponent(property: Property): Float? {
+        property.number?.let { number -> return number.toFloat() }
+        property.flag?.let { flag -> return if (flag) 1f else 0f }
+        return property.vector?.components?.firstOrNull()?.toFloat()
     }
 
-    fun apply(properties: List<Property>) {
-        properties.forEach { property ->
-            when (val route = routes.getOrNull(property.index) ?: PropertyRoute.Ignored) {
-                PropertyRoute.Ignored -> Unit
-                PropertyRoute.Saturation -> findFirstComponent(property)?.let(look::updateSaturation)
-                PropertyRoute.CameraFov -> {
-                    val lens = activeCamera
-                    val value = findFirstComponent(property)
-                    if (lens != null && value != null) stage.setLens(value, lens.near, lens.far)
-                }
-
-                is PropertyRoute.Light -> {
-                    findFirstComponent(property)?.let { value -> route.target.update(route.field, value) }
-                }
-
-                is PropertyRoute.MaterialOverride -> applyMaterialOverride(route.uniform, property)
-            }
-        }
-        lightTargets.values.forEach(::applyLightUpdate)
-    }
-
-    fun applyIntensity(entity: UInt, type: LightType, value: Float) {
-        when (type) {
-            LightType.LIGHT_TYPE_DIRECTIONAL -> skf_light_set_intensity(engine, entity, value)
-            LightType.LIGHT_TYPE_SPOT -> {
-                skf_light_set_intensity_candela(engine, entity, value / (SPHERE_FACTOR * PI.toFloat()))
-            }
-
-            else -> skf_light_set_intensity_candela(engine, entity, value)
-        }
-    }
-
-    private fun buildRoute(pointer: String, lightNodes: List<LightNode>): PropertyRoute {
-        val parts = pointer.split('/')
-        val kind = parts.firstOrNull() ?: return PropertyRoute.Ignored
-        if (kind == RENDER_SETTINGS) {
-            val isSaturation = parts.drop(1).joinToString("/") == SATURATION_PATH
-            return if (isSaturation) PropertyRoute.Saturation else PropertyRoute.Ignored
-        }
-        if (parts.size < 2) return PropertyRoute.Ignored
-        val id = parts[1]
-        val path = parts.drop(PROPERTY_PATH_PREFIX_COUNT).joinToString("/")
-        return when (kind) {
-            "materialOverrides" -> {
-                materials.findUniform(id, path)?.let(PropertyRoute::MaterialOverride) ?: PropertyRoute.Ignored
-            }
-
-            "lights" -> buildLightRoute(id, path, lightNodes)
-            "cameras" -> if (path == "yfov" && id == activeCamera?.id) PropertyRoute.CameraFov else PropertyRoute.Ignored
-            else -> PropertyRoute.Ignored
-        }
+    private fun findOverrideValues(property: Property): FloatArray? {
+        property.number?.let { number -> return floatArrayOf(number.toFloat()) }
+        property.flag?.let { flag -> return floatArrayOf(if (flag) 1f else 0f) }
+        val components = property.vector?.components.orEmpty()
+        if (components.isEmpty()) return null
+        return components.map(Double::toFloat).toFloatArray()
     }
 
     private fun buildLightRoute(id: String, path: String, lightNodes: List<LightNode>): PropertyRoute {
@@ -88,23 +45,52 @@ internal class ScenePropertyRouter(
         return PropertyRoute.Light(target, field)
     }
 
-    private fun findFirstComponent(property: Property): Float? {
-        property.number?.let { number -> return number.toFloat() }
-        property.flag?.let { flag -> return if (flag) 1f else 0f }
-        return property.vector?.components?.firstOrNull()?.toFloat()
+    private fun buildRoute(pointer: String, lightNodes: List<LightNode>): PropertyRoute {
+        val parts = pointer.split('/')
+        val kind = parts.firstOrNull() ?: return PropertyRoute.Ignored
+        if (kind == RENDER_SETTINGS) {
+            val isSaturation = parts.drop(1).joinToString("/") == SATURATION_PATH
+            return if (isSaturation) PropertyRoute.Saturation else PropertyRoute.Ignored
+        }
+        if (parts.size < 2) return PropertyRoute.Ignored
+        val id = parts[1]
+        val path = parts.drop(PROPERTY_PATH_PREFIX_COUNT).joinToString("/")
+        val isActiveFov = path == "yfov" && id == activeCamera?.id
+        return when (kind) {
+            "materialOverrides" -> {
+                materials.findUniform(id, path)?.let(PropertyRoute::MaterialOverride) ?: PropertyRoute.Ignored
+            }
+
+            "lights" -> buildLightRoute(
+                id = id,
+                path = path,
+                lightNodes = lightNodes,
+            )
+
+            "cameras" -> if (isActiveFov) PropertyRoute.CameraFov else PropertyRoute.Ignored
+            else -> PropertyRoute.Ignored
+        }
     }
 
-    private fun applyMaterialOverride(uniform: MaterialUniform, property: Property) {
-        val number = property.number
-        val flag = property.flag
-        val components = property.vector?.components.orEmpty()
-        when {
-            number != null -> materials.updateUniform(uniform, floatArrayOf(number.toFloat()))
-            flag != null -> materials.updateUniform(uniform, floatArrayOf(if (flag) 1f else 0f))
-            components.isNotEmpty() -> {
-                val values = FloatArray(components.size) { index -> components[index].toFloat() }
-                materials.updateUniform(uniform, values)
-            }
+    fun applyIntensity(entity: UInt, type: LightType, value: Float) {
+        when (type) {
+            LightType.LIGHT_TYPE_DIRECTIONAL -> skf_light_set_intensity(
+                engine,
+                entity,
+                value,
+            )
+
+            LightType.LIGHT_TYPE_SPOT -> skf_light_set_intensity_candela(
+                engine,
+                entity,
+                value / (SPHERE_FACTOR * PI.toFloat()),
+            )
+
+            else -> skf_light_set_intensity_candela(
+                engine,
+                entity,
+                value,
+            )
         }
     }
 
@@ -115,19 +101,72 @@ internal class ScenePropertyRouter(
             val intensity = target.intensity
             if (intensity != null && intensity != node.intensity) {
                 node.intensity = intensity
-                applyIntensity(node.entity, node.light.light_type, intensity)
+                applyIntensity(
+                    entity = node.entity,
+                    type = node.light.light_type,
+                    value = intensity,
+                )
             }
             val inner = target.inner ?: node.innerCone
             val outer = target.outer ?: node.outerCone
-            if (hasCone && (inner != node.innerCone || outer != node.outerCone)) {
+            val isConeChanged = inner != node.innerCone || outer != node.outerCone
+            if (hasCone && isConeChanged) {
                 node.innerCone = inner
                 node.outerCone = outer
-                skf_light_set_spot_cone(engine, node.entity, inner, outer)
+                skf_light_set_spot_cone(
+                    engine,
+                    node.entity,
+                    inner,
+                    outer,
+                )
             }
         }
         target.intensity = null
         target.inner = null
         target.outer = null
+    }
+
+    fun buildRoutes(pointers: List<String>, lightNodes: List<LightNode>) {
+        routes = pointers.map { pointer -> buildRoute(pointer, lightNodes) }
+    }
+
+    fun apply(properties: List<Property>) {
+        properties.forEach { property ->
+            when (val route = routes.getOrNull(property.index) ?: PropertyRoute.Ignored) {
+                PropertyRoute.Ignored -> Unit
+                PropertyRoute.Saturation -> findFirstComponent(property)?.let(look::updateSaturation)
+                PropertyRoute.CameraFov -> {
+                    val lens = activeCamera
+                    val value = findFirstComponent(property)
+                    if (lens != null && value != null) {
+                        stage.setLens(
+                            yfov = value,
+                            near = lens.near,
+                            far = lens.far,
+                        )
+                    }
+                }
+
+                is PropertyRoute.Light -> {
+                    findFirstComponent(property)?.let { value -> route.target.update(route.field, value) }
+                }
+
+                is PropertyRoute.MaterialOverride -> {
+                    findOverrideValues(property)?.let { values -> materials.updateUniform(route.uniform, values) }
+                }
+            }
+        }
+        lightTargets.values.forEach(::applyLightUpdate)
+    }
+
+    fun interface Factory {
+        operator fun invoke(
+            engine: CPointer<SKFEngine>,
+            stage: SceneStage,
+            look: SceneLook,
+            materials: MaterialLibrary,
+            activeCamera: CameraDesc?,
+        ): ScenePropertyRouter
     }
 
     private companion object {

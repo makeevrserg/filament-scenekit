@@ -1,6 +1,6 @@
 package ru.astrainteractive.scenekit.appleui.view
 
-public expect class SceneKitMetalView() {
+public expect class SceneKitMetalView {
     public var isRenderVisible: Boolean
 
     public var pixelScale: Double?
@@ -10,4 +10,8 @@ public expect class SceneKitMetalView() {
     public fun play()
 
     public fun pause()
+
+    public fun interface Factory {
+        public operator fun invoke(): SceneKitMetalView
+    }
 }

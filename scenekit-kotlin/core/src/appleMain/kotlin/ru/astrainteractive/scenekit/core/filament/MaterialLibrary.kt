@@ -6,6 +6,11 @@ import cnames.structs.SKFMaterialInstance
 import cnames.structs.SKFTexture
 import kotlinx.cinterop.CPointer
 import ru.astrainteractive.scenekit.core.folder.okio.SceneFolder
+import ru.astrainteractive.scenekit.core.material.model.CompileVariants
+import ru.astrainteractive.scenekit.core.material.model.MaterialParams
+import ru.astrainteractive.scenekit.core.material.model.MeshKind
+import ru.astrainteractive.scenekit.core.material.model.UniformSpec
+import ru.astrainteractive.scenekit.core.util.parseMaterialParams
 import ru.astrainteractive.scenekit.filamentapple.SKFCompileHigh
 import ru.astrainteractive.scenekit.filamentapple.SKFCompileLow
 import ru.astrainteractive.scenekit.filamentapple.SKFSamplerLinearMipmapRepeat
@@ -23,14 +28,11 @@ import ru.astrainteractive.scenekit.filamentapple.skf_instance_set_texture
 import ru.astrainteractive.scenekit.filamentapple.skf_material_compile
 import ru.astrainteractive.scenekit.filamentapple.skf_material_has_parameter
 import ru.astrainteractive.scenekit.filamentapple.skf_material_is_unlit
-
-internal enum class MeshKind(val shaderKinds: List<String>) {
-    IMPORTED(listOf("mesh", "generated")),
-    GENERATED(listOf("generated")),
-}
+import sceneapi.v1.SceneDescription
 
 internal class MaterialLibrary(
     private val engine: CPointer<SKFEngine>,
+    private val runtime: SceneKitRuntime,
     private val folder: SceneFolder,
     private val paramsRoot: String,
     private val compileVariants: CompileVariants,
@@ -41,7 +43,124 @@ internal class MaterialLibrary(
     private val sharedInstances = HashMap<String, CPointer<SKFMaterialInstance>?>()
     private val everyInstance = ArrayList<CPointer<SKFMaterialInstance>>()
 
-    fun findBlending(id: String): String = findState(id)?.params?.blending.orEmpty()
+    private fun findState(id: String): MaterialState? {
+        if (states.containsKey(id)) return states[id]
+        val path = "$paramsRoot/$id.params.json"
+        val raw = folder.readOrNull(path) { readUtf8() }
+        val params = raw?.let(::parseMaterialParams)?.getOrNull()
+        if (params == null) logScene("material params missing: $path")
+        val state = params?.let(::MaterialState)
+        states[id] = state
+        return state
+    }
+
+    private fun write(instance: CPointer<SKFMaterialInstance>, spec: UniformSpec, values: FloatArray) {
+        if (!skf_material_has_parameter(skf_instance_material(instance), spec.name)) return
+        fun at(index: Int, fallback: Float = 0f): Float = values.getOrElse(index) { fallback }
+        when (spec.type) {
+            "float" -> skf_instance_set_float(
+                instance,
+                spec.name,
+                at(0),
+            )
+
+            "float3" -> skf_instance_set_float3(
+                instance,
+                spec.name,
+                at(0),
+                at(1),
+                at(2),
+            )
+
+            "float4" -> skf_instance_set_float4(
+                instance,
+                spec.name,
+                at(0),
+                at(1),
+                at(2),
+                at(3, 1f),
+            )
+        }
+    }
+
+    private fun resolveMaterial(params: MaterialParams, file: String): CPointer<SKFMaterial>? {
+        if (materials.containsKey(file)) return materials[file]
+        val path = "materials/$file.filamat"
+        val key = params.shaderKeys[file] ?: "${folder.name}/$file"
+        val material = runtime.resolveMaterial(key) { folder.readOrNull(path) { readByteArray() } }
+        if (material != null) {
+            val applicable = if (skf_material_is_unlit(material)) FOG else ALL
+            val constants = compileVariants.firstFrameConstants and applicable
+            CONSTANT_VARIANTS.filter { bit -> constants and bit != 0u }.forEach { bit ->
+                skf_material_compile(
+                    material,
+                    SKFCompileLow,
+                    compileVariants.scene and bit.inv(),
+                )
+            }
+            skf_material_compile(
+                material,
+                SKFCompileHigh,
+                compileVariants.firstFrame,
+            )
+            if (compileVariants.firstFrame != compileVariants.scene) {
+                skf_material_compile(
+                    material,
+                    SKFCompileLow,
+                    compileVariants.scene,
+                )
+            }
+        } else {
+            logScene("material file missing: $path")
+        }
+        materials[file] = material
+        return material
+    }
+
+    private fun resolveShader(params: MaterialParams, kind: MeshKind): ShaderMaterial? {
+        return kind.shaderKinds
+            .mapNotNull(params.shaders::get)
+            .firstNotNullOfOrNull { file ->
+                val material = resolveMaterial(params, file)
+                material?.let { resolved -> ShaderMaterial(file, resolved) }
+            }
+    }
+
+    private fun instantiate(id: String, kind: MeshKind): CPointer<SKFMaterialInstance>? {
+        val state = findState(id) ?: return null
+        val shader = resolveShader(state.params, kind)
+        if (shader == null) {
+            logScene("material variant missing: $id $kind")
+            return null
+        }
+        val instance = skf_instance_create(shader.material, shader.file) ?: return null
+        state.specs.values.forEach { spec ->
+            write(
+                instance,
+                spec,
+                state.values[spec.name] ?: spec.initial,
+            )
+        }
+        state.params.samplers
+            .filter { sampler ->
+                val isArray = sampler.type == SAMPLER_2D_ARRAY
+                isArray && skf_material_has_parameter(shader.material, sampler.name)
+            }
+            .forEach { sampler ->
+                val texture: CPointer<SKFTexture> = textures.resolveImageArray(sampler)
+                skf_instance_set_texture(
+                    instance,
+                    sampler.name,
+                    texture,
+                    SKFSamplerLinearMipmapRepeat,
+                )
+            }
+        state.instances += instance
+        everyInstance += instance
+        return instance
+    }
+
+    fun findBlending(id: String): String? = findState(id)?.params?.blending
 
     fun prepare(id: String, kind: MeshKind) {
         val state = findState(id) ?: return
@@ -67,7 +186,13 @@ internal class MaterialLibrary(
         val state = uniform.state
         if (state.values[uniform.spec.name]?.contentEquals(value) == true) return
         state.values[uniform.spec.name] = value
-        state.instances.forEach { instance -> write(instance, uniform.spec, value) }
+        state.instances.forEach { instance ->
+            write(
+                instance,
+                uniform.spec,
+                value,
+            )
+        }
     }
 
     fun close() {
@@ -76,80 +201,24 @@ internal class MaterialLibrary(
         textures.close()
     }
 
-    private fun instantiate(id: String, kind: MeshKind): CPointer<SKFMaterialInstance>? {
-        val state = findState(id) ?: return null
-        val shader = resolveShader(state.params, kind)
-        if (shader == null) {
-            logScene("material variant missing: $id $kind")
-            return null
-        }
-        val instance = skf_instance_create(shader.material, shader.file) ?: return null
-        state.specs.values.forEach { spec -> write(instance, spec, state.values[spec.name] ?: spec.initial) }
-        state.params.samplers
-            .filter { sampler -> sampler.type == SAMPLER_2D_ARRAY && skf_material_has_parameter(shader.material, sampler.name) }
-            .forEach { sampler ->
-                val texture: CPointer<SKFTexture> = textures.resolveImageArray(sampler)
-                skf_instance_set_texture(instance, sampler.name, texture, SKFSamplerLinearMipmapRepeat)
-            }
-        state.instances += instance
-        everyInstance += instance
-        return instance
+    fun interface Factory {
+        operator fun invoke(
+            engine: CPointer<SKFEngine>,
+            folder: SceneFolder,
+            paramsRoot: String,
+            compileVariants: CompileVariants,
+            description: SceneDescription,
+        ): MaterialLibrary
     }
-
-    private fun write(instance: CPointer<SKFMaterialInstance>, spec: UniformSpec, values: FloatArray) {
-        if (!skf_material_has_parameter(skf_instance_material(instance), spec.name)) return
-        fun at(index: Int, fallback: Float = 0f): Float = values.getOrElse(index) { fallback }
-        when (spec.type) {
-            "float" -> skf_instance_set_float(instance, spec.name, at(0))
-            "float3" -> skf_instance_set_float3(instance, spec.name, at(0), at(1), at(2))
-            "float4" -> skf_instance_set_float4(instance, spec.name, at(0), at(1), at(2), at(3, 1f))
-        }
-    }
-
-    private fun resolveShader(params: MaterialParams, kind: MeshKind): ShaderMaterial? {
-        return kind.shaderKinds
-            .mapNotNull(params.shaders::get)
-            .firstNotNullOfOrNull { file -> resolveMaterial(params, file)?.let { material -> ShaderMaterial(file, material) } }
-    }
-
-    private fun resolveMaterial(params: MaterialParams, file: String): CPointer<SKFMaterial>? {
-        if (materials.containsKey(file)) return materials[file]
-        val path = "materials/$file.filamat"
-        val key = params.shaderKeys[file] ?: "${folder.name}/$file"
-        val material = SceneKitRuntime.resolveMaterial(key) { folder.readOrNull(path) { readByteArray() } }
-        if (material != null) compile(material) else logScene("material file missing: $path")
-        materials[file] = material
-        return material
-    }
-
-    private fun compile(material: CPointer<SKFMaterial>) {
-        val applicable = if (skf_material_is_unlit(material)) FOG else ALL
-        val constants = compileVariants.firstFrameConstants and applicable
-        CONSTANT_VARIANTS.filter { bit -> constants and bit != 0u }.forEach { bit ->
-            skf_material_compile(material, SKFCompileLow, compileVariants.scene and bit.inv())
-        }
-        skf_material_compile(material, SKFCompileHigh, compileVariants.firstFrame)
-        if (compileVariants.firstFrame != compileVariants.scene) {
-            skf_material_compile(material, SKFCompileLow, compileVariants.scene)
-        }
-    }
-
-    private fun findState(id: String): MaterialState? {
-        if (states.containsKey(id)) return states[id]
-        val path = "$paramsRoot/$id.params.json"
-        val params = folder.readOrNull(path) { readUtf8() }?.let(::parseMaterialParams)
-        if (params == null) logScene("material params missing: $path")
-        val state = params?.let(::MaterialState)
-        states[id] = state
-        return state
-    }
-
-    private class ShaderMaterial(val file: String, val material: CPointer<SKFMaterial>)
 
     private companion object {
         const val SAMPLER_2D_ARRAY = "sampler2dArray"
         val FOG = SKFVariantFog
         val ALL = SKFVariantAll
-        val CONSTANT_VARIANTS = listOf(SKFVariantDirectionalLighting, SKFVariantDynamicLighting, FOG)
+        val CONSTANT_VARIANTS = listOf(
+            SKFVariantDirectionalLighting,
+            SKFVariantDynamicLighting,
+            FOG,
+        )
     }
 }

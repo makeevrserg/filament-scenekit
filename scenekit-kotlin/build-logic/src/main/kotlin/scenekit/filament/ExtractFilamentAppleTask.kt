@@ -49,7 +49,8 @@ abstract class ExtractFilamentAppleTask : DefaultTask() {
         }
         val missingLibraries = targetValue.libraries.filterNot { library -> libDir.resolve("lib$library.a").isFile }
         if (missingLibraries.isNotEmpty()) {
-            throw GradleException("${archiveFile.get().asFile.name} has no ${targetValue.id} slice of $missingLibraries")
+            val archiveName = archiveFile.get().asFile.name
+            throw GradleException("$archiveName has no ${targetValue.id} slice of $missingLibraries")
         }
     }
 

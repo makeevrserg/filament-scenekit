@@ -5,6 +5,10 @@ import cnames.structs.SKFTexture
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.refTo
 import ru.astrainteractive.scenekit.core.folder.okio.SceneFolder
+import ru.astrainteractive.scenekit.core.material.model.SamplerSpec
+import ru.astrainteractive.scenekit.core.util.computeLevelSize
+import ru.astrainteractive.scenekit.core.util.readAstcLevels
+import ru.astrainteractive.scenekit.core.util.readBakedRgba
 import ru.astrainteractive.scenekit.filamentapple.SKFTextureAstcRGBA
 import ru.astrainteractive.scenekit.filamentapple.SKFTextureAstcSRGB
 import ru.astrainteractive.scenekit.filamentapple.SKFTextureFormat
@@ -18,6 +22,7 @@ import sceneapi.v1.SceneDescription
 
 internal class MaterialTextures(
     private val engine: CPointer<SKFEngine>,
+    private val runtime: SceneKitRuntime,
     private val folder: SceneFolder,
     description: SceneDescription,
 ) {
@@ -28,119 +33,9 @@ internal class MaterialTextures(
     private val everyTexture = ArrayList<CPointer<SKFTexture>>()
     private val fallbackArray: CPointer<SKFTexture> by lazy { buildSolidArray() }
 
-    fun resolveImageArray(sampler: SamplerSpec): CPointer<SKFTexture> {
-        return imageArrays.getOrPut(sampler) { buildImageArray(sampler) }
-    }
+    private fun buildWhite(width: Int, height: Int): ByteArray = ByteArray(width * height * RGBA_BYTES) { -1 }
 
-    fun close() {
-        everyTexture.forEach { texture -> skf_texture_destroy(engine, texture) }
-        everyTexture.clear()
-        imageArrays.clear()
-    }
-
-    private fun buildImageArray(sampler: SamplerSpec): CPointer<SKFTexture> {
-        if (sampler.textures.isEmpty()) return fallbackArray
-        val layers = loadAstcLayers(sampler)
-        if (layers != null) return uploadAstcArray(sampler, layers)
-        val format = if (sampler.srgb) SKFTextureSRGB8A8 else SKFTextureRGBA8
-        val texture = createTexture(sampler.width, sampler.height, sampler.textures.size, MAX_LEVELS, format, true)
-        sampler.textures.forEachIndexed { layer, index ->
-            val pixels = loadBakedLayer(sampler, index) ?: loadEncodedLayer(sampler, index)
-            skf_texture_set_image(
-                engine,
-                texture,
-                0u,
-                0u,
-                0u,
-                layer.toUInt(),
-                sampler.width.toUInt(),
-                sampler.height.toUInt(),
-                1u,
-                pixels.refTo(0),
-                pixels.size.toULong(),
-                SKFTextureRGBA8,
-            )
-        }
-        skf_texture_generate_mipmaps(engine, texture)
-        return texture
-    }
-
-    private fun loadAstcLayers(sampler: SamplerSpec): List<List<ByteArray>>? {
-        if (!SceneKitRuntime.isAstcSupported) return null
-        return sampler.textures.map { index ->
-            val uri = bakedAstcTextureUris.getOrNull(index)?.takeIf(String::isNotEmpty) ?: return null
-            val file = folder.readOrNull(uri) { readByteArray() } ?: return null
-            Ktx2.readAstcLevels(file, sampler.width, sampler.height, sampler.srgb) ?: run {
-                logScene("baked ASTC image $uri does not fit ${sampler.width}x${sampler.height} srgb=${sampler.srgb}")
-                return null
-            }
-        }
-    }
-
-    private fun uploadAstcArray(sampler: SamplerSpec, layers: List<List<ByteArray>>): CPointer<SKFTexture> {
-        val format = if (sampler.srgb) SKFTextureAstcSRGB else SKFTextureAstcRGBA
-        val texture = createTexture(sampler.width, sampler.height, layers.size, layers[0].size, format, false)
-        layers.forEachIndexed { layer, levels ->
-            levels.forEachIndexed { level, data ->
-                skf_texture_set_image(
-                    engine,
-                    texture,
-                    level.toUInt(),
-                    0u,
-                    0u,
-                    layer.toUInt(),
-                    Ktx2.computeLevelSize(sampler.width, level).toUInt(),
-                    Ktx2.computeLevelSize(sampler.height, level).toUInt(),
-                    1u,
-                    data.refTo(0),
-                    data.size.toULong(),
-                    format,
-                )
-            }
-        }
-        return texture
-    }
-
-    private fun loadBakedLayer(sampler: SamplerSpec, index: Int): ByteArray? {
-        val uri = bakedTextureUris.getOrNull(index)?.takeIf(String::isNotEmpty) ?: return null
-        val file = folder.readOrNull(uri) { readByteArray() } ?: return null
-        return Ktx2.readBakedRgba(file, sampler.width, sampler.height)
-    }
-
-    private fun loadEncodedLayer(sampler: SamplerSpec, index: Int): ByteArray {
-        val white = buildWhite(sampler.width, sampler.height)
-        val uri = textureUris.getOrNull(index)?.takeIf(String::isNotEmpty) ?: return white
-        val bytes = folder.readOrNull(uri) { readByteArray() }
-        if (bytes == null) {
-            logScene("image missing: $uri")
-            return white
-        }
-        return decodeRgbaImage(bytes, sampler.width, sampler.height) ?: white.also {
-            logScene("image $uri does not decode to ${sampler.width}x${sampler.height}")
-        }
-    }
-
-    private fun buildSolidArray(): CPointer<SKFTexture> {
-        val texture = createTexture(1, 1, 1, 1, SKFTextureRGBA8, false)
-        val white = buildWhite(1, 1)
-        skf_texture_set_image(
-            engine,
-            texture,
-            0u,
-            0u,
-            0u,
-            0u,
-            1u,
-            1u,
-            1u,
-            white.refTo(0),
-            white.size.toULong(),
-            SKFTextureRGBA8,
-        )
-        return texture
-    }
-
-    private fun createTexture(
+    private fun buildTexture(
         width: Int,
         height: Int,
         depth: Int,
@@ -158,10 +53,167 @@ internal class MaterialTextures(
             true,
             isMipmappable,
         )
-        return checkNotNull(texture) { "Filament could not allocate a ${width}x$height texture" }.also(everyTexture::add)
+        val allocated = checkNotNull(texture) { "Filament could not allocate a ${width}x$height texture" }
+        everyTexture += allocated
+        return allocated
     }
 
-    private fun buildWhite(width: Int, height: Int): ByteArray = ByteArray(width * height * RGBA_BYTES) { -1 }
+    private fun uploadImage(
+        texture: CPointer<SKFTexture>,
+        level: Int,
+        layer: Int,
+        width: Int,
+        height: Int,
+        pixels: ByteArray,
+        format: SKFTextureFormat,
+    ) {
+        skf_texture_set_image(
+            engine,
+            texture,
+            level.toUInt(),
+            0u,
+            0u,
+            layer.toUInt(),
+            width.toUInt(),
+            height.toUInt(),
+            1u,
+            pixels.refTo(0),
+            pixels.size.toULong(),
+            format,
+        )
+    }
+
+    private fun buildSolidArray(): CPointer<SKFTexture> {
+        val texture = buildTexture(
+            width = 1,
+            height = 1,
+            depth = 1,
+            levels = 1,
+            format = SKFTextureRGBA8,
+            isMipmappable = false,
+        )
+        uploadImage(
+            texture = texture,
+            level = 0,
+            layer = 0,
+            width = 1,
+            height = 1,
+            pixels = buildWhite(1, 1),
+            format = SKFTextureRGBA8,
+        )
+        return texture
+    }
+
+    private fun loadAstcLayers(sampler: SamplerSpec): List<List<ByteArray>>? {
+        if (!runtime.isAstcSupported) return null
+        return sampler.textures.map { index ->
+            val uri = bakedAstcTextureUris.getOrNull(index)?.takeIf(String::isNotEmpty) ?: return null
+            val file = folder.readOrNull(uri) { readByteArray() } ?: return null
+            val levels = readAstcLevels(
+                ktx = file,
+                width = sampler.width,
+                height = sampler.height,
+                isSrgb = sampler.srgb,
+            )
+            if (levels == null) {
+                logScene("baked ASTC image $uri does not fit ${sampler.width}x${sampler.height} srgb=${sampler.srgb}")
+                return null
+            }
+            levels
+        }
+    }
+
+    private fun loadBakedLayer(sampler: SamplerSpec, index: Int): ByteArray? {
+        val uri = bakedTextureUris.getOrNull(index)?.takeIf(String::isNotEmpty) ?: return null
+        val file = folder.readOrNull(uri) { readByteArray() } ?: return null
+        return readBakedRgba(
+            ktx = file,
+            width = sampler.width,
+            height = sampler.height,
+        )
+    }
+
+    private fun loadEncodedLayer(sampler: SamplerSpec, index: Int): ByteArray {
+        val white = buildWhite(sampler.width, sampler.height)
+        val uri = textureUris.getOrNull(index)?.takeIf(String::isNotEmpty) ?: return white
+        val bytes = folder.readOrNull(uri) { readByteArray() }
+        if (bytes == null) {
+            logScene("image missing: $uri")
+            return white
+        }
+        val pixels = decodeRgbaImage(
+            bytes = bytes,
+            width = sampler.width,
+            height = sampler.height,
+        )
+        if (pixels == null) {
+            logScene("image $uri does not decode to ${sampler.width}x${sampler.height}")
+            return white
+        }
+        return pixels
+    }
+
+    private fun buildImageArray(sampler: SamplerSpec): CPointer<SKFTexture> {
+        if (sampler.textures.isEmpty()) return fallbackArray
+        val layers = loadAstcLayers(sampler)
+        if (layers != null) {
+            val astcFormat = if (sampler.srgb) SKFTextureAstcSRGB else SKFTextureAstcRGBA
+            val astcTexture = buildTexture(
+                width = sampler.width,
+                height = sampler.height,
+                depth = layers.size,
+                levels = layers[0].size,
+                format = astcFormat,
+                isMipmappable = false,
+            )
+            layers.forEachIndexed { layer, levels ->
+                levels.forEachIndexed { level, data ->
+                    uploadImage(
+                        texture = astcTexture,
+                        level = level,
+                        layer = layer,
+                        width = computeLevelSize(sampler.width, level),
+                        height = computeLevelSize(sampler.height, level),
+                        pixels = data,
+                        format = astcFormat,
+                    )
+                }
+            }
+            return astcTexture
+        }
+        val format = if (sampler.srgb) SKFTextureSRGB8A8 else SKFTextureRGBA8
+        val texture = buildTexture(
+            width = sampler.width,
+            height = sampler.height,
+            depth = sampler.textures.size,
+            levels = MAX_LEVELS,
+            format = format,
+            isMipmappable = true,
+        )
+        sampler.textures.forEachIndexed { layer, index ->
+            uploadImage(
+                texture = texture,
+                level = 0,
+                layer = layer,
+                width = sampler.width,
+                height = sampler.height,
+                pixels = loadBakedLayer(sampler, index) ?: loadEncodedLayer(sampler, index),
+                format = SKFTextureRGBA8,
+            )
+        }
+        skf_texture_generate_mipmaps(engine, texture)
+        return texture
+    }
+
+    fun resolveImageArray(sampler: SamplerSpec): CPointer<SKFTexture> {
+        return imageArrays.getOrPut(sampler) { buildImageArray(sampler) }
+    }
+
+    fun close() {
+        everyTexture.forEach { texture -> skf_texture_destroy(engine, texture) }
+        everyTexture.clear()
+        imageArrays.clear()
+    }
 
     private companion object {
         const val MAX_LEVELS = 0xFF

@@ -1,6 +1,7 @@
 package ru.astrainteractive.scenekit.core.filament
 
 import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.usePinned
 import platform.CoreFoundation.CFDataCreate
 import platform.CoreFoundation.CFRelease
@@ -12,38 +13,18 @@ import platform.CoreGraphics.CGContextRelease
 import platform.CoreGraphics.CGImageAlphaInfo
 import platform.CoreGraphics.CGImageGetHeight
 import platform.CoreGraphics.CGImageGetWidth
+import platform.CoreGraphics.CGImageRef
 import platform.CoreGraphics.CGImageRelease
 import platform.CoreGraphics.CGRectMake
 import platform.CoreGraphics.kCGColorSpaceSRGB
 import platform.ImageIO.CGImageSourceCreateImageAtIndex
 import platform.ImageIO.CGImageSourceCreateWithData
-import kotlinx.cinterop.reinterpret
 
 private const val RGBA_BYTES = 4
 private const val COLOR_CHANNELS = 3
 private const val MAX_CHANNEL = 255
 
-internal fun decodeRgbaImage(bytes: ByteArray, width: Int, height: Int): ByteArray? {
-    if (bytes.isEmpty()) return null
-    val data = bytes.usePinned { pinned ->
-        CFDataCreate(null, pinned.addressOf(0).reinterpret(), bytes.size.toLong())
-    } ?: return null
-    val source = CGImageSourceCreateWithData(data, null)
-    CFRelease(data)
-    source ?: return null
-    val image = CGImageSourceCreateImageAtIndex(source, 0u, null)
-    CFRelease(source)
-    image ?: return null
-    val pixels = try {
-        if (CGImageGetWidth(image).toInt() != width || CGImageGetHeight(image).toInt() != height) return null
-        drawImage(image, width, height)
-    } finally {
-        CGImageRelease(image)
-    }
-    return pixels?.also(::unpremultiply)
-}
-
-private fun drawImage(image: platform.CoreGraphics.CGImageRef, width: Int, height: Int): ByteArray? {
+private fun drawImage(image: CGImageRef, width: Int, height: Int): ByteArray? {
     val bytesPerRow = width * RGBA_BYTES
     val pixels = ByteArray(bytesPerRow * height)
     val colorSpace = CGColorSpaceCreateWithName(kCGColorSpaceSRGB) ?: return null
@@ -58,7 +39,17 @@ private fun drawImage(image: platform.CoreGraphics.CGImageRef, width: Int, heigh
             CGImageAlphaInfo.kCGImageAlphaPremultipliedLast.value,
         )
         if (context != null) {
-            CGContextDrawImage(context, CGRectMake(0.0, 0.0, width.toDouble(), height.toDouble()), image)
+            val bounds = CGRectMake(
+                0.0,
+                0.0,
+                width.toDouble(),
+                height.toDouble(),
+            )
+            CGContextDrawImage(
+                context,
+                bounds,
+                image,
+            )
             CGContextRelease(context)
         }
         context != null
@@ -77,4 +68,38 @@ private fun unpremultiply(pixels: ByteArray) {
             pixels[pixel + channel] = minOf(MAX_CHANNEL, straight).toByte()
         }
     }
+}
+
+internal fun decodeRgbaImage(bytes: ByteArray, width: Int, height: Int): ByteArray? {
+    if (bytes.isEmpty()) return null
+    val data = bytes.usePinned { pinned ->
+        CFDataCreate(
+            null,
+            pinned.addressOf(0).reinterpret(),
+            bytes.size.toLong(),
+        )
+    } ?: return null
+    val source = CGImageSourceCreateWithData(data, null)
+    CFRelease(data)
+    source ?: return null
+    val image = CGImageSourceCreateImageAtIndex(
+        source,
+        0u,
+        null,
+    )
+    CFRelease(source)
+    image ?: return null
+    val pixels = try {
+        val isExpectedWidth = CGImageGetWidth(image).toInt() == width
+        val isExpectedHeight = CGImageGetHeight(image).toInt() == height
+        if (!isExpectedWidth || !isExpectedHeight) return null
+        drawImage(
+            image = image,
+            width = width,
+            height = height,
+        )
+    } finally {
+        CGImageRelease(image)
+    }
+    return pixels?.also(::unpremultiply)
 }

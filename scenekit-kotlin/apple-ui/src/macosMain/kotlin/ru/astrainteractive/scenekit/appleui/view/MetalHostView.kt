@@ -12,10 +12,11 @@ import ru.astrainteractive.scenekit.appleui.displaylink.FrameTarget
 
 private const val FALLBACK_SCALE = 2.0
 
-internal class MetalHostView : NSView(frame = CGRectZero.readValue()) {
-    private val metalLayer: CAMetalLayer = CAMetalLayer()
-
-    val frameTarget: FrameTarget = FrameTarget(metalLayer)
+internal class MetalHostView(
+    private val metalLayer: CAMetalLayer,
+    frameTargetFactory: FrameTarget.Factory,
+) : NSView(frame = CGRectZero.readValue()) {
+    val frameTarget: FrameTarget = frameTargetFactory.invoke(metalLayer)
 
     var pixelScale: Double? = null
         set(value) {

@@ -1,5 +1,22 @@
 package scenekit.filament
 
+private val IOS_LIBRARIES = listOf(
+    "filament",
+    "backend",
+    "utils",
+    "filabridge",
+    "filaflat",
+    "geometry",
+    "ibl-lite",
+    "ktxreader",
+    "image",
+    "basis_transcoder",
+    "zstd",
+    "abseil",
+    "perfetto",
+    "smol-v",
+)
+
 enum class FilamentAppleTarget(
     val id: String,
     val release: FilamentAppleRelease,
@@ -38,20 +55,3 @@ enum class FilamentAppleTarget(
         }
     }
 }
-
-private val IOS_LIBRARIES = listOf(
-    "filament",
-    "backend",
-    "utils",
-    "filabridge",
-    "filaflat",
-    "geometry",
-    "ibl-lite",
-    "ktxreader",
-    "image",
-    "basis_transcoder",
-    "zstd",
-    "abseil",
-    "perfetto",
-    "smol-v",
-)

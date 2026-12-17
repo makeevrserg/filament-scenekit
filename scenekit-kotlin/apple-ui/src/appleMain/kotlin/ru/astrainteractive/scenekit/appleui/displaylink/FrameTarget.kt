@@ -10,11 +10,15 @@ import platform.QuartzCore.CAMetalLayer
 import platform.darwin.NSObject
 import ru.astrainteractive.scenekit.core.filament.MetalSceneTarget
 import ru.astrainteractive.scenekit.core.filament.SceneKitScene
+import kotlin.time.Duration.Companion.seconds
 
 internal const val FRAME_TARGET_STEP_SELECTOR = "step:"
 
-internal class FrameTarget(private val layer: CAMetalLayer) : NSObject() {
-    private val target: MetalSceneTarget = MetalSceneTarget(layer)
+internal class FrameTarget(
+    private val layer: CAMetalLayer,
+    private val target: MetalSceneTarget,
+    private val sceneFactory: SceneKitScene.Factory,
+) : NSObject() {
     private var scene: SceneKitScene? = null
 
     var isVisible: Boolean = true
@@ -29,12 +33,14 @@ internal class FrameTarget(private val layer: CAMetalLayer) : NSObject() {
 
     fun resize(bounds: CValue<CGRect>, scale: Double) {
         layer.contentsScale = scale
-        target.resize(CGRectGetWidth(bounds).times(scale).toInt(), CGRectGetHeight(bounds).times(scale).toInt())
+        val width = CGRectGetWidth(bounds).times(scale).toInt()
+        val height = CGRectGetHeight(bounds).times(scale).toInt()
+        target.resize(width, height)
     }
 
     fun load(path: String) {
         scene?.close()
-        val loaded = SceneKitScene(path)
+        val loaded = sceneFactory.invoke(path)
         scene = loaded
         target.show(loaded)
         loaded.play()
@@ -50,6 +56,10 @@ internal class FrameTarget(private val layer: CAMetalLayer) : NSObject() {
 
     @ObjCAction
     fun step(link: CADisplayLink) {
-        target.step(link.targetTimestamp)
+        target.step(link.targetTimestamp.seconds)
+    }
+
+    fun interface Factory {
+        operator fun invoke(layer: CAMetalLayer): FrameTarget
     }
 }

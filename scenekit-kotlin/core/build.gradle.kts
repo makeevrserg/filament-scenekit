@@ -6,7 +6,11 @@ plugins {
     id("scenekit-kmp-library")
 }
 
-val APPLE_SOURCE_SET_PREFIXES = listOf("apple", "ios", "macos")
+val APPLE_SOURCE_SET_PREFIXES = listOf(
+    "apple",
+    "ios",
+    "macos",
+)
 
 kotlin {
     explicitApi()

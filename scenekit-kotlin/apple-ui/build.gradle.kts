@@ -12,7 +12,12 @@ kotlin {
 
     if (RustHost.Platform.MacOS.isCurrent) {
         val xcFramework = XCFramework("SceneKitKMP")
-        listOf(iosArm64(), iosSimulatorArm64(), macosArm64()).forEach { target ->
+        val appleTargets = listOf(
+            iosArm64(),
+            iosSimulatorArm64(),
+            macosArm64(),
+        )
+        appleTargets.forEach { target ->
             val minimumOsVersion = if (target.konanTarget.family == Family.OSX) "14.0" else "17.0"
             target.binaries.framework {
                 baseName = "SceneKitKMP"
@@ -31,6 +36,7 @@ kotlin {
         all {
             languageSettings.optIn("kotlinx.cinterop.ExperimentalForeignApi")
             languageSettings.optIn("kotlinx.cinterop.BetaInteropApi")
+            languageSettings.optIn("ru.astrainteractive.scenekit.core.annotation.SceneKitPlatformApi")
         }
 
         if (RustHost.Platform.MacOS.isCurrent) {

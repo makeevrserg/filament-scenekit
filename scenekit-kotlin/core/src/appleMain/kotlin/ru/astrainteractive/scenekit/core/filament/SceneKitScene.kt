@@ -1,53 +1,47 @@
 package ru.astrainteractive.scenekit.core.filament
 
-import okio.FileSystem
-import okio.IOException
-import okio.Path.Companion.toPath
-import ru.astrainteractive.scenekit.core.folder.okio.SceneFolder
-import ru.astrainteractive.scenekit.core.model.SceneError
-import uniffi.sk_ffi.SkException
+import ru.astrainteractive.scenekit.core.annotation.SceneKitPlatformApi
 
-public class SceneKitScene(path: String) {
+@SceneKitPlatformApi
+public class SceneKitScene internal constructor(
+    path: String,
+    private val lane: RenderLane,
+    private val coreFactory: SceneCore.Factory,
+) {
     internal var core: SceneCore? = null
         private set
 
+    private fun load(path: String): SceneCore? {
+        return coreFactory.invoke(path).getOrElse { t ->
+            logScene("scene $path failed to load: ${t.message}")
+            null
+        }
+    }
+
     public fun play() {
-        RenderLane.post { core?.isPlaying = true }
+        lane.post { core?.isPlaying = true }
     }
 
     public fun pause() {
-        RenderLane.post { core?.isPlaying = false }
+        lane.post { core?.isPlaying = false }
     }
 
     public fun reset() {
-        RenderLane.post { core?.reset() }
+        lane.post { core?.reset() }
     }
 
     public fun close() {
-        RenderLane.post {
+        lane.post {
             core?.close()
             core = null
         }
     }
 
     init {
-        RenderLane.post { core = load(path) }
+        lane.post { core = load(path) }
     }
 
-    private companion object {
-        fun load(path: String): SceneCore? {
-            return try {
-                SceneCore(SceneFolder(FileSystem.SYSTEM, path.toPath()))
-            } catch (exception: SceneError) {
-                logScene("scene $path failed to load: ${exception.message}")
-                null
-            } catch (exception: SkException) {
-                logScene("scene $path failed to load: ${exception.message}")
-                null
-            } catch (exception: IOException) {
-                logScene("scene $path failed to load: ${exception.message}")
-                null
-            }
-        }
+    public fun interface Factory {
+        public operator fun invoke(path: String): SceneKitScene
     }
 }

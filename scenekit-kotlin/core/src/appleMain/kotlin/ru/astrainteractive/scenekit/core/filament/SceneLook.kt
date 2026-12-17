@@ -5,6 +5,7 @@ import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.cValue
 import kotlinx.cinterop.refTo
 import ru.astrainteractive.scenekit.core.folder.okio.SceneFolder
+import ru.astrainteractive.scenekit.core.util.writeView
 import ru.astrainteractive.scenekit.filamentapple.SKFViewDesc
 import ru.astrainteractive.scenekit.filamentapple.skf_stage_apply_view
 import ru.astrainteractive.scenekit.filamentapple.skf_stage_set_clear_color
@@ -23,19 +24,6 @@ internal class SceneLook(
 ) {
     private var saturation: Float = 1f
 
-    fun apply(environment: EnvironmentDesc?, castsShadows: Boolean) {
-        if (view != null) skf_stage_apply_view(stage, cValue<SKFViewDesc> { writeView(view) })
-        if (!castsShadows) skf_stage_set_shadowing(stage, false)
-        applyToneMapping()
-        if (environment != null) applyEnvironment(environment)
-    }
-
-    fun updateSaturation(value: Float) {
-        if (value == saturation) return
-        saturation = value
-        applyToneMapping()
-    }
-
     private fun applyToneMapping() {
         val toneMapping = view?.tone_mapping
         skf_stage_set_color_grading(
@@ -48,14 +36,6 @@ internal class SceneLook(
         )
     }
 
-    private fun applyEnvironment(environment: EnvironmentDesc) {
-        environment.clear_color?.let { color -> skf_stage_set_clear_color(stage, color.r, color.g, color.b, 1f) }
-        environment.ibl.forEach { ibl ->
-            if (ibl.lights) loadIndirectLight(ibl)
-            if (ibl.visible) loadSkybox(ibl.uid)
-        }
-    }
-
     private fun loadIndirectLight(ibl: IblDesc) {
         val file = "assets/ibl/${ibl.uid}_ibl.ktx"
         val bytes = folder.readOrNull(file) { readByteArray() }
@@ -63,9 +43,13 @@ internal class SceneLook(
             logScene("environment file missing: $file")
             return
         }
-        if (!skf_stage_set_indirect_light(stage, bytes.refTo(0), bytes.size.toULong(), ibl.intensity)) {
-            logScene("environment $file has no spherical harmonics")
-        }
+        val hasHarmonics = skf_stage_set_indirect_light(
+            stage,
+            bytes.refTo(0),
+            bytes.size.toULong(),
+            ibl.intensity,
+        )
+        if (!hasHarmonics) logScene("environment $file has no spherical harmonics")
     }
 
     private fun loadSkybox(uid: String) {
@@ -75,6 +59,44 @@ internal class SceneLook(
             logScene("environment file missing: $file")
             return
         }
-        skf_stage_set_skybox(stage, bytes.refTo(0), bytes.size.toULong())
+        skf_stage_set_skybox(
+            stage,
+            bytes.refTo(0),
+            bytes.size.toULong(),
+        )
+    }
+
+    fun apply(environment: EnvironmentDesc?, castsShadows: Boolean) {
+        if (view != null) skf_stage_apply_view(stage, cValue<SKFViewDesc> { writeView(view) })
+        if (!castsShadows) skf_stage_set_shadowing(stage, false)
+        applyToneMapping()
+        if (environment == null) return
+        environment.clear_color?.let { color ->
+            skf_stage_set_clear_color(
+                stage,
+                color.r,
+                color.g,
+                color.b,
+                1f,
+            )
+        }
+        environment.ibl.forEach { ibl ->
+            if (ibl.lights) loadIndirectLight(ibl)
+            if (ibl.visible) loadSkybox(ibl.uid)
+        }
+    }
+
+    fun updateSaturation(value: Float) {
+        if (value == saturation) return
+        saturation = value
+        applyToneMapping()
+    }
+
+    fun interface Factory {
+        operator fun invoke(
+            stage: CPointer<SKFStage>,
+            view: ViewDesc?,
+            folder: SceneFolder,
+        ): SceneLook
     }
 }
