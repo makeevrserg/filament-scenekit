@@ -6,6 +6,7 @@ use crate::util::{
 use godot::builtin::Vector3i;
 use godot::classes::Node;
 use godot::obj::Gd;
+use std::ops::Div;
 
 const MICRO_PARTICLE_RADIUS: f64 = 0.05;
 const MICRO_PARTICLE_MAX_SEGMENTS: i64 = 6;
@@ -86,7 +87,7 @@ pub(crate) fn compute_cloner_stats(
         sum_tris += estimate_mesh_tris(mesh)?;
         record_source_mesh(mesh, &mut stats)?;
     }
-    stats.avg_source_tris = (sum_tris as f64 / slot_count as f64).round() as i64;
+    stats.avg_source_tris = (sum_tris as f64).div(slot_count as f64).round() as i64;
     stats.total_tris = count * stats.avg_source_tris;
     Ok(stats)
 }

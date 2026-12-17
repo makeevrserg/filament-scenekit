@@ -4,16 +4,17 @@ use godot::builtin::{PackedInt32Array, PackedVector3Array, Vector2i};
 use godot::classes::mesh::ArrayType;
 use godot::classes::{Mesh, Node, Object};
 use godot::obj::{EngineEnum, Gd};
+use std::ops::Div;
 
 fn estimate_sphere_tris(segments: i64) -> i64 {
     let longitude = segments.max(3);
-    let latitude = (segments / 2).max(2);
+    let latitude = segments.div(2).max(2);
     longitude * latitude * 2
 }
 
 pub(crate) fn estimate_sphere_verts(segments: i64) -> i64 {
     let longitude = segments.max(3);
-    let latitude = (segments / 2).max(2);
+    let latitude = segments.div(2).max(2);
     (longitude + 1) * (latitude + 1)
 }
 

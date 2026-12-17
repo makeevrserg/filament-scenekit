@@ -108,17 +108,6 @@ impl SkMatShader {
         Ok(name)
     }
 
-    fn resolve_link(
-        &mut self,
-        links: &VarDictionary,
-        key: &str,
-    ) -> Result<Option<String>, ScriptValueError> {
-        let Some(target) = links.get(&GString::from(key).to_variant()) else {
-            return Ok(None);
-        };
-        self.resolve_node(&target.to_script_string()?).map(Some)
-    }
-
     fn resolve_node_link(
         &mut self,
         context: &ShaderNodeContext,
@@ -472,6 +461,17 @@ impl SkMatShader {
                 .push(format!("vec4 {} = vec4(1.0);", context.variable)),
         }
         Ok(context.variable)
+    }
+
+    fn resolve_link(
+        &mut self,
+        links: &VarDictionary,
+        key: &str,
+    ) -> Result<Option<String>, ScriptValueError> {
+        let Some(target) = links.get(&GString::from(key).to_variant()) else {
+            return Ok(None);
+        };
+        self.resolve_node(&target.to_script_string()?).map(Some)
     }
 
     fn declare_material_uniforms(&mut self, has_bump: bool) -> Result<(), ScriptValueError> {

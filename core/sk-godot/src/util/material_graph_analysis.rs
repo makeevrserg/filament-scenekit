@@ -4,6 +4,7 @@ use godot::builtin::{Variant, varray};
 use godot::classes::{Object, Texture2D};
 use godot::obj::Gd;
 use std::collections::{HashMap, HashSet};
+use std::ops::{Add, Sub};
 
 const DEFAULT_NOISE_OCTAVES: f64 = 5.0;
 const MAX_VERTEX_NOISE_SLOTS: i64 = 4;
@@ -74,11 +75,11 @@ fn record_noise_node(
     let octaves_value = values
         .resolve_entry("octaves", DEFAULT_NOISE_OCTAVES)
         .to_script_float()?;
-    let octaves = (octaves_value + 0.5).floor().clamp(1.0, 16.0) as i64;
+    let octaves = octaves_value.add(0.5).floor().clamp(1.0, 16.0) as i64;
     let vertex_value = values
         .resolve_entry("vertexOctaves", 0.0)
         .to_script_float()?;
-    let vertex_octaves = (vertex_value + 0.5).floor().clamp(0.0, octaves as f64) as i64;
+    let vertex_octaves = vertex_value.add(0.5).floor().clamp(0.0, octaves as f64) as i64;
     let mut effective_vertex_octaves = 0;
     if vertex_octaves > 0 {
         analysis.has_vertex_noise = true;
@@ -96,7 +97,7 @@ fn record_noise_node(
             effective_vertex_octaves = vertex_octaves;
         }
     }
-    let remaining = (octaves - effective_vertex_octaves).max(0);
+    let remaining = octaves.sub(effective_vertex_octaves).max(0);
     analysis.frag_octaves += remaining;
     if remaining > 0 {
         let id = node.read_property("id");

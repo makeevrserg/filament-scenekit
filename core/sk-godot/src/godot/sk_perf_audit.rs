@@ -23,6 +23,7 @@ use godot::meta::ToGodot;
 use godot::obj::{Gd, InstanceId};
 use godot::register::{GodotClass, godot_api};
 use std::collections::{HashMap, HashSet};
+use std::ops::{Div, Mul};
 
 #[derive(GodotClass)]
 #[class(tool, no_init, base = RefCounted, rename = SKPerfAudit)]
@@ -98,7 +99,7 @@ impl SkPerfAudit {
             }
             let area = i64::from(texture.get_width()) * i64::from(texture.get_height());
             self.summary.texture_count += 1;
-            self.summary.est_astc_bytes += (area as f64 * 1.333).round() as i64;
+            self.summary.est_astc_bytes += (area as f64).mul(1.333).round() as i64;
         }
     }
 
@@ -273,6 +274,125 @@ impl SkPerfAudit {
         )))
     }
 
+    fn audit_oversized_textures(
+        owner: &Gd<Node>,
+        label: &GString,
+        analysis: &MaterialAnalysis,
+        findings: &mut Vec<VarDictionary>,
+    ) -> Result<(), ScriptValueError> {
+        for entry in &analysis.oversized_textures {
+            let area = entry.width * entry.height;
+            let astc_bytes = area as f64 * 1.333;
+            let kilobytes = astc_bytes.div(1024.0).round() as i64;
+            let values = varray![label, &entry.id, entry.width, entry.height, kilobytes];
+            let message = format_script_text(
+                "Material '%s' node '%s' uses %dx%d texture (~%d KB ASTC)",
+                &values,
+            )?;
+            findings.push(build_finding(
+                FindingSeverity::Med,
+                owner,
+                "oversized_texture",
+                message,
+                GString::from("Resize to <= 1024x1024 (512x512 for masks/soft textures)"),
+            ));
+        }
+        Ok(())
+    }
+
+    fn check_linear_slot_textures(
+        owner: &Gd<Node>,
+        material: &Gd<Object>,
+        label: &GString,
+        findings: &mut Vec<VarDictionary>,
+    ) -> Result<(), ScriptValueError> {
+        for slot in ["link_bump", "link_opacity"] {
+            let slot_id = material.read_property(slot).to_script_string()?;
+            if slot_id.is_empty() {
+                continue;
+            }
+            let slot_argument = GString::from(&slot_id).to_variant();
+            let node = material.call_script_method("node_by_id", &[slot_argument])?;
+            let Some(node) = node.to_object() else {
+                continue;
+            };
+            if !node.read_property("type").compare_text("scenekit_image")? {
+                continue;
+            }
+            let values = node
+                .call_script_method("param_values", &[])?
+                .to_script_dictionary()?;
+            let color_space = values
+                .resolve_entry("colorSpace", "srgb")
+                .to_script_string()?;
+            if color_space == "linear" {
+                continue;
+            }
+            let values = varray![
+                label,
+                &node.read_property("id"),
+                &GString::from(&color_space)
+            ];
+            let message = format_script_text(
+                "Material '%s' mask/bump node '%s' uses colorSpace='%s'",
+                &values,
+            )?;
+            findings.push(build_finding(
+                FindingSeverity::Low,
+                owner,
+                "srgb_mask_texture",
+                message,
+                GString::from("Set colorSpace='linear' so masks share linear sampler arrays and skip sRGB decode"),
+            ));
+        }
+        Ok(())
+    }
+
+    fn audit_material_intrinsics(
+        owner: &Gd<Node>,
+        material: &Gd<Object>,
+        label: &GString,
+        analysis: &MaterialAnalysis,
+        findings: &mut Vec<VarDictionary>,
+    ) -> Result<(), ScriptValueError> {
+        Self::audit_oversized_textures(owner, label, analysis, findings)?;
+        if analysis.requested_vtx_slots > Self::MAX_VERTEX_NOISE_SLOTS {
+            let values = varray![
+                label,
+                analysis.requested_vtx_slots,
+                Self::MAX_VERTEX_NOISE_SLOTS
+            ];
+            let message = format_script_text(
+                "Material '%s' requests %d vertex noise slots (max %d in skVtx)",
+                &values,
+            )?;
+            findings.push(build_finding(
+                FindingSeverity::Med,
+                owner,
+                "vertex_noise_slots",
+                message,
+                GString::from("Keep total vertex noise nodes (or turbulence hoisted octaves) <= 4"),
+            ));
+        }
+        if material.read_property("materialType").compare_text("lit")? {
+            let transmission = material.read_property("transmission").to_script_float()?;
+            if transmission > 0.0 && transmission < 0.1 {
+                let message = format_script_text(
+                    "Material '%s' has transmission=%.3f which forces full-screen refraction pass",
+                    &varray![label, transmission],
+                )?;
+                findings.push(build_finding(
+                    FindingSeverity::Med,
+                    owner,
+                    "tiny_transmission",
+                    message,
+                    GString::from("Set transmission=0.0 if refraction is not visually needed"),
+                ));
+            }
+        }
+        Self::check_linear_slot_textures(owner, material, label, findings)
+    }
+
     fn audit_material_on_node(
         &mut self,
         owner: &Gd<Node>,
@@ -336,124 +456,6 @@ impl SkPerfAudit {
         Ok(findings)
     }
 
-    fn audit_oversized_textures(
-        owner: &Gd<Node>,
-        label: &GString,
-        analysis: &MaterialAnalysis,
-        findings: &mut Vec<VarDictionary>,
-    ) -> Result<(), ScriptValueError> {
-        for entry in &analysis.oversized_textures {
-            let area = entry.width * entry.height;
-            let kilobytes = (area as f64 * 1.333 / 1024.0).round() as i64;
-            let values = varray![label, &entry.id, entry.width, entry.height, kilobytes];
-            let message = format_script_text(
-                "Material '%s' node '%s' uses %dx%d texture (~%d KB ASTC)",
-                &values,
-            )?;
-            findings.push(build_finding(
-                FindingSeverity::Med,
-                owner,
-                "oversized_texture",
-                message,
-                GString::from("Resize to <= 1024x1024 (512x512 for masks/soft textures)"),
-            ));
-        }
-        Ok(())
-    }
-
-    fn audit_material_intrinsics(
-        owner: &Gd<Node>,
-        material: &Gd<Object>,
-        label: &GString,
-        analysis: &MaterialAnalysis,
-        findings: &mut Vec<VarDictionary>,
-    ) -> Result<(), ScriptValueError> {
-        Self::audit_oversized_textures(owner, label, analysis, findings)?;
-        if analysis.requested_vtx_slots > Self::MAX_VERTEX_NOISE_SLOTS {
-            let values = varray![
-                label,
-                analysis.requested_vtx_slots,
-                Self::MAX_VERTEX_NOISE_SLOTS
-            ];
-            let message = format_script_text(
-                "Material '%s' requests %d vertex noise slots (max %d in skVtx)",
-                &values,
-            )?;
-            findings.push(build_finding(
-                FindingSeverity::Med,
-                owner,
-                "vertex_noise_slots",
-                message,
-                GString::from("Keep total vertex noise nodes (or turbulence hoisted octaves) <= 4"),
-            ));
-        }
-        if material.read_property("materialType").compare_text("lit")? {
-            let transmission = material.read_property("transmission").to_script_float()?;
-            if transmission > 0.0 && transmission < 0.1 {
-                let message = format_script_text(
-                    "Material '%s' has transmission=%.3f which forces full-screen refraction pass",
-                    &varray![label, transmission],
-                )?;
-                findings.push(build_finding(
-                    FindingSeverity::Med,
-                    owner,
-                    "tiny_transmission",
-                    message,
-                    GString::from("Set transmission=0.0 if refraction is not visually needed"),
-                ));
-            }
-        }
-        Self::check_linear_slot_textures(owner, material, label, findings)
-    }
-
-    fn check_linear_slot_textures(
-        owner: &Gd<Node>,
-        material: &Gd<Object>,
-        label: &GString,
-        findings: &mut Vec<VarDictionary>,
-    ) -> Result<(), ScriptValueError> {
-        for slot in ["link_bump", "link_opacity"] {
-            let slot_id = material.read_property(slot).to_script_string()?;
-            if slot_id.is_empty() {
-                continue;
-            }
-            let slot_argument = GString::from(&slot_id).to_variant();
-            let node = material.call_script_method("node_by_id", &[slot_argument])?;
-            let Some(node) = node.to_object() else {
-                continue;
-            };
-            if !node.read_property("type").compare_text("scenekit_image")? {
-                continue;
-            }
-            let values = node
-                .call_script_method("param_values", &[])?
-                .to_script_dictionary()?;
-            let color_space = values
-                .resolve_entry("colorSpace", "srgb")
-                .to_script_string()?;
-            if color_space == "linear" {
-                continue;
-            }
-            let values = varray![
-                label,
-                &node.read_property("id"),
-                &GString::from(&color_space)
-            ];
-            let message = format_script_text(
-                "Material '%s' mask/bump node '%s' uses colorSpace='%s'",
-                &values,
-            )?;
-            findings.push(build_finding(
-                FindingSeverity::Low,
-                owner,
-                "srgb_mask_texture",
-                message,
-                GString::from("Set colorSpace='linear' so masks share linear sampler arrays and skip sRGB decode"),
-            ));
-        }
-        Ok(())
-    }
-
     fn audit_mesh_with_context(
         &mut self,
         mesh: &Gd<Node>,
@@ -489,7 +491,8 @@ impl SkPerfAudit {
         let count = stats.count;
         let is_cpu_bound = !stats.is_gpu_eligible && !stats.is_static;
         if count >= Self::GPU_MOTION_MIN_WARN_CLONES && is_cpu_bound {
-            let upload_kilobytes = ((count * 64) as f64 / 1024.0).round() as i64;
+            let upload_bytes = (count * 64) as f64;
+            let upload_kilobytes = upload_bytes.div(1024.0).round() as i64;
             let severity = if count >= Self::CPU_CLONER_HIGH_CLONES {
                 FindingSeverity::High
             } else {
