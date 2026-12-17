@@ -1,0 +1,168 @@
+name: Godot extension
+
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - core/**
+      - scenekit-godot/**
+      - tools/build_godot_extension.sh
+      - .github/workflows/godot-extension.yml
+  push:
+    branches: [master]
+    tags: ['godot-v*']
+    paths:
+      - core/**
+      - scenekit-godot/**
+      - tools/build_godot_extension.sh
+      - .github/workflows/godot-extension.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: godot-extension-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  FILAMENT_VERSION: 1.81.0
+
+jobs:
+  library:
+    name: Library (${{ matrix.os }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos
+            runner: macos-15
+            library: libsk_godot.dylib
+          - os: linux
+            runner: ubuntu-24.04
+            library: libsk_godot.so
+          - os: windows
+            runner: windows-2025
+            library: sk_godot.dll
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        working-directory: core
+        run: rustup toolchain install --profile minimal
+      - name: Add Apple targets
+        if: matrix.os == 'macos'
+        working-directory: core
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Build sk-godot
+        run: sh tools/build_godot_extension.sh --locked
+      - name: Check universal library
+        if: matrix.os == 'macos'
+        run: lipo scenekit-godot/addons/scenekit/bin/macos/libsk_godot.dylib -verify_arch arm64 x86_64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: godot-library-${{ matrix.os }}
+          path: scenekit-godot/addons/scenekit/bin/${{ matrix.os }}/${{ matrix.library }}
+          if-no-files-found: error
+          retention-days: 7
+
+  package:
+    name: Package addon
+    needs: library
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - name: Restore Filament tools
+        id: filament-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/filament-tools
+          key: filament-tools-${{ env.FILAMENT_VERSION }}-${{ hashFiles('.github/workflows/godot-extension.yml') }}
+      - name: Fetch Filament tools
+        if: steps.filament-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/filament-tools"
+          download="$RUNNER_TEMP/filament-download"
+          fetch() {
+            local os=$1 platform=$2 sha=$3 root=$4 exe=$5
+            local archive="$download/filament-v$FILAMENT_VERSION-$platform.tgz"
+            local extracted="$download/$platform"
+            mkdir -p "$extracted" "$tools/$os"
+            curl --fail --silent --show-error --location --retry 3 \
+              "https://github.com/google/filament/releases/download/v$FILAMENT_VERSION/filament-v$FILAMENT_VERSION-$platform.tgz" \
+              --output "$archive"
+            echo "$sha  $archive" | sha256sum --check
+            tar xzf "$archive" -C "$extracted" "${root}bin/matc$exe" "${root}bin/basisu$exe" "${root}LICENSE"
+            mv "$extracted/${root}bin/matc$exe" "$extracted/${root}bin/basisu$exe" "$tools/$os/"
+            mv "$extracted/${root}LICENSE" "$tools/LICENSE-$os"
+            rm -rf "$archive" "$extracted"
+          }
+          fetch macos mac dd4dd2db2a27b188e22aac7feb39e1dd06091c5131a42cc581cf8e6d8755cc1c filament/ ""
+          fetch linux linux ce4ee046c9ed7254448bca2a08fd25afce5481ec48d8c457391d19bfddda3a1f filament/ ""
+          fetch windows windows c0181617a3056501fe9c987d1de99c9f112a5b27db3f8a155821eb613b25010e "" .exe
+          cmp "$tools/LICENSE-macos" "$tools/LICENSE-linux"
+          mv "$tools/LICENSE-linux" "$tools/LICENSE"
+          rm "$tools/LICENSE-macos" "$tools/LICENSE-windows"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: godot-library-*
+          path: ${{ runner.temp }}/libraries
+      - name: Assemble addon
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/stage"
+          addon="$stage/addons/scenekit"
+          mkdir -p "$stage/addons"
+          cp -R scenekit-godot/addons/scenekit "$addon"
+          for os in macos linux windows; do
+            mkdir -p "$addon/bin/$os/tools"
+            cp "$RUNNER_TEMP/libraries/godot-library-$os/"* "$addon/bin/$os/"
+            cp "$RUNNER_TEMP/filament-tools/$os/"* "$addon/bin/$os/tools/"
+          done
+          chmod 755 "$addon"/bin/macos/tools/* "$addon"/bin/linux/tools/*
+          mkdir -p "$addon/licenses/filament"
+          cp "$RUNNER_TEMP/filament-tools/LICENSE" "$addon/licenses/filament/LICENSE"
+          (cd "$stage" && zip -r -X "$GITHUB_WORKSPACE/scenekit-godot-addon.zip" addons)
+          unzip -l scenekit-godot-addon.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: scenekit-godot-addon.zip
+          archive: false
+          if-no-files-found: error
+
+  release:
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/godot-v')
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: scenekit-godot-addon.zip
+          path: dist
+          skip-decompress: true
+      - name: Publish release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/scenekit-godot-addon.zip --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" dist/scenekit-godot-addon.zip --repo "$GITHUB_REPOSITORY" \
+              --title "$TAG" --generate-notes --verify-tag
+          fi
