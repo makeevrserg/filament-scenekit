@@ -177,6 +177,8 @@ The built files under `bin/macos/`, `bin/linux/` and `bin/windows/` are ignored 
 
 Enabling "SceneKit" in Project Settings > Plugins adds the custom inspector and the menu item Project > Tools > "SceneKit: Export". Without it the node classes, the preview and the CLI export still work (they are `class_name` scripts), but the preview is not marked dirty on undo/redo. The sample project currently has only another plugin enabled.
 
+The addon requires its native extension (`SKCore` and the other native classes come from `bin/<os>/`). When the library for the running editor's OS and architecture is missing or fails to load, Godot logs `Can't open GDExtension dynamic library`, the scripts that use the native classes fail to compile, and the enabled plugin reports `SceneKit: the native extension did not load for <OS>/<architecture>` in the Output log and in a dialog. It then registers neither the inspector nor the export menu. Check that `bin/<os>/` holds the library for your platform (see Addon binary layout); if it does, open an issue at https://github.com/makeevrserg/filament-scenekit/issues with the Godot version, OS and architecture, and the editor Output log.
+
 ### Addon binary layout
 
 `bin/scenekit.gdextension` (`entry_symbol = "gdext_rust_init"`, `compatibility_minimum = 4.7`, `reloadable = true`) maps each platform to its library:
@@ -210,6 +212,7 @@ A scene is a `.tscn` with one `SKScene` node (`extends Node3D`). Its inspector h
 - **Always pass an explicit output dir to the headless export.** Without it the exporter writes `<checkout>/build/scenes/<id_safe(scene name)>` (for example `busy_6_1` with underscores). Consumers read `godot_<scene>`, so you get a stray folder and a stale scene.
 - The exporter finds the checkout from `SCENEKIT_ROOT`, else from the `addons/scenekit` symlink (`SKExporter.repo_root()`), and runs `<checkout>/core/target/release/sk-matgen` and `sk-pack`. A copied addon without `SCENEKIT_ROOT` cannot export. Build `sk-matgen` and `sk-pack` in release first, or the export reports "not found".
 - Edit scenes through the editor where you can. Text edits of `.tscn` are possible but must be reloaded in the editor.
+- **A project without `.godot/` does not load the extension in a `--script` run.** Godot loads extensions from `.godot/extension_list.cfg`, which only an editor or import run writes. Run `Godot --headless --import --path <project>` once first (or open the project in the editor). On Godot 4.5 to 4.7.2 the first `--headless --import` (or `--headless --editor --quit`) of such a project can exit 134 with signal 11 during shutdown (Godot bug [#111048](https://github.com/godotengine/godot/issues/111048); fix pending in [#123658](https://github.com/godotengine/godot/pull/123658)). By then it has written the import and `extension_list.cfg`, and the next runs exit 0. The windowed editor did not crash in our runs.
 
 ### Export
 
