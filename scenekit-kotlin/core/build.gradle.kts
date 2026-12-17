@@ -6,6 +6,8 @@ plugins {
     id("scenekit-kmp-library")
 }
 
+val APPLE_SOURCE_SET_PREFIXES = listOf("apple", "ios", "macos")
+
 kotlin {
     explicitApi()
     android {}
@@ -43,6 +45,16 @@ kotlin {
         jvmMain.dependencies {
             implementation(projects.scenekitJvmNative)
             implementation(libs.jna)
+        }
+
+        if (RustHost.Platform.MacOS.isCurrent) {
+            matching { sourceSet -> APPLE_SOURCE_SET_PREFIXES.any(sourceSet.name::startsWith) }.configureEach {
+                languageSettings.optIn("kotlinx.cinterop.ExperimentalForeignApi")
+                languageSettings.optIn("kotlinx.cinterop.BetaInteropApi")
+            }
+            appleMain.dependencies {
+                implementation(projects.scenekitFilamentApple)
+            }
         }
     }
 }
