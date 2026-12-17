@@ -1,0 +1,36 @@
+name: SceneKitKMPSample
+options:
+  bundleIdPrefix: com.flipperdevices.scenekit
+  deploymentTarget:
+    iOS: "17.0"
+    macOS: "14.0"
+
+settings:
+  base:
+    SWIFT_VERSION: "5.10"
+    EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
+    ARCHS[sdk=macosx*]: arm64
+
+targets:
+  SceneKitKMPSample:
+    type: application
+    supportedDestinations: [iOS, macOS]
+    sources:
+      - SceneKitKMPSample
+      - path: Scenes
+        type: folder
+        optional: true
+    dependencies:
+      - framework: ../../scenekit-kotlin/apple-ui/build/XCFrameworks/debug/SceneKitKMP.xcframework
+        embed: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.flipperdevices.scenekit.kmpsample
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_CFBundleDisplayName: SceneKit KMP Sample
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY[sdk=macosx*]: "-"
+        LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]: ["$(inherited)", "@executable_path/../Frameworks"]
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"

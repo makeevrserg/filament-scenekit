@@ -76,6 +76,7 @@ Tracked in git:
 | `scenekit-kotlin/core` | Gradle unit `:scenekit-core`: runtime, scene, Filament renderer, render settings, frame statistics. No Compose. On a macOS host it also has iosArm64, iosSimulatorArm64 and macosArm64 with the shared models and settings only; the Filament renderer stays on Android and JVM. |
 | `scenekit-kotlin/compose` | Gradle unit `:scenekit-compose`: `SceneKitSceneView` and `SceneCapture.toImageBitmap()`. |
 | `scenekit-kotlin/apple-ui` | Gradle unit `:scenekit-apple-ui`: UIKit and AppKit UI without Compose, built as the dynamic XCFramework `SceneKitKMP`. `SceneKitMetalView` owns a `CAMetalLayer`-backed `view` (`UIView` on iOS, `NSView` on macOS) with a display link while the view is in a window; it does not render yet. Targets iosArm64, iosSimulatorArm64 and macosArm64, on a macOS host only. |
+| `sample/apple-kotlin` | SwiftUI sample app `SceneKitKMPSample` for iOS and macOS on the `SceneKitKMP` XCFramework; see its `README.md`. XcodeGen `project.yml`; the generated `.xcodeproj` is gitignored. |
 | `scenekit-tride-converter/` | Standalone Rust CLI that converts Tride manifests (`tride_*` material nodes and `trideRuntimeVersion`) into SceneKit manifests for the iOS comparison benchmark. |
 | `tools/build_scene.sh` | Legacy path: builds a scene folder from a reference SceneKit manifest under `.ignore/reference/` with sk-matgen. It does not run sk-pack. Not used for Godot exports. |
 
@@ -155,6 +156,10 @@ Published coordinates (group `ru.astrainteractive.scenekit` from `klibs.publish.
 - `scenekit-apple-ui` (KMP root) and `scenekit-apple-ui-iosarm64`, `scenekit-apple-ui-iossimulatorarm64`, `scenekit-apple-ui-macosarm64`, published only from a macOS host.
 
 A consumer must declare `mavenLocal()` and must republish after every library or Rust change. A stale mavenLocal copy is the most common reason a fix "does not work" in the consumer.
+
+### Kotlin sample app (iOS and macOS)
+
+`sample/apple-kotlin` is a SwiftUI app for iOS 17 and macOS 14 on the `SceneKitKMP` XCFramework. Prerequisites, the XCFramework build, scenes and how to run it from Xcode or the console: [sample/apple-kotlin/README.md](sample/apple-kotlin/README.md).
 
 ### Swift lint
 
