@@ -13,4 +13,8 @@ pub(crate) enum ScriptValueError {
     Index { index: usize, size: usize },
     #[error("key {key} missing in dictionary")]
     MissingKey { key: String },
+    #[error("call to {method} failed")]
+    Call { method: String },
+    #[error("string formatting error in {template}")]
+    Format { template: String },
 }

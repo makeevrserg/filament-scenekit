@@ -106,8 +106,8 @@ func build(scene: Node3D, scrub_clip := "") -> Dictionary:
 	if scene is SKScene:
 		audit = SKPerfAudit.audit_scene(scene as SKScene)
 		for entry in audit.get("findings", []):
-			var severity := String(entry.get("severity", SKPerfAudit.SEVERITY_LOW))
-			if severity == SKPerfAudit.SEVERITY_HIGH or severity == SKPerfAudit.SEVERITY_MED:
+			var severity := String(entry.get("severity", "LOW"))
+			if severity == "HIGH" or severity == "MED":
 				_warn(SKPerfAudit.format_warning(entry))
 	var image_list: Array = []
 	for texture in _images:

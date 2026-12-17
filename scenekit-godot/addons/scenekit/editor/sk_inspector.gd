@@ -376,10 +376,10 @@ func _update_budget_toggle(budget_toggle: Button, audit: Dictionary, expanded: b
 	var high_count := 0
 	var med_count := 0
 	for entry in findings:
-		var sev := String(entry.get("severity", SKPerfAudit.SEVERITY_LOW))
-		if sev == SKPerfAudit.SEVERITY_HIGH:
+		var sev := String(entry.get("severity", "LOW"))
+		if sev == "HIGH":
 			high_count += 1
-		elif sev == SKPerfAudit.SEVERITY_MED:
+		elif sev == "MED":
 			med_count += 1
 	if findings.is_empty():
 		budget_toggle.text = "Mobile Budget  —  Clean"
@@ -435,13 +435,13 @@ func _render_audit(
 
 	list_box.add_child(HSeparator.new())
 	for entry in findings:
-		var severity := String(entry.get("severity", SKPerfAudit.SEVERITY_LOW))
+		var severity := String(entry.get("severity", "LOW"))
 		var message := String(entry.get("message", ""))
 		var hint := String(entry.get("hint", ""))
 
 		var row := HBoxContainer.new()
 		var icon_rect := TextureRect.new()
-		icon_rect.texture = _editor_icon("StatusError" if severity == SKPerfAudit.SEVERITY_HIGH else "StatusWarning")
+		icon_rect.texture = _editor_icon("StatusError" if severity == "HIGH" else "StatusWarning")
 		icon_rect.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
 		icon_rect.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 		row.add_child(icon_rect)
@@ -506,9 +506,9 @@ func _editor_color(color_name: String, fallback: Color) -> Color:
 
 func _severity_color(severity: String) -> Color:
 	match severity:
-		SKPerfAudit.SEVERITY_HIGH:
+		"HIGH":
 			return _editor_color("error_color", Color(1.0, 0.45, 0.38))
-		SKPerfAudit.SEVERITY_MED:
+		"MED":
 			return _editor_color("warning_color", Color(1.0, 0.8, 0.35))
 		_:
 			return _editor_color("accent_color", Color(0.68, 0.8, 0.95))

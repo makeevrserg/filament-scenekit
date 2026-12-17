@@ -1,12 +1,13 @@
 use crate::model::ScriptValueError;
-use crate::util::{AnyArrayExt, AnyDictionaryExt};
+use crate::util::{AnyArrayExt, AnyDictionaryExt, ObjectExt};
 use godot::builtin::{
     AnyArray, AnyDictionary, GString, VarArray, VarDictionary, Variant, VariantOperator,
     VariantType,
 };
+use godot::classes::Object;
 use godot::global::type_convert;
 use godot::meta::ToGodot;
-use godot::obj::EngineEnum;
+use godot::obj::{EngineEnum, Gd};
 
 pub(crate) trait VariantExt {
     fn convert_script_number(
@@ -16,10 +17,13 @@ pub(crate) trait VariantExt {
     ) -> Result<Variant, ScriptValueError>;
     fn to_script_float(&self) -> Result<f64, ScriptValueError>;
     fn to_script_int(&self) -> Result<i64, ScriptValueError>;
+    fn to_script_bool(&self) -> Result<bool, ScriptValueError>;
     fn to_script_string(&self) -> Result<String, ScriptValueError>;
     fn to_script_array(&self) -> Result<VarArray, ScriptValueError>;
     fn to_script_dictionary(&self) -> Result<VarDictionary, ScriptValueError>;
     fn compare_text(&self, text: &str) -> Result<bool, ScriptValueError>;
+    fn to_object(&self) -> Option<Gd<Object>>;
+    fn is_script_object(&self, class_name: &str) -> bool;
 }
 
 impl VariantExt for Variant {
@@ -60,6 +64,20 @@ impl VariantExt for Variant {
                 expected: "int",
                 found: converted.get_type(),
             })
+    }
+
+    fn to_script_bool(&self) -> Result<bool, ScriptValueError> {
+        let source = self.get_type();
+        let is_convertible = source == VariantType::BOOL
+            || source == VariantType::INT
+            || source == VariantType::FLOAT;
+        if !is_convertible {
+            return Err(ScriptValueError::Convert {
+                expected: "bool",
+                found: source,
+            });
+        }
+        Ok(self.booleanize())
     }
 
     fn to_script_string(&self) -> Result<String, ScriptValueError> {
@@ -109,5 +127,14 @@ impl VariantExt for Variant {
             .ok_or(ScriptValueError::Compare {
                 found: self.get_type(),
             })
+    }
+
+    fn to_object(&self) -> Option<Gd<Object>> {
+        self.try_to::<Gd<Object>>().ok()
+    }
+
+    fn is_script_object(&self, class_name: &str) -> bool {
+        self.to_object()
+            .is_some_and(|object| object.is_script_class(class_name))
     }
 }
