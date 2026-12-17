@@ -11,5 +11,3 @@ internal actual fun decompressBundleZstd(compressed: ByteArray, uncompressedSize
         throw IOException("Failed to decompress scene bundle stream: ${t.message}", t)
     }
 }
-
-internal actual fun <T> withBundleLock(lock: Any, block: () -> T): T = synchronized(lock, block)

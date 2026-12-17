@@ -17,6 +17,7 @@ kotlin {
             api(libs.kotlin.coroutines.core)
             api(libs.okio.core)
             implementation(libs.kotlin.serialization.json)
+            implementation(libs.kotlin.atomicfu)
             implementation(projects.scenekitFfi)
         }
 
