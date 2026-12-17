@@ -100,7 +100,7 @@ Outside this repository:
 | Tool | Version | Used for |
 |---|---|---|
 | Rust | 1.99.0 (pinned by `core/rust-toolchain.toml`) | all crates |
-| OxiKT Gradle plugin | `1.5.1-SNAPSHOT` in `mavenLocal()` (`makeevrserg/oxikt`, branch `feature/release-profile`, `./gradlew publishToMavenLocal`) | Kotlin `sk-ffi` bindings and Rust builds |
+| OxiKT Gradle plugin | 1.5.0 (Gradle Plugin Portal) | Kotlin `sk-ffi` bindings and Rust builds |
 | Rust targets `aarch64-linux-android`, `aarch64-apple-darwin`, `aarch64-apple-ios`, `aarch64-apple-ios-sim` | - | Android and Apple `sk-ffi`; the OxiKT plugin runs `rustup target add` for a missing one |
 | Android NDK | 26.1.10909125 (`scenekit.ndk.version` in `scenekit-kotlin/gradle.properties`) | Android `sk-ffi` |
 | Xcode command line tools | - | Apple `sk-ffi` targets, macOS hosts only |
@@ -133,8 +133,8 @@ cd scenekit-kotlin
 What the ffi unit does (`scenekit-kotlin/ffi/build.gradle.kts`):
 
 - The OxiKT Gradle plugin (`dev.oxikt.gradle.plugin`, `uniffi { }` and `cargo { }` blocks) builds `core/sk-ffi` (from `scenekit.rust.dir`) once per Rust target and generates the bindings in package `uniffi.sk_ffi` into `ffi/build/uniffi/bindings/` (`commonMain`, `jvmMain`, `androidMain`, `nativeMain`). It installs its generator `uniffi-bindgen-kotlin-multiplatform` with `cargo install` from the OxiKT Git tag `v1.5.0` on first use; the runtime `dev.oxikt:runtime` 1.5.0 comes from Maven Central. Its Cargo tasks are named `cargoBuild<RustTarget><Debug|Release>`, the suffix following `-PreleaseBuild`, not the profile. In the default workspace mode each runs `cargo build --lib --target <triple> --package sk-ffi` from the workspace root `core/`, so on an Apple silicon host the JVM library, the bindings and `macosArm64` share `cargoBuildAarch64AppleDarwinDebug`.
-- The plugin version is `1.5.1-SNAPSHOT`, a local build of the `feature/release-profile` branch of `makeevrserg/oxikt` (adds `cargo { profile }`), resolved from `mavenLocal()`. Publish it once before the first Gradle build: `./gradlew publishToMavenLocal` in that checkout. It is replaced by the upstream OxiKT release once that release has `cargo { profile }`.
-- `cargo { profile = CargoProfile.Release }` builds `--release` without changing the targets. Without `-PreleaseBuild=true` JVM gets the build host's library under its JNA resource prefix (for example `darwin-aarch64`), Android gets `arm64-v8a` only (`androidDebugAbis`). With `-PreleaseBuild=true` Cargo builds for macOS and Linux (`aarch64`, `x86_64`) and Windows `x86_64` on JVM and for `arm64-v8a`, `armeabi-v7a`, `x86_64` on Android, which needs a cross toolchain per foreign desktop target.
+- OxiKT 1.5.0 runs Cargo with the dev profile unless `-PreleaseBuild=true` is set, and has no option to choose the profile. `[profile.dev]` in `core/Cargo.toml` therefore has the settings of `[profile.release]` (`opt-level = 3`, no debug info, debug assertions or overflow checks, no incremental build, `lto = "thin"`, `codegen-units = 1`), so these builds compile the same code as `--release`. This holds for every `cargo build` in the workspace; `[profile.test]` keeps `cargo test` unoptimized and checked.
+- Without `-PreleaseBuild=true` JVM gets the build host's library under its JNA resource prefix (for example `darwin-aarch64`), Android gets `arm64-v8a` only (`androidDebugAbis`). With `-PreleaseBuild=true` Cargo builds for macOS and Linux (`aarch64`, `x86_64`) and Windows `x86_64` on JVM and for `arm64-v8a`, `armeabi-v7a`, `x86_64` on Android, which needs a cross toolchain per foreign desktop target.
 - On a macOS host the unit also has the Kotlin/Native targets `iosArm64`, `iosSimulatorArm64` and `macosArm64`, which link `libsk_ffi.a` through cinterop.
 - Wire generates the protobuf classes from `core/proto` into `commonMain`.
 

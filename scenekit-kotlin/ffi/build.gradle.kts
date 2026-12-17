@@ -1,4 +1,3 @@
-import dev.oxikt.gradle.plugin.dsl.CargoProfile
 import dev.oxikt.gradle.plugin.model.RustHost
 
 plugins {
@@ -22,7 +21,6 @@ uniffi {
 cargo {
     packageDirectory = rustDirectory.dir("sk-ffi")
     ndkVersion = property("scenekit.ndk.version").toString()
-    profile = CargoProfile.Release
     androidDebugAbis.add("arm64-v8a")
 }
 

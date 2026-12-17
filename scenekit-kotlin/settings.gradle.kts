@@ -4,12 +4,6 @@ pluginManagement {
         google()
         mavenCentral()
         gradlePluginPortal()
-        mavenLocal {
-            content {
-                includeGroup("dev.oxikt.gradle")
-                includeGroup("dev.oxikt.gradle.plugin")
-            }
-        }
     }
 }
 

@@ -4,7 +4,7 @@ kotlin = "2.5.0"
 compose-multiplatform = "1.12.1" # matches busy-app
 kotlin-coroutines = "1.11.0"
 kotlin-serialization = "1.11.0"
-oxikt = "1.5.1-SNAPSHOT" # mavenLocal build of makeevrserg/oxikt feature/release-profile until upstream ships cargo { profile }
+oxikt = "1.5.0" # https://github.com/UbiqueInnovation/oxikt/releases
 oxikt-runtime = "1.5.0" # https://github.com/UbiqueInnovation/oxikt/releases, needs uniffi =0.32.0
 wire = "7.0.4" # https://github.com/square/wire/releases
 okio = "3.18.2" # https://github.com/square/okio/releases
