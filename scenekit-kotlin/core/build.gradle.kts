@@ -24,10 +24,16 @@ kotlin {
             api(libs.okio.assetfilesystem)
             implementation(libs.filament.android)
             implementation(libs.filament.utils.android)
+            implementation(libs.jna.get()) {
+                artifact {
+                    type = "aar"
+                }
+            }
         }
 
         jvmMain.dependencies {
             implementation(projects.scenekitJvmNative)
+            implementation(libs.jna)
         }
     }
 }
