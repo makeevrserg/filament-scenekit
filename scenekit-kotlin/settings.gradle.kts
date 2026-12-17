@@ -30,6 +30,9 @@ listOf("macos-arm64", "linux-x64", "linux-arm64", "windows-x64").forEach { targe
     project(path).projectDir = file("jvm-native/runtime-$targetId")
 }
 
+include(":scenekit-filament-apple")
+project(":scenekit-filament-apple").projectDir = file("filament-apple")
+
 include(":scenekit-core")
 project(":scenekit-core").projectDir = file("core")
 
