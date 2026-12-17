@@ -6,12 +6,10 @@ import platform.CoreGraphics.CGRectZero
 import platform.Foundation.NSSelectorFromString
 import platform.QuartzCore.CADisplayLink
 import platform.QuartzCore.CAMetalLayer
+import platform.UIKit.UIScreen
 import platform.UIKit.UIView
 import platform.UIKit.UIViewMeta
-import ru.astrainteractive.scenekit.appleui.displaylink.FRAME_TARGET_STEP_SELECTOR
 import ru.astrainteractive.scenekit.appleui.displaylink.FrameTarget
-
-private const val FALLBACK_SCALE = 3.0
 
 internal class MetalHostView(frameTargetFactory: FrameTarget.Factory) : UIView(frame = CGRectZero.readValue()) {
     val frameTarget: FrameTarget = frameTargetFactory.invoke(layer as CAMetalLayer)
@@ -25,14 +23,14 @@ internal class MetalHostView(frameTargetFactory: FrameTarget.Factory) : UIView(f
 
     override fun didMoveToWindow() {
         super.didMoveToWindow()
-        val selector = NSSelectorFromString(FRAME_TARGET_STEP_SELECTOR)
+        val selector = NSSelectorFromString(FrameTarget.Selectors.STEP)
         val link = if (window == null) null else CADisplayLink.displayLinkWithTarget(frameTarget, selector)
         frameTarget.attach(link)
     }
 
     override fun layoutSubviews() {
         super.layoutSubviews()
-        frameTarget.resize(bounds, pixelScale ?: window?.screen?.scale ?: FALLBACK_SCALE)
+        frameTarget.resize(bounds, pixelScale ?: window?.screen?.scale ?: UIScreen.mainScreen.scale)
     }
 
     init {

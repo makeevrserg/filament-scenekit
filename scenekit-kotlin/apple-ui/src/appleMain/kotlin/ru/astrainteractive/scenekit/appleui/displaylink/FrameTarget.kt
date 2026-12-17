@@ -12,8 +12,6 @@ import ru.astrainteractive.scenekit.core.filament.MetalSceneTarget
 import ru.astrainteractive.scenekit.core.filament.SceneKitScene
 import kotlin.time.Duration.Companion.seconds
 
-internal const val FRAME_TARGET_STEP_SELECTOR = "step:"
-
 internal class FrameTarget(
     private val layer: CAMetalLayer,
     private val target: MetalSceneTarget,
@@ -61,5 +59,9 @@ internal class FrameTarget(
 
     fun interface Factory {
         operator fun invoke(layer: CAMetalLayer): FrameTarget
+    }
+
+    object Selectors {
+        const val STEP = "step:"
     }
 }
