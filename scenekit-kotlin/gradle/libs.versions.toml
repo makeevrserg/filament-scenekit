@@ -4,6 +4,7 @@ kotlin = "2.5.0"
 compose-multiplatform = "1.12.1" # matches busy-app
 kotlin-coroutines = "1.11.0"
 kotlin-serialization = "1.11.0"
+kotlin-atomicfu = "0.33.0"
 oxikt = "1.5.0" # https://github.com/UbiqueInnovation/oxikt/releases
 oxikt-runtime = "1.5.0" # https://github.com/UbiqueInnovation/oxikt/releases, needs uniffi =0.32.0
 wire = "7.0.4" # https://github.com/square/wire/releases
@@ -17,6 +18,7 @@ filament = "1.81.0" # the Filament build TrideKit resolves on Android
 [libraries]
 kotlin-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlin-coroutines" }
 kotlin-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlin-serialization" }
+kotlin-atomicfu = { module = "org.jetbrains.kotlinx:atomicfu", version.ref = "kotlin-atomicfu" }
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
 oxikt-runtime = { module = "dev.oxikt:runtime", version.ref = "oxikt-runtime" }
 wire-runtime = { module = "com.squareup.wire:wire-runtime", version.ref = "wire" }

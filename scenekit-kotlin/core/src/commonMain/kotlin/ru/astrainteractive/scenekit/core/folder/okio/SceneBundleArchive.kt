@@ -1,5 +1,7 @@
 package ru.astrainteractive.scenekit.core.folder.okio
 
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import okio.FileSystem
 import okio.IOException
 import okio.Path
@@ -9,27 +11,26 @@ import ru.astrainteractive.scenekit.core.folder.model.BundleIndex
 import ru.astrainteractive.scenekit.core.folder.model.MaterialProfile
 import ru.astrainteractive.scenekit.core.folder.util.decompressBundleZstd
 import ru.astrainteractive.scenekit.core.folder.util.readBundleIndex
-import ru.astrainteractive.scenekit.core.folder.util.withBundleLock
 
 internal class SceneBundleArchive(
     private val fileSystem: FileSystem,
     private val path: Path,
     private val materialProfile: MaterialProfile,
 ) {
-    private val rawLock = Any()
+    private val rawLock = SynchronizedObject()
     private var rawBytes: ByteArray? = null
     private var index: BundleIndex? = null
-    private var streamLocks: Array<Any> = emptyArray()
+    private var streamLocks: Array<SynchronizedObject> = emptyArray()
     private var streams: Array<ByteArray?> = emptyArray()
 
     private fun ensureIndex(): BundleIndex {
-        return withBundleLock(rawLock) {
-            index?.let { existing -> return@withBundleLock existing }
+        return synchronized(rawLock) {
+            index?.let { existing -> return@synchronized existing }
             val loaded = rawBytes ?: fileSystem.read(path) { readByteArray() }.also { bytes ->
                 rawBytes = bytes
             }
             val parsed = readBundleIndex(loaded)
-            streamLocks = Array(parsed.streams.size) { Any() }
+            streamLocks = Array(parsed.streams.size) { SynchronizedObject() }
             streams = arrayOfNulls(parsed.streams.size)
             index = parsed
             parsed
@@ -57,10 +58,10 @@ internal class SceneBundleArchive(
         val bundleIndex = ensureIndex()
         val entry = resolveEntry(bundleIndex, relative) ?: return null
         val streamIndex = entry.streamIndex
-        val stream = withBundleLock(streamLocks[streamIndex]) {
-            streams[streamIndex]?.let { cached -> return@withBundleLock cached }
+        val stream = synchronized(streamLocks[streamIndex]) {
+            streams[streamIndex]?.let { cached -> return@synchronized cached }
             val meta = bundleIndex.streams[streamIndex]
-            val raw = withBundleLock(rawLock) {
+            val raw = synchronized(rawLock) {
                 rawBytes ?: fileSystem.read(path) { readByteArray() }.also { loaded ->
                     rawBytes = loaded
                 }
@@ -84,13 +85,13 @@ internal class SceneBundleArchive(
     }
 
     fun releaseCache() {
-        val locks = withBundleLock(rawLock) { streamLocks }
+        val locks = synchronized(rawLock) { streamLocks }
         locks.forEachIndexed { streamIndex, streamLock ->
-            withBundleLock(streamLock) {
+            synchronized(streamLock) {
                 streams[streamIndex] = null
             }
         }
-        withBundleLock(rawLock) {
+        synchronized(rawLock) {
             rawBytes = null
         }
     }
