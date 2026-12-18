@@ -7,6 +7,7 @@ on:
       - core/**
       - scenekit-godot/**
       - tools/build_godot_extension.sh
+      - tools/write_godot_uids.sh
       - .github/workflows/godot-extension.yml
   push:
     branches: [master]
@@ -15,6 +16,7 @@ on:
       - core/**
       - scenekit-godot/**
       - tools/build_godot_extension.sh
+      - tools/write_godot_uids.sh
       - .github/workflows/godot-extension.yml
   workflow_dispatch:
 
@@ -124,6 +126,7 @@ jobs:
           addon="$stage/addons/scenekit"
           mkdir -p "$stage/addons"
           cp -R scenekit-godot/addons/scenekit "$addon"
+          sh tools/write_godot_uids.sh "$addon"
           for os in macos linux windows; do
             mkdir -p "$addon/bin/$os/tools"
             cp "$RUNNER_TEMP/libraries/godot-library-$os/"* "$addon/bin/$os/"
