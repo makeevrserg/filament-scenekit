@@ -70,7 +70,7 @@ Tracked in git:
 | `core/sk-godot` | gdext 0.5.6 (`api-4-7`) GDExtension, class `SKCore` for the editor preview. |
 | `core/sk-matgen` | Generates Filament `.mat` sources and `.params.json` from the manifest material graphs; optionally compiles them with `matc`. GLSL snippets in `src/glsl/`. |
 | `core/sk-pack` | Packs an exported folder into `packed/`: compact manifest, ASTC and RGBA8 KTX2 textures, baked `.skmesh` meshes, trimmed params. Verifies that the packed scene evaluates identically. |
-| `scenekit-godot/addons/scenekit` | The Godot addon: `data/` (`SK*` nodes and resources), `preview/` (drives `SKCore`), `export/` (`sk_exporter.gd`, `sk_timelines.gd`), `editor/` (inspector), `export_cli.gd`, `plugin.cfg`, `bin/` (`scenekit.gdextension`; the built library and tools go into the ignored `bin/<os>/`). Godot projects install it from the release zip or link it in (section 4). |
+| `scenekit-godot/addons/scenekit` | The Godot addon: `data/` (`SK*` nodes and resources), `export/` (`sk_exporter.gd`, `sk_timelines.gd`), `bin/` (`scenekit.gdextension`; the built library and tools go into the ignored `bin/<os>/`). The editor plugin, inspector, export dialog, preview, preview HUD and the command-line export are native classes of `core/sk-godot` (`SKPlugin`, `SKInspector`, `SKExportDialog`, `SKPreview`, `SKPreviewHud`, `SKExportCli`); the addon has no `plugin.cfg` and no scripts of its own for them. Godot projects install it from the release zip or link it in (section 4). |
 | `scenekit-kotlin/` | Kotlin Multiplatform library, targets Android and JVM desktop; `:scenekit-ffi` also targets iOS and macOS on a macOS host. Gradle 9.7, Kotlin 2.5.0, AGP 9.2.1, Compose Multiplatform 1.12.1. |
 | `scenekit-kotlin/ffi` | Gradle unit `:scenekit-ffi`: the OxiKT Gradle plugin builds `sk-ffi` (JVM host, Android arm64-v8a, and on macOS iosArm64, iosSimulatorArm64, macosArm64) and generates the Kotlin Multiplatform bindings; Wire generates classes from `core/proto`. |
 | `scenekit-kotlin/core` | Gradle unit `:scenekit-core`: runtime, scene, Filament renderer, render settings, frame statistics. No Compose. |
@@ -164,8 +164,8 @@ The addon targets the Godot 4.7 desktop editor. The release zip carries the libr
 1. Download `scenekit-godot-addon.zip`. Tagged versions (`godot-v*`) attach it to the GitHub release. Every run of the `Godot extension` workflow (`.github/workflows/godot-extension.yml`) also keeps it as a run artifact named `scenekit-godot-addon.zip`.
 2. Unzip it into the root of your Godot project. The zip root is `addons/`, so you get `<project>/addons/scenekit/`.
 3. macOS only: the library and the tools are not signed with a Developer ID and not notarized. If the zip was downloaded with a browser, remove the quarantine flag before opening the project: `xattr -dr com.apple.quarantine <project>/addons/scenekit`.
-4. Open the project and enable "SceneKit" in Project Settings > Plugins (optional, see below). Restart the editor once after the first install.
-5. The preview works from the zip alone. Scene export from a zip install still needs `SCENEKIT_ROOT` pointing at a checkout with release builds of `sk-matgen` and `sk-pack`, and `matc` and `basisu` in that checkout's `tools/filament/bin/` (see Pitfalls); it does not use the tools bundled in the zip yet. On Windows, export is not supported: the exporter looks for `sk-matgen` and `sk-pack` without the `.exe` suffix.
+4. Open the project. The SceneKit editor plugin is registered by the native extension itself, so there is nothing to enable in Project Settings > Plugins. Restart the editor once after the first install.
+5. The preview and the scene export work from the zip alone. The export runs the material compiler and the packer inside the native library and uses the `matc` and `basisu` bundled in `bin/<os>/tools/`; it needs no checkout and no `SCENEKIT_ROOT`. On macOS the export supports Apple silicon only, because the bundled tools are arm64 binaries. Export on Linux and Windows is untested.
 
 **From a checkout (developers).**
 
@@ -175,9 +175,9 @@ The addon targets the Godot 4.7 desktop editor. The release zip carries the libr
 
 The built files under `bin/macos/`, `bin/linux/` and `bin/windows/` are ignored by git.
 
-Enabling "SceneKit" in Project Settings > Plugins adds the custom inspector and the menu item Project > Tools > "SceneKit: Export". Without it the node classes, the preview and the CLI export still work (they are `class_name` scripts), but the preview is not marked dirty on undo/redo. The sample project currently has only another plugin enabled.
+The native extension registers the editor plugin (`SKPlugin`) by itself, with no `plugin.cfg` and no entry under Project Settings > Plugins. It adds the custom inspector and the menu item Project > Tools > "SceneKit: Export", and marks previews dirty on undo/redo.
 
-The addon requires its native extension (`SKCore` and the other native classes come from `bin/<os>/`). When the library for the running editor's OS and architecture is missing or fails to load, Godot logs `Can't open GDExtension dynamic library`, the scripts that use the native classes fail to compile, and the enabled plugin reports `SceneKit: the native extension did not load for <OS>/<architecture>` in the Output log and in a dialog. It then registers neither the inspector nor the export menu. Check that `bin/<os>/` holds the library for your platform (see Addon binary layout); if it does, open an issue at https://github.com/makeevrserg/filament-scenekit/issues with the Godot version, OS and architecture, and the editor Output log.
+The addon requires its native extension (`SKCore` and the other native classes come from `bin/<os>/`). When the library for the running editor's OS and architecture is missing or fails to load, Godot logs `Can't open GDExtension dynamic library` and no SceneKit class exists at all: no node classes, no inspector, no export menu. There is no SceneKit dialog for this case, because no SceneKit code runs without the library. Check that `bin/<os>/` holds the library for your platform (see Addon binary layout); if it does, open an issue at https://github.com/makeevrserg/filament-scenekit/issues with the Godot version, OS and architecture, and the editor Output log.
 
 ### Addon binary layout
 
@@ -198,10 +198,16 @@ res://addons/scenekit/bin/<os>/tools/basisu[.exe]
 
 The release zip carries them from the official `google/filament` v1.81.0 archives (`matc` reports material version 81, `basisu` is Basis Universal 2.10.0), with Filament's Apache-2.0 license in `addons/scenekit/licenses/filament/LICENSE`. Limits of those upstream binaries:
 
-- macOS: `matc` and `basisu` are arm64 only. An Intel Mac loads the library but cannot run the bundled tools.
+- macOS: `matc` and `basisu` are arm64 only, so scene export on macOS supports Apple silicon only. An Intel Mac loads the library and runs the preview, but cannot export.
 - Linux: `matc` needs glibc 2.38 or newer (Ubuntu 24.04 or newer).
 
-Nothing reads these tools yet. The exporter runs `<SCENEKIT_ROOT>/core/target/release/sk-matgen` and `sk-pack`, which use `tools/filament/bin/` of that checkout (copy the bundled tools there if you have no others).
+The exporter looks for each tool in this order and uses the first file that exists:
+
+1. `res://addons/scenekit/bin/<os>/tools/<tool>[.exe]`, the bundled copy. The exporter sets its executable bit on first use when an unzip dropped it.
+2. The project setting `scenekit/export/matc_path` or `scenekit/export/basisu_path`, then the environment variable `SCENEKIT_MATC` or `SCENEKIT_BASISU`.
+3. `<SCENEKIT_ROOT>/tools/filament/bin/<tool>[.exe]`.
+
+When macOS refuses to run a downloaded tool because of its quarantine flag, the export fails with a message naming the command that removes it: `xattr -dr com.apple.quarantine <addon>/bin/macos/tools`. The exporter never removes the flag itself.
 
 A scene is a `.tscn` with one `SKScene` node (`extends Node3D`). Its inspector has a Preview group (`preview_enabled`, `preview_mode`, `playing`, `preview_clip`, `preview_time`, `preview_speed`). The preview instantiates `SKCore` (`load_json`, `tick`, `node_worlds`, `module_transforms`, `set_binding`, `fire`, ...) and draws Godot meshes; it is a preview, not the runtime renderer.
 
@@ -209,24 +215,25 @@ A scene is a `.tscn` with one `SKScene` node (`extends Node3D`). Its inspector h
 
 - **Never run `tools/build_godot_extension.sh` while an editor uses the addon.** The extension is `reloadable = true`, so the running editor hot-reloads the new library mid-session. To check that sk-godot compiles, use `cargo check -p sk-godot` or build into another target dir (`CARGO_TARGET_DIR=/tmp/sk-godot-target cargo build --release -p sk-godot`). Leave the install into `bin/<os>/` to the owner.
 - **Never kill the Godot editor.** It may hold unsaved work. Run exports headless against the project instead.
-- **Always pass an explicit output dir to the headless export.** Without it the exporter writes `<checkout>/build/scenes/<id_safe(scene name)>` (for example `busy_6_1` with underscores). Consumers read `godot_<scene>`, so you get a stray folder and a stale scene.
-- The exporter finds the checkout from `SCENEKIT_ROOT`, else from the `addons/scenekit` symlink (`SKExporter.repo_root()`), and runs `<checkout>/core/target/release/sk-matgen` and `sk-pack`. A copied addon without `SCENEKIT_ROOT` cannot export. Build `sk-matgen` and `sk-pack` in release first, or the export reports "not found".
+- **Always pass an explicit output path to the headless export.** Without one the exporter writes `<checkout>/build/scenes/<id_safe(scene name)>` (for example `busy_6_1` with underscores), the checkout coming from `SCENEKIT_ROOT` or the `addons/scenekit` symlink (`SKExporter.repo_root()`). Consumers read `godot_<scene>`, so you get a stray folder and a stale scene. Without a checkout, the command-line export (`SKExportCli`) exits 2 and asks for the output path.
 - Edit scenes through the editor where you can. Text edits of `.tscn` are possible but must be reloaded in the editor.
-- **A project without `.godot/` does not load the extension in a `--script` run.** Godot loads extensions from `.godot/extension_list.cfg`, which only an editor or import run writes. Run `Godot --headless --import --path <project>` once first (or open the project in the editor). On Godot 4.5 to 4.7.2 the first `--headless --import` (or `--headless --editor --quit`) of such a project can exit 134 with signal 11 during shutdown (Godot bug [#111048](https://github.com/godotengine/godot/issues/111048); fix pending in [#123658](https://github.com/godotengine/godot/pull/123658)). By then it has written the import and `extension_list.cfg`, and the next runs exit 0. The windowed editor did not crash in our runs.
+- **A project without `.godot/` does not load the extension in a `--main-loop` run.** Godot loads extensions from `.godot/extension_list.cfg`, which only an editor or import run writes. Run `Godot --headless --import --path <project>` once first (or open the project in the editor). On Godot 4.5 to 4.7.2 the first `--headless --import` (or `--headless --editor --quit`) of such a project can exit 134 with signal 11 during shutdown (Godot bug [#111048](https://github.com/godotengine/godot/issues/111048); fix pending in [#123658](https://github.com/godotengine/godot/pull/123658)). By then it has written the import and `extension_list.cfg`, and the next runs exit 0. The windowed editor did not crash in our runs.
 
 ### Export
 
 ```sh
-/Applications/Godot.app/Contents/MacOS/Godot --headless   --path <project>   --script res://addons/scenekit/export_cli.gd --   res://scenes/busy_6_1.tscn "$PWD/build/scenes/godot_busy_6.1"
+/Applications/Godot.app/Contents/MacOS/Godot --headless   --path <project>   --main-loop SKExportCli   res://scenes/busy_6_1.tscn --   res://scenes/busy_6_1.tscn "$PWD/build/scenes/godot_busy_6.1"
 ```
 
-Usage from `export_cli.gd`: `-- <scene.tscn> [out_dir] [--no-matgen]`. Exit code 0 only when the export, sk-matgen and sk-pack all succeed. To leave the editor's project untouched, export from a copy of the project in `/tmp`.
+Usage of `SKExportCli`, a native `SceneTree` main loop from the extension (there is no script to pass; `--main-loop SKExportCli` selects it). Godot itself requires a scene to run, so pass the same scene once before `--` (it is only there to satisfy Godot; without it, and without a working `application/run/main_scene`, Godot on macOS waits on a modal alert instead of exiting): `<scene.tscn> -- <scene.tscn> [out_dir|bundle.sks] [--no-matgen]`. An output path ending in `.sks` writes only the bundle; any other path keeps the folder below and writes `<out_dir>.sks` next to it. The output path is required unless the exporter finds a checkout (see Pitfalls). Exit code 0 only when the export, the material compile and the pack all succeed. To leave the editor's project untouched, export from a copy of the project in `/tmp`.
 
-The exporter (`SKExporter.write`):
+In the editor, the inspector's Export button and Project > Tools > "SceneKit: Export" open a save dialog for the bundle: pick the folder and the `.sks` file name, and confirm when the file already exists. The editor remembers the last folder per project. The menu item exports straight to the checkout's `build/scenes/` without a dialog when a checkout is found. The export runs in a background thread; Cancel stops the running `matc` or `basisu`.
+
+The exporter (`SKExporter.write`, or `SKExportJob` in the background):
 
 1. Writes images as PNG under `assets/textures/`, mesh data under `assets/`, and `manifest.json`. It deletes `packed/manifest.json` first, so a failed pack never leaves a stale packed manifest.
-2. Runs `sk-matgen <dir>/manifest.json <dir>/materials --compile desktop`.
-3. Runs `sk-pack <dir>` if sk-matgen succeeded.
+2. Compiles the materials with `matc` for desktop (OpenGL and Vulkan, into `materials/`) and for Android (into `materials-mobile/`), as `sk-matgen --compile desktop|android` does.
+3. Packs the textures with `basisu` and writes the universal `.sks` bundle, as `sk-pack --bundle` does, if both compiles succeeded.
 
 Resulting folder:
 
