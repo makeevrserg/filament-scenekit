@@ -8,10 +8,26 @@ publish.workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
-sk-api.workspace = true
-sk-core.workspace = true
 godot.workspace = true
-thiserror.workspace = true
+sk-godot-audit.workspace = true
+sk-godot-binding.workspace = true
+sk-godot-block.workspace = true
+sk-godot-cli.workspace = true
+sk-godot-datablock.workspace = true
+sk-godot-editor.workspace = true
+sk-godot-environment.workspace = true
+sk-godot-export.workspace = true
+sk-godot-graph.workspace = true
+sk-godot-hud.workspace = true
+sk-godot-manifest.workspace = true
+sk-godot-material.workspace = true
+sk-godot-preview.workspace = true
+sk-godot-scene.workspace = true
+sk-godot-schema.workspace = true
+sk-godot-scriptvalue.workspace = true
+sk-godot-shader.workspace = true
+sk-godot-simulation.workspace = true
+sk-godot-statemachine.workspace = true
 
 [lints]
 workspace = true

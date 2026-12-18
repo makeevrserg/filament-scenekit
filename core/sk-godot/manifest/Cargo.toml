@@ -1,0 +1,12 @@
+[package]
+name = "sk-godot-manifest"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+godot.workspace = true
+sk-godot-scriptvalue.workspace = true
+
+[lints]
+workspace = true

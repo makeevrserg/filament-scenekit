@@ -1,0 +1,14 @@
+[package]
+name = "sk-godot-hud"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+godot.workspace = true
+sk-godot-manifest.workspace = true
+sk-godot-preview.workspace = true
+sk-godot-scriptvalue.workspace = true
+
+[lints]
+workspace = true
