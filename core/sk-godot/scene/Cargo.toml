@@ -1,0 +1,23 @@
+[package]
+name = "sk-godot-scene"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+godot.workspace = true
+sk-godot-audit.workspace = true
+sk-godot-binding.workspace = true
+sk-godot-block.workspace = true
+sk-godot-environment.workspace = true
+sk-godot-export.workspace = true
+sk-godot-graph.workspace = true
+sk-godot-hud.workspace = true
+sk-godot-manifest.workspace = true
+sk-godot-material.workspace = true
+sk-godot-preview.workspace = true
+sk-godot-scriptvalue.workspace = true
+sk-godot-statemachine.workspace = true
+
+[lints]
+workspace = true

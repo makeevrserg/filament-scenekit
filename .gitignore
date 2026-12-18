@@ -1,4 +1,8 @@
 /core/target/
+/scenekit-godot/addons/scenekit/bin/macos/
+/scenekit-godot/addons/scenekit/bin/linux/
+/scenekit-godot/addons/scenekit/bin/windows/
+/scenekit-godot/addons/scenekit/**/*.uid
 /scenekit-tride-converter/target/
 __pycache__/
 *.pyc

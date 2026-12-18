@@ -2,8 +2,10 @@ use crate::astc::model::{AstcError, AstcTexture, Basisu};
 use crate::astc::util::{compute_psnr, verify_astc_layout};
 use crate::pixel::model::Rgba8;
 use crate::pixel::util::{decode_png, encode_png};
+use sk_core::process::api::ToolRunner;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::AtomicBool;
 
 fn read_work_file(path: &Path) -> Result<Vec<u8>, AstcError> {
     std::fs::read(path).map_err(|error| AstcError::Io {
@@ -13,24 +15,24 @@ fn read_work_file(path: &Path) -> Result<Vec<u8>, AstcError> {
 }
 
 impl Basisu {
-    pub(crate) fn new(path: PathBuf) -> Self {
+    pub fn new(path: PathBuf) -> Self {
         Self { path }
     }
 
-    fn run(&self, work: &Path, arguments: &[&str]) -> Result<(), AstcError> {
-        let output = Command::new(&self.path)
-            .args(arguments)
-            .current_dir(work)
-            .output()
-            .map_err(|error| AstcError::Spawn {
-                path: self.path.clone(),
-                source: Box::new(error),
-            })?;
-        if output.status.success() {
+    fn run(
+        &self,
+        work: &Path,
+        arguments: &[&str],
+        runner: &dyn ToolRunner,
+        cancel: &AtomicBool,
+    ) -> Result<(), AstcError> {
+        let mut command = Command::new(&self.path);
+        command.args(arguments).current_dir(work);
+        let output = runner.run_tool(&mut command, cancel)?;
+        if output.is_success {
             return Ok(());
         }
-        let log = String::from_utf8_lossy(&output.stdout);
-        let tail: Vec<&str> = log.lines().rev().take(5).collect();
+        let tail: Vec<&str> = output.stdout.lines().rev().take(5).collect();
         Err(AstcError::CommandFailed {
             arguments: arguments.join(" "),
             tail: tail.into_iter().rev().collect::<Vec<_>>().join(" | "),
@@ -42,6 +44,8 @@ impl Basisu {
         image: &Rgba8,
         is_srgb: bool,
         work: &Path,
+        runner: &dyn ToolRunner,
+        cancel: &AtomicBool,
     ) -> Result<AstcTexture, AstcError> {
         std::fs::create_dir_all(work).map_err(|error| AstcError::Io {
             path: work.to_path_buf(),
@@ -71,6 +75,8 @@ impl Basisu {
                 "-output_file",
                 Self::ENCODED_FILE,
             ],
+            runner,
+            cancel,
         )?;
         let bytes = read_work_file(&work.join(Self::ENCODED_FILE))?;
         verify_astc_layout(&bytes, image.width, image.height, is_srgb)?;
@@ -83,6 +89,8 @@ impl Basisu {
                 Self::UNPACK_ASTC_RGBA_FORMAT,
                 Self::ENCODED_FILE,
             ],
+            runner,
+            cancel,
         )?;
         let decoded_bytes = read_work_file(&work.join(Self::DECODED_LEVEL_0_FILE))?;
         let decoded = decode_png(&decoded_bytes)?;

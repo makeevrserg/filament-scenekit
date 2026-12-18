@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
-pub(crate) enum MeshError {
+pub enum MeshError {
     #[error("{}: {source}", path.display())]
     ReadFile {
         path: PathBuf,

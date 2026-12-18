@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["sk-core", "sk-api", "sk-godot", "sk-ffi", "sk-matgen", "sk-pack"]
+members = ["sk-core", "sk-api", "sk-godot", "sk-ffi", "sk-matgen", "sk-pack", "sk-godot/scriptvalue", "sk-godot/manifest", "sk-godot/schema", "sk-godot/material", "sk-godot/graph", "sk-godot/statemachine", "sk-godot/datablock", "sk-godot/environment", "sk-godot/binding", "sk-godot/shader", "sk-godot/simulation", "sk-godot/block", "sk-godot/preview", "sk-godot/audit", "sk-godot/hud", "sk-godot/export", "sk-godot/scene", "sk-godot/editor", "sk-godot/cli"]
 
 [workspace.package]
 version = "0.2.0"
@@ -57,6 +57,27 @@ wildcard_imports = "warn"
 [workspace.dependencies]
 sk-core = { path = "sk-core" }
 sk-api = { path = "sk-api" }
+sk-matgen = { path = "sk-matgen" }
+sk-pack = { path = "sk-pack" }
+sk-godot-cli = { path = "sk-godot/cli" }
+sk-godot-editor = { path = "sk-godot/editor" }
+sk-godot-scene = { path = "sk-godot/scene" }
+sk-godot-export = { path = "sk-godot/export" }
+sk-godot-hud = { path = "sk-godot/hud" }
+sk-godot-audit = { path = "sk-godot/audit" }
+sk-godot-preview = { path = "sk-godot/preview" }
+sk-godot-block = { path = "sk-godot/block" }
+sk-godot-simulation = { path = "sk-godot/simulation" }
+sk-godot-shader = { path = "sk-godot/shader" }
+sk-godot-binding = { path = "sk-godot/binding" }
+sk-godot-environment = { path = "sk-godot/environment" }
+sk-godot-datablock = { path = "sk-godot/datablock" }
+sk-godot-statemachine = { path = "sk-godot/statemachine" }
+sk-godot-graph = { path = "sk-godot/graph" }
+sk-godot-material = { path = "sk-godot/material" }
+sk-godot-schema = { path = "sk-godot/schema" }
+sk-godot-manifest = { path = "sk-godot/manifest" }
+sk-godot-scriptvalue = { path = "sk-godot/scriptvalue" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2.0.21"

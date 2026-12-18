@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
-pub(crate) enum PackError {
+pub enum PackError {
     #[error(transparent)]
     Bundle(#[from] BundleError),
     #[error(transparent)]
@@ -71,4 +71,6 @@ pub(crate) enum PackError {
     },
     #[error("{path} entry {index} is not an object")]
     InvalidEntry { path: String, index: usize },
+    #[error("cancelled")]
+    Cancelled,
 }

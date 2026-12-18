@@ -1,10 +1,11 @@
 use crate::pixel::model::PixelError;
+use sk_core::process::model::ToolRunError;
 use std::error::Error;
 use std::path::PathBuf;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
-pub(crate) enum AstcError {
+pub enum AstcError {
     #[error(transparent)]
     Pixel(#[from] PixelError),
     #[error("{}: {source}", path.display())]
@@ -13,12 +14,8 @@ pub(crate) enum AstcError {
         #[source]
         source: Box<dyn Error + Send + Sync>,
     },
-    #[error("cannot run {}: {source}", path.display())]
-    Spawn {
-        path: PathBuf,
-        #[source]
-        source: Box<dyn Error + Send + Sync>,
-    },
+    #[error(transparent)]
+    Tool(#[from] ToolRunError),
     #[error("basisu {arguments} failed: {tail}")]
     CommandFailed { arguments: String, tail: String },
     #[error("basisu wrote something that is not KTX2")]

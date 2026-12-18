@@ -1,5 +1,5 @@
 use crate::astc::model::Basisu;
-use crate::pack::model::PackError;
+use crate::pack::model::{BakeTools, PackError};
 use crate::pack::util::{
     ASTC_DIR, MANIFEST_FILE, MESHES_DIR, PACKED_DIR, STAGING_DIR, TEXTURES_DIR, WORK_DIR,
     bake_curl_paths, bake_meshes, bake_textures, collect_used_images, create_dir,
@@ -8,7 +8,9 @@ use crate::pack::util::{
 use crate::verify::util::verify_same_scene;
 use serde_json::Value;
 use sk_core::manifest::model::Manifest;
+use sk_core::process::api::ToolRunner;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 
 fn parse_manifest(source: &str, path: &Path) -> Result<Manifest, PackError> {
     serde_json::from_str(source).map_err(|error| PackError::ParseJson {
@@ -30,7 +32,12 @@ fn serialize_tree(tree: &Value) -> Result<String, PackError> {
     })
 }
 
-pub(crate) fn pack_scene(folder: &Path, basisu: &Basisu) -> Result<String, PackError> {
+pub fn pack_scene(
+    folder: &Path,
+    basisu: &Basisu,
+    runner: &dyn ToolRunner,
+    cancel: &AtomicBool,
+) -> Result<String, PackError> {
     let source_path = folder.join(MANIFEST_FILE);
     let source = std::fs::read_to_string(&source_path).map_err(|error| PackError::Io {
         path: source_path.clone(),
@@ -44,7 +51,12 @@ pub(crate) fn pack_scene(folder: &Path, basisu: &Basisu) -> Result<String, PackE
     create_dir(&staging.join(ASTC_DIR))?;
     create_dir(&staging.join(MESHES_DIR))?;
     let used = collect_used_images(folder, &manifest)?;
-    let textures = bake_textures(folder, &staging, &manifest, &used, basisu, &mut tree)?;
+    let tools = BakeTools {
+        basisu,
+        runner,
+        cancel,
+    };
+    let textures = bake_textures(folder, &staging, &manifest, &used, tools, &mut tree)?;
     remove_dir(&staging.join(WORK_DIR))?;
     let meshes = bake_meshes(folder, &staging, &manifest, &mut tree)?;
     let params = pack_material_params(folder, &staging)?;

@@ -1115,8 +1115,230 @@ name = "sk-godot"
 version = "0.2.0"
 dependencies = [
  "godot",
+ "sk-godot-audit",
+ "sk-godot-binding",
+ "sk-godot-block",
+ "sk-godot-cli",
+ "sk-godot-datablock",
+ "sk-godot-editor",
+ "sk-godot-environment",
+ "sk-godot-export",
+ "sk-godot-graph",
+ "sk-godot-hud",
+ "sk-godot-manifest",
+ "sk-godot-material",
+ "sk-godot-preview",
+ "sk-godot-scene",
+ "sk-godot-schema",
+ "sk-godot-scriptvalue",
+ "sk-godot-shader",
+ "sk-godot-simulation",
+ "sk-godot-statemachine",
+]
+
+[[package]]
+name = "sk-godot-audit"
+version = "0.2.0"
+dependencies = [
+ "godot",
+ "sk-godot-block",
+ "sk-godot-environment",
+ "sk-godot-graph",
+ "sk-godot-material",
+ "sk-godot-schema",
+ "sk-godot-scriptvalue",
+]
+
+[[package]]
+name = "sk-godot-binding"
+version = "0.2.0"
+dependencies = [
+ "godot",
+ "sk-godot-manifest",
+]
+
+[[package]]
+name = "sk-godot-block"
+version = "0.2.0"
+dependencies = [
+ "godot",
+ "sk-godot-manifest",
+ "sk-godot-material",
+ "sk-godot-schema",
+]
+
+[[package]]
+name = "sk-godot-cli"
+version = "0.2.0"
+dependencies = [
+ "godot",
+ "sk-godot-audit",
+ "sk-godot-export",
+ "sk-godot-scene",
+ "sk-godot-scriptvalue",
+]
+
+[[package]]
+name = "sk-godot-datablock"
+version = "0.2.0"
+dependencies = [
+ "godot",
+ "sk-godot-manifest",
+]
+
+[[package]]
+name = "sk-godot-editor"
+version = "0.2.0"
+dependencies = [
+ "godot",
+ "sk-godot-audit",
+ "sk-godot-block",
+ "sk-godot-export",
+ "sk-godot-hud",
+ "sk-godot-manifest",
+ "sk-godot-scene",
+ "sk-godot-scriptvalue",
+]
+
+[[package]]
+name = "sk-godot-environment"
+version = "0.2.0"
+dependencies = [
+ "godot",
+ "sk-godot-manifest",
+ "sk-godot-schema",
+]
+
+[[package]]
+name = "sk-godot-export"
+version = "0.2.0"
+dependencies = [
+ "godot",
+ "parking_lot",
+ "sk-core",
+ "sk-godot-audit",
+ "sk-godot-binding",
+ "sk-godot-block",
+ "sk-godot-datablock",
+ "sk-godot-environment",
+ "sk-godot-graph",
+ "sk-godot-manifest",
+ "sk-godot-material",
+ "sk-godot-schema",
+ "sk-godot-scriptvalue",
+ "sk-godot-statemachine",
+ "sk-matgen",
+ "sk-pack",
+]
+
+[[package]]
+name = "sk-godot-graph"
+version = "0.2.0"
+dependencies = [
+ "godot",
+ "sk-godot-manifest",
+ "sk-godot-schema",
+]
+
+[[package]]
+name = "sk-godot-hud"
+version = "0.2.0"
+dependencies = [
+ "godot",
+ "sk-godot-manifest",
+ "sk-godot-preview",
+ "sk-godot-scriptvalue",
+]
+
+[[package]]
+name = "sk-godot-manifest"
+version = "0.2.0"
+dependencies = [
+ "godot",
+ "sk-godot-scriptvalue",
+]
+
+[[package]]
+name = "sk-godot-material"
+version = "0.2.0"
+dependencies = [
+ "godot",
+ "sk-godot-manifest",
+ "sk-godot-schema",
+]
+
+[[package]]
+name = "sk-godot-preview"
+version = "0.2.0"
+dependencies = [
+ "godot",
+ "sk-godot-manifest",
+ "sk-godot-shader",
+ "sk-godot-simulation",
+]
+
+[[package]]
+name = "sk-godot-scene"
+version = "0.2.0"
+dependencies = [
+ "godot",
+ "sk-godot-audit",
+ "sk-godot-binding",
+ "sk-godot-block",
+ "sk-godot-environment",
+ "sk-godot-export",
+ "sk-godot-graph",
+ "sk-godot-hud",
+ "sk-godot-manifest",
+ "sk-godot-material",
+ "sk-godot-preview",
+ "sk-godot-scriptvalue",
+ "sk-godot-statemachine",
+]
+
+[[package]]
+name = "sk-godot-schema"
+version = "0.2.0"
+dependencies = [
+ "godot",
+ "sk-godot-manifest",
+ "sk-godot-scriptvalue",
+]
+
+[[package]]
+name = "sk-godot-scriptvalue"
+version = "0.2.0"
+dependencies = [
+ "godot",
  "sk-api",
  "sk-core",
+ "thiserror",
+]
+
+[[package]]
+name = "sk-godot-shader"
+version = "0.2.0"
+dependencies = [
+ "godot",
+ "sk-godot-scriptvalue",
+]
+
+[[package]]
+name = "sk-godot-simulation"
+version = "0.2.0"
+dependencies = [
+ "godot",
+ "sk-api",
+ "sk-core",
+ "sk-godot-scriptvalue",
+]
+
+[[package]]
+name = "sk-godot-statemachine"
+version = "0.2.0"
+dependencies = [
+ "godot",
+ "sk-godot-manifest",
 ]
 
 [[package]]

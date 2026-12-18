@@ -1,1 +1,1 @@
-Exposes the SceneKit runtime as a Godot GDExtension class for editor preview.
+Loads the SceneKit crates into Godot as one GDExtension library and stops running export jobs when the library unloads.

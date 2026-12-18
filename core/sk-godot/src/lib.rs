@@ -1,24 +1,38 @@
-pub(crate) mod godot {
-    mod scene_kit_extension;
-    mod sk_core;
-}
+#![expect(
+    unsafe_code,
+    reason = "godot-rust gdextension entry point requires unsafe impl ExtensionLibrary"
+)]
 
-pub(crate) mod model {
-    pub(crate) use frame_snapshot::FrameSnapshot;
-    pub(crate) use module_snapshot::ModuleSnapshot;
-    mod frame_snapshot;
-    mod module_snapshot;
-}
+use godot::init::{ExtensionLibrary, InitStage, gdextension};
+use sk_godot_export::object::SkExportJob;
 
-pub(crate) mod util {
-    pub(crate) use buffer_convert::{
-        build_mesh_dictionary, decode_le_floats, pack_multimesh_transforms,
-    };
-    pub(crate) use variant_convert::{
-        build_bindings_dictionary, build_generators_array, build_layer_states_dictionary,
-        build_properties_dictionary, build_value_variant, find_variant_action, insert_entry,
-        resolve_duration,
-    };
-    mod buffer_convert;
-    mod variant_convert;
+extern crate sk_godot_audit;
+extern crate sk_godot_binding;
+extern crate sk_godot_block;
+extern crate sk_godot_cli;
+extern crate sk_godot_datablock;
+extern crate sk_godot_editor;
+extern crate sk_godot_environment;
+extern crate sk_godot_graph;
+extern crate sk_godot_hud;
+extern crate sk_godot_manifest;
+extern crate sk_godot_material;
+extern crate sk_godot_preview;
+extern crate sk_godot_scene;
+extern crate sk_godot_schema;
+extern crate sk_godot_scriptvalue;
+extern crate sk_godot_shader;
+extern crate sk_godot_simulation;
+extern crate sk_godot_statemachine;
+
+struct SceneKitExtension;
+
+#[gdextension]
+// SAFETY: SceneKitExtension is the GDExtension entry point required by godot-rust.
+unsafe impl ExtensionLibrary for SceneKitExtension {
+    fn on_stage_deinit(stage: InitStage) {
+        if stage == InitStage::Scene {
+            SkExportJob::abort_all();
+        }
+    }
 }

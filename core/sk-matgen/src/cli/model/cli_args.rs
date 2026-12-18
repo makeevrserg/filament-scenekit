@@ -1,4 +1,4 @@
-use crate::cli::model::CompilePreset;
+use crate::material::model::CompilePreset;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

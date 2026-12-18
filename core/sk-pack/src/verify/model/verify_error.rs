@@ -2,7 +2,7 @@ use sk_api::session::model::SessionError;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
-pub(crate) enum VerifyError {
+pub enum VerifyError {
     #[error("source manifest: {source}")]
     SourceManifest {
         #[source]
