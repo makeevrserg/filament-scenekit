@@ -1,0 +1,21 @@
+name: "setup-rust"
+description: "Installs the Rust toolchain pinned by core/rust-toolchain.toml and the given targets"
+inputs:
+  targets:
+    description: "Space-separated rustup targets to add to the pinned toolchain"
+    required: false
+    default: ""
+runs:
+  using: "composite"
+  steps:
+    - name: "Install Pinned Rust Toolchain"
+      shell: bash
+      working-directory: core
+      run: rustup toolchain install --profile minimal
+    - name: "Add Rust Targets"
+      if: ${{ inputs.targets != '' }}
+      shell: bash
+      working-directory: core
+      env:
+        RUST_TARGETS: ${{ inputs.targets }}
+      run: rustup target add $RUST_TARGETS

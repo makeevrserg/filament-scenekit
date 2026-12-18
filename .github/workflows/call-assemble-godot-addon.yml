@@ -1,0 +1,127 @@
+name: "Assemble Godot Addon"
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  FILAMENT_VERSION: 1.81.0
+
+jobs:
+  assemble_godot_library:
+    name: "Build Godot Library (${{ matrix.os }})"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos
+            runner: macos-15
+            library: libsk_godot.dylib
+            targets: "aarch64-apple-darwin x86_64-apple-darwin"
+          - os: linux
+            runner: ubuntu-24.04
+            library: libsk_godot.so
+            targets: ""
+          - os: windows
+            runner: windows-2025
+            library: sk_godot.dll
+            targets: ""
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: "Checkout Repository"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: "Set Up Rust"
+        uses: ./.github/actions/setup-rust
+        with:
+          targets: ${{ matrix.targets }}
+      - name: "Build sk-godot"
+        run: sh tools/build_godot_extension.sh --locked
+      - name: "Check Universal Library"
+        if: matrix.os == 'macos'
+        run: lipo scenekit-godot/addons/scenekit/bin/macos/libsk_godot.dylib -verify_arch arm64 x86_64
+      - name: "Upload Library"
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: godot-library-${{ matrix.os }}
+          path: scenekit-godot/addons/scenekit/bin/${{ matrix.os }}/${{ matrix.library }}
+          if-no-files-found: error
+          retention-days: 7
+
+  assemble_godot_addon:
+    name: "Package Godot Addon"
+    needs: [ assemble_godot_library ]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: "Checkout Repository"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: "Restore Filament Tools"
+        id: filament-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/filament-tools
+          key: filament-tools-${{ env.FILAMENT_VERSION }}-${{ hashFiles('.github/workflows/call-assemble-godot-addon.yml') }}
+      - name: "Fetch Filament Tools"
+        if: steps.filament-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/filament-tools"
+          download="$RUNNER_TEMP/filament-download"
+          fetch() {
+            local os=$1 platform=$2 sha=$3 root=$4 exe=$5
+            local archive="$download/filament-v$FILAMENT_VERSION-$platform.tgz"
+            local extracted="$download/$platform"
+            mkdir -p "$extracted" "$tools/$os"
+            curl --fail --silent --show-error --location --retry 3 \
+              "https://github.com/google/filament/releases/download/v$FILAMENT_VERSION/filament-v$FILAMENT_VERSION-$platform.tgz" \
+              --output "$archive"
+            echo "$sha  $archive" | sha256sum --check
+            tar xzf "$archive" -C "$extracted" "${root}bin/matc$exe" "${root}bin/basisu$exe" "${root}LICENSE"
+            mv "$extracted/${root}bin/matc$exe" "$extracted/${root}bin/basisu$exe" "$tools/$os/"
+            mv "$extracted/${root}LICENSE" "$tools/LICENSE-$os"
+            rm -rf "$archive" "$extracted"
+          }
+          fetch macos mac dd4dd2db2a27b188e22aac7feb39e1dd06091c5131a42cc581cf8e6d8755cc1c filament/ ""
+          fetch linux linux ce4ee046c9ed7254448bca2a08fd25afce5481ec48d8c457391d19bfddda3a1f filament/ ""
+          fetch windows windows c0181617a3056501fe9c987d1de99c9f112a5b27db3f8a155821eb613b25010e "" .exe
+          cmp "$tools/LICENSE-macos" "$tools/LICENSE-linux"
+          mv "$tools/LICENSE-linux" "$tools/LICENSE"
+          rm "$tools/LICENSE-macos" "$tools/LICENSE-windows"
+      - name: "Download Libraries"
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: godot-library-*
+          path: ${{ runner.temp }}/libraries
+      - name: "Assemble Addon"
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/stage"
+          addon="$stage/addons/scenekit"
+          mkdir -p "$stage/addons"
+          cp -R scenekit-godot/addons/scenekit "$addon"
+          sh tools/write_godot_uids.sh "$addon"
+          for os in macos linux windows; do
+            mkdir -p "$addon/bin/$os/tools"
+            cp "$RUNNER_TEMP/libraries/godot-library-$os/"* "$addon/bin/$os/"
+            cp "$RUNNER_TEMP/filament-tools/$os/"* "$addon/bin/$os/tools/"
+          done
+          chmod 755 "$addon"/bin/macos/tools/* "$addon"/bin/linux/tools/*
+          mkdir -p "$addon/licenses/filament"
+          cp "$RUNNER_TEMP/filament-tools/LICENSE" "$addon/licenses/filament/LICENSE"
+          (cd "$stage" && zip -r -X "$GITHUB_WORKSPACE/scenekit-godot-addon.zip" addons)
+          unzip -l scenekit-godot-addon.zip
+      - name: "Upload Addon"
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-godot-addon
+          path: scenekit-godot-addon.zip
+          if-no-files-found: error
