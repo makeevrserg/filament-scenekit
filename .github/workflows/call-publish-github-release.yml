@@ -1,0 +1,47 @@
+name: "Publish GitHub Release"
+on:
+  workflow_call:
+    secrets:
+      ACTIONS_TOKEN:
+        description: "Optional personal access token used to create the release. Falls back to the default GITHUB_TOKEN when not provided."
+        required: false
+
+# `contents: write` is required to create a release with the default
+# GITHUB_TOKEN. The caller job must grant the same permission.
+permissions:
+  contents: write
+
+jobs:
+  read_project_properties:
+    name: "Read Project Properties"
+    uses: ./.github/workflows/call-read-project-properties.yml
+  publish_github_release:
+    name: "Publish GitHub Release"
+    needs: [ read_project_properties ]
+    runs-on: ubuntu-latest
+    steps:
+      - name: "Download Built Artifacts"
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: 'release-*'
+          path: ./artifacts
+          merge-multiple: true
+      - name: "Create GitHub Release"
+        id: create_release
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        env:
+          GITHUB_TOKEN: ${{ secrets.ACTIONS_TOKEN || github.token }}
+        with:
+          files: |
+            ./artifacts/*.zip
+          tag_name: ${{ needs.read_project_properties.outputs.project_version }}
+          # Without this the tag is created on the default branch, not the built commit
+          target_commitish: ${{ github.sha }}
+          name: SceneKit ${{ needs.read_project_properties.outputs.project_version }}
+          body: |
+            - Godot addon: `scenekit-godot-addon.zip`, unzip into the root of the Godot project.
+            - Swift: `scenekit-swift.zip` is the Swift package with its generated sources and both XCFrameworks; `SkFFI.xcframework.zip` and `Filament.xcframework.zip` are the XCFrameworks alone.
+            - Kotlin: `ru.astrainteractive.scenekit:scenekit-core:${{ needs.read_project_properties.outputs.project_version }}` and `ru.astrainteractive.scenekit:scenekit-compose:${{ needs.read_project_properties.outputs.project_version }}` on Maven Central.
+          generate_release_notes: true
+          draft: false
+          prerelease: false

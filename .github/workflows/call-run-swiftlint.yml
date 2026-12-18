@@ -1,22 +1,21 @@
-name: SwiftLint
-
+name: "Run SwiftLint"
 on:
-  pull_request:
-    branches: [master]
+  workflow_call:
 
 permissions:
   contents: read
 
 jobs:
-  lint:
-    name: SwiftLint
+  run_swiftlint:
+    name: "Run SwiftLint"
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - name: "Checkout Repository"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install SwiftLint 0.65.1
+      - name: "Install SwiftLint 0.65.1"
         run: |
           archive="$RUNNER_TEMP/swiftlint_linux_amd64.zip"
           curl --fail --silent --show-error --location --retry 3 \
@@ -26,6 +25,6 @@ jobs:
           unzip -q "$archive" swiftlint-static -d "$RUNNER_TEMP/swiftlint-bin"
           mv "$RUNNER_TEMP/swiftlint-bin/swiftlint-static" "$RUNNER_TEMP/swiftlint-bin/swiftlint"
           echo "$RUNNER_TEMP/swiftlint-bin" >> "$GITHUB_PATH"
-      - name: Run SwiftLint
+      - name: "Run SwiftLint"
         working-directory: scenekit-swift
         run: swiftlint lint --reporter github-actions-logging
