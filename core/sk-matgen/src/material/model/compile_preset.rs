@@ -1,5 +1,5 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum CompilePreset {
+pub enum CompilePreset {
     Desktop,
     DesktopMobile,
     Ios,

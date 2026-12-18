@@ -6,7 +6,6 @@ const DEFAULT_BASISU: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../tools/filament/bin/basisu"
 );
-const DEFAULT_COMPRESSION_LEVEL: i32 = 19;
 const MIN_COMPRESSION_LEVEL: i32 = 1;
 const MAX_COMPRESSION_LEVEL: i32 = 22;
 
@@ -46,7 +45,7 @@ pub(crate) fn parse_cli_args(
     let mut profile = BundleProfile::Mobile;
     let mut mobile_materials = None;
     let mut desktop_materials = None;
-    let mut compression_level = DEFAULT_COMPRESSION_LEVEL;
+    let mut compression_level = BundleOptions::DEFAULT_COMPRESSION_LEVEL;
     let mut folders = Vec::new();
     while let Some(argument) = arguments.next() {
         match argument.as_str() {

@@ -2,7 +2,7 @@ use std::error::Error;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
-pub(crate) enum PixelError {
+pub enum PixelError {
     #[error("only PNG and JPEG images are baked")]
     UnsupportedFormat,
     #[error("image too large")]

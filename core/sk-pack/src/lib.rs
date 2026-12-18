@@ -1,8 +1,8 @@
-pub(crate) mod astc {
-    pub(crate) mod model {
-        pub(crate) use astc_error::AstcError;
+pub mod astc {
+    pub mod model {
+        pub use astc_error::AstcError;
         pub(crate) use astc_texture::AstcTexture;
-        pub(crate) use basisu::Basisu;
+        pub use basisu::Basisu;
         pub(crate) use psnr_score::PsnrScore;
         mod astc_error;
         mod astc_texture;
@@ -17,11 +17,11 @@ pub(crate) mod astc {
     }
 }
 
-pub(crate) mod bundle {
-    pub(crate) mod model {
-        pub(crate) use bundle_options::BundleOptions;
-        pub(crate) use bundle_profile::BundleProfile;
-        pub(crate) use bundle_report::BundleReport;
+pub mod bundle {
+    pub mod model {
+        pub use bundle_options::BundleOptions;
+        pub use bundle_profile::BundleProfile;
+        pub use bundle_report::BundleReport;
         pub(crate) use staged_file::StagedFile;
         pub(crate) use stream_group::StreamGroup;
         mod bundle_options;
@@ -31,8 +31,8 @@ pub(crate) mod bundle {
         mod stream_group;
     }
 
-    pub(crate) mod util {
-        pub(crate) use bundle_write::{format_bundle_report, write_scene_bundle};
+    pub mod util {
+        pub use bundle_write::{format_bundle_report, write_scene_bundle};
         mod bundle_write;
     }
 }
@@ -60,9 +60,9 @@ pub(crate) mod ktx2 {
     }
 }
 
-pub(crate) mod mesh {
-    pub(crate) mod model {
-        pub(crate) use mesh_error::MeshError;
+pub mod mesh {
+    pub mod model {
+        pub use mesh_error::MeshError;
         pub(crate) use section::Section;
         pub(crate) use slice_reader::SliceReader;
         mod mesh_error;
@@ -77,17 +77,19 @@ pub(crate) mod mesh {
     }
 }
 
-pub(crate) mod pack {
-    pub(crate) mod model {
+pub mod pack {
+    pub mod model {
+        pub(crate) use bake_tools::BakeTools;
         pub(crate) use color_space::ColorSpace;
-        pub(crate) use pack_error::PackError;
+        pub use pack_error::PackError;
         pub(crate) use texture_report::TextureReport;
+        mod bake_tools;
         mod color_space;
         mod pack_error;
         mod texture_report;
     }
 
-    pub(crate) mod util {
+    pub mod util {
         pub(crate) use pack_bake::{bake_meshes, bake_textures};
         pub(crate) use pack_curl::{bake_curl_paths, enable_all_motion};
         pub(crate) use pack_fs::{
@@ -97,7 +99,7 @@ pub(crate) mod pack {
         };
         pub(crate) use pack_params::{collect_used_images, pack_material_params};
         pub(crate) use pack_report::format_texture_report;
-        pub(crate) use pack_scene::pack_scene;
+        pub use pack_scene::pack_scene;
         mod pack_bake;
         mod pack_curl;
         mod pack_fs;
@@ -107,9 +109,9 @@ pub(crate) mod pack {
     }
 }
 
-pub(crate) mod pixel {
-    pub(crate) mod model {
-        pub(crate) use pixel_error::PixelError;
+pub mod pixel {
+    pub mod model {
+        pub use pixel_error::PixelError;
         pub(crate) use rgba8::Rgba8;
         mod pixel_error;
         mod rgba8;
@@ -122,9 +124,9 @@ pub(crate) mod pixel {
     }
 }
 
-pub(crate) mod verify {
-    pub(crate) mod model {
-        pub(crate) use verify_error::VerifyError;
+pub mod verify {
+    pub mod model {
+        pub use verify_error::VerifyError;
         mod verify_error;
     }
 

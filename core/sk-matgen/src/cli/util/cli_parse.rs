@@ -1,4 +1,5 @@
-use crate::cli::model::{CliArgs, CliError, CompilePreset};
+use crate::cli::model::{CliArgs, CliError};
+use crate::material::model::CompilePreset;
 use std::path::PathBuf;
 
 const DEFAULT_MATC: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/filament/bin/matc");

@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct BundleReport {
+pub struct BundleReport {
     pub(crate) output: PathBuf,
     pub(crate) entry_count: usize,
     pub(crate) stream_count: usize,

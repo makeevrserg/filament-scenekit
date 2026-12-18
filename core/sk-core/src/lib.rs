@@ -576,6 +576,25 @@ pub mod procedural {
     }
 }
 
+pub mod process {
+    pub mod api {
+        pub use tool_runner::ToolRunner;
+        mod tool_runner;
+    }
+
+    pub mod model {
+        pub use tool_output::ToolOutput;
+        pub use tool_run_error::ToolRunError;
+        mod tool_output;
+        mod tool_run_error;
+    }
+
+    pub mod system {
+        pub use system_tool_runner::SystemToolRunner;
+        mod system_tool_runner;
+    }
+}
+
 pub mod scene {
     pub mod model {
         pub(crate) use animated_object::{AnimatedObject, ObjectKind};

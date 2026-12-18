@@ -2,12 +2,8 @@ pub mod cli {
     pub(crate) mod model {
         pub(crate) use cli_args::CliArgs;
         pub(crate) use cli_error::CliError;
-        pub(crate) use cli_report::CliReport;
-        pub(crate) use compile_preset::CompilePreset;
         mod cli_args;
         mod cli_error;
-        mod cli_report;
-        mod compile_preset;
     }
 
     pub mod util {
@@ -15,7 +11,6 @@ pub mod cli {
         pub use cli_run::run_cli;
         mod cli_parse;
         mod cli_run;
-        mod compile_preset_ext;
     }
 }
 
@@ -105,6 +100,10 @@ pub(crate) mod image {
 
 pub mod material {
     pub mod model {
+        pub use compile_error::CompileError;
+        pub use compile_preset::CompilePreset;
+        pub use compile_report::CompileReport;
+        pub use compile_request::{CompileRequest, MatcCompiler};
         pub use kind::Kind;
         pub use material::Material;
         pub use material_error::MaterialError;
@@ -113,6 +112,10 @@ pub mod material {
         pub use output::Output;
         pub use shader::Shader;
         pub use variant::Variant;
+        mod compile_error;
+        mod compile_preset;
+        mod compile_report;
+        mod compile_request;
         mod kind;
         mod material;
         mod material_error;
@@ -124,9 +127,12 @@ pub mod material {
     }
 
     pub mod util {
+        pub use material_compile::{compile_materials, format_compile_report};
         pub use material_generate::{generate_full, generate_shaders};
         pub(crate) use params_build::build_params_json;
+        mod compile_preset_ext;
         mod kind_ext;
+        mod material_compile;
         mod material_generate;
         mod params_build;
     }

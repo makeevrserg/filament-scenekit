@@ -1,7 +1,7 @@
-use crate::cli::model::CompilePreset;
+use crate::material::model::CompilePreset;
 
 impl CompilePreset {
-    pub(crate) fn as_flags(self) -> &'static [&'static str] {
+    pub fn as_flags(self) -> &'static [&'static str] {
         match self {
             CompilePreset::Desktop => &["-p", "all", "-a", "metal"],
             CompilePreset::DesktopMobile => {

@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const ASSETS_DIR: &str = "assets";
 const IBL_DIR: &str = "ibl";
@@ -300,9 +301,10 @@ fn write_bundle_atomic(output: &Path, bytes: &[u8]) -> Result<(), PackError> {
     std::fs::rename(&temp, output).map_err(|error| build_io_error(output, error))
 }
 
-pub(crate) fn write_scene_bundle(
+pub fn write_scene_bundle(
     folder: &Path,
     options: &BundleOptions,
+    cancel: &AtomicBool,
 ) -> Result<BundleReport, PackError> {
     let groups = collect_stream_groups(folder, options)?;
     if groups.is_empty() {
@@ -315,6 +317,9 @@ pub(crate) fn write_scene_bundle(
     let mut seen_paths = BTreeSet::new();
     let mut raw_bytes = 0usize;
     for group in &groups {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(PackError::Cancelled);
+        }
         let added = append_stream_group(
             group,
             options.compression_level,
@@ -342,7 +347,7 @@ pub(crate) fn write_scene_bundle(
     })
 }
 
-pub(crate) fn format_bundle_report(report: &BundleReport) -> String {
+pub fn format_bundle_report(report: &BundleReport) -> String {
     let ratio = if report.raw_bytes > 0 {
         (report.bundle_bytes as f64 / report.raw_bytes as f64) * 100.0
     } else {

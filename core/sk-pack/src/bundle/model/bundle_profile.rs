@@ -1,5 +1,5 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum BundleProfile {
+pub enum BundleProfile {
     Mobile,
     Desktop,
     Universal,
