@@ -1,0 +1,13 @@
+name: "setup-linux-native"
+description: "Installs the libc++ and OpenGL development packages the Filament JNI library is built with"
+runs:
+  using: "composite"
+  steps:
+    - name: "Install libc++ and OpenGL"
+      shell: bash
+      run: |
+        set -euo pipefail
+        # libc++ has to match the default clang of the runner
+        version=$(clang -dumpversion | cut -d. -f1)
+        sudo apt-get update
+        sudo apt-get install -y "libc++-$version-dev" "libc++abi-$version-dev" libgl-dev

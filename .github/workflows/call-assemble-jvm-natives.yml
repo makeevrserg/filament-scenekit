@@ -37,6 +37,9 @@ jobs:
         uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
       - name: "Set Up Rust"
         uses: ./.github/actions/setup-rust
+      - name: "Set Up Linux Native Libraries"
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/setup-linux-native
       - name: "Make gradlew Executable"
         run: chmod +x gradlew
       - name: "Run cmakeBuild"
