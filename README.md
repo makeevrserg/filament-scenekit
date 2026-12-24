@@ -235,6 +235,16 @@ The background clouds drift on their own. The host app moves the camera, the she
 
 `cam_x` and `cam_y` drive the `CameraRig` node, the parent of the camera: a `property` graph node that targets the camera itself cannot move or turn it.
 
+`sample/godot/source` holds the files the textures and the sheep are made from (Blender 5.3, Material Maker). Its `.gdignore` keeps Godot from importing them:
+
+| Folder | Contents |
+|---|---|
+| `materials` | Material Maker graphs, and the four exported maps that the landscape scenes load |
+| `landscape` | `meadow.blend`, `hills.blend` and `clouds.blend` with its `.vdb` volumes, one Blender scene per texture layer, and the scripts that build the same scenes from code and render the layers; a script does not update its `.blend`. The scripts render with Metal, so they need macOS. `hills.py` also draws `sky.png`. `compose.py <renders> <output>` crops and grades the rendered layers into `images/woolgathering` |
+| `sheep` | `parts.blend` (separate parts), `sheep.blend` (unwrapped and textured), `sheep_fur.blend` (with the fleece shells), the exported `sheep.glb`, the baked normal map, and the stage scripts with their settings in `sheep.json` |
+
+The sheep stages run in the order `parts.py`, `bake.py`, `fur_tex.py`, `fur.py`. `bake.py` needs the wool and skin maps and `fur_tex.py` the fuzz map: export them from their graphs. `fur_tex.py` and `fur.py` read and write textures in the folder that `bake.py` baked into. `parts.py` needs the generated 3D scan the sheep was cut from, which is not in the repository; start from `parts.blend` instead.
+
 ### Export
 
 ```sh
