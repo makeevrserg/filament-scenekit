@@ -34,7 +34,7 @@ Use the `scenekit-verify-look` skill (checksums, `sk-pack` verify, frame capture
 
 ## Outside the repo
 
-- The Godot addon is in this repo (`scenekit-godot/addons/scenekit`); Godot projects symlink it. The sample Godot project with the scenes is not under git and its location differs per machine: if you need it and do not know where it is, ask. A running editor uses the addon through the symlink, so edits in `scenekit-godot/` reach it live.
+- The Godot addon is in this repo (`scenekit-godot/addons/scenekit`); Godot projects symlink it. `sample/godot` is a sample project with one scene; the project with the other scenes is not under git and its location differs per machine: if you need it and do not know where it is, ask. A running editor uses the addon through the symlink, so edits in `scenekit-godot/` reach it live.
 
 ## Notes
 

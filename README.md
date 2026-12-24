@@ -75,6 +75,7 @@ Tracked in git:
 | `scenekit-kotlin/ffi` | Gradle unit `:scenekit-ffi`: the OxiKT Gradle plugin builds `sk-ffi` (JVM host, Android arm64-v8a, and on macOS iosArm64, iosSimulatorArm64, macosArm64) and generates the Kotlin Multiplatform bindings; Wire generates classes from `core/proto`. |
 | `scenekit-kotlin/core` | Gradle unit `:scenekit-core`: runtime, scene, Filament renderer, render settings, frame statistics. No Compose. |
 | `scenekit-kotlin/compose` | Gradle unit `:scenekit-compose`: `SceneKitSceneView` and `SceneCapture.toImageBitmap()`. |
+| `sample/godot` | Sample Godot project: the woolgathering meadow with sheep. It links the addon from `scenekit-godot/` (section 4, Sample project). |
 | `scenekit-tride-converter/` | Standalone Rust CLI that converts Tride manifests (`tride_*` material nodes and `trideRuntimeVersion`) into SceneKit manifests for the iOS comparison benchmark. |
 | `tools/build_godot_extension.sh` | Builds `sk-godot` for the host into `scenekit-godot/addons/scenekit/bin/<os>/` (section 4). |
 | `tools/build_scene.sh` | Legacy path: builds a scene folder from a reference SceneKit manifest under `.ignore/reference/` with sk-matgen. It does not run sk-pack. Not used for Godot exports. |
@@ -92,7 +93,7 @@ Not tracked (see `.gitignore`):
 
 Outside this repository:
 
-- **The sample Godot project** with the scenes (`sample-animation-busy`) is not a git repository and its location differs per machine. It links the addon from `scenekit-godot/` (section 4). (`.ignore/addon/` is an old, unrelated Python addon.)
+- **The Godot project with the other scenes** (`sample-animation-busy`) is not a git repository and its location differs per machine. It links the addon from `scenekit-godot/` (section 4). (`.ignore/addon/` is an old, unrelated Python addon.)
 - **Filament for Kotlin** comes from Maven: `ws.tride.filament:filament-android` and `filament-utils-android` 1.81.0 on Android, and the Filament Java classes inside `ws.tride:tridekit-multiplatform` 0.23.0 on desktop. This is a fork of Filament with extra API (`Engine.Builder.pipelineCacheFile`, `Engine.getPipelineCacheFileStats`, `Engine.destroySwapChainKeepingWindow`). Do not assume upstream Filament has these calls.
 
 ## 3. Prerequisites and builds
@@ -218,6 +219,31 @@ A scene is a `.tscn` with one `SKScene` node (`extends Node3D`). Its inspector h
 - **Always pass an explicit output path to the headless export.** Without one the exporter writes `<checkout>/build/scenes/<id_safe(scene name)>` (for example `busy_6_1` with underscores), the checkout coming from `SCENEKIT_ROOT` or the `addons/scenekit` symlink (`SKExporter.repo_root()`). Consumers read `godot_<scene>`, so you get a stray folder and a stale scene. Without a checkout, the command-line export (`SKExportCli`) exits 2 and asks for the output path.
 - Edit scenes through the editor where you can. Text edits of `.tscn` are possible but must be reloaded in the editor.
 - **A project without `.godot/` does not load the extension in a `--main-loop` run.** Godot loads extensions from `.godot/extension_list.cfg`, which only an editor or import run writes. Run `Godot --headless --import --path <project>` once first (or open the project in the editor). On Godot 4.5 to 4.7.2 the first `--headless --import` (or `--headless --editor --quit`) of such a project can exit 134 with signal 11 during shutdown (Godot bug [#111048](https://github.com/godotengine/godot/issues/111048); fix pending in [#123658](https://github.com/godotengine/godot/pull/123658)). By then it has written the import and `extension_list.cfg`, and the next runs exit 0. The windowed editor did not crash in our runs.
+
+### Sample project
+
+`sample/godot` is a Godot project with one scene, `scenes/woolgathering_1_0.tscn`: a meadow with sheep and drifting clouds, modelled after https://woolgathering.charlsyang.com/. Its `addons/scenekit` is a relative symlink to `scenekit-godot/addons/scenekit`, so build the library first (Install, From a checkout, step 2) and then open the project. On Windows clone with `git clone -c core.symlinks=true`; creating symlinks needs Developer Mode or administrator rights.
+
+The background clouds drift on their own. The host app moves the camera, the sheep and the small clouds they turn into through number bindings:
+
+| Bindings | What they do |
+|---|---|
+| `cam_x`, `cam_y` | Camera offset in metres, smoothed by a spring in the scene; the camera also turns by 1/24 rad per metre |
+| `sheep_<0-11>_x`, `_y`, `_z`, `_yaw`, `_size`, `_fat` | One sheep; `size` 0 hides it |
+| `cloud_<0-4>_x`, `_y`, `_z`, `_w`, `_h` | A cloud that a sheep turns into; `w` and `h` 0 hide it |
+| `pop_<0-1>_x`, `_y`, `_z`, `_t`, `_size` | The puff between the two; `t` runs from 0 to 1 |
+
+`cam_x` and `cam_y` drive the `CameraRig` node, the parent of the camera: a `property` graph node that targets the camera itself cannot move or turn it.
+
+`sample/godot/source` holds the files the textures and the sheep are made from (Blender 5.3, Material Maker). Its `.gdignore` keeps Godot from importing them:
+
+| Folder | Contents |
+|---|---|
+| `materials` | Material Maker graphs, and the four exported maps that the landscape scenes load |
+| `landscape` | `meadow.blend`, `hills.blend` and `clouds.blend` with its `.vdb` volumes, one Blender scene per texture layer, and the scripts that build the same scenes from code and render the layers; a script does not update its `.blend`. The scripts render with Metal, so they need macOS. `hills.py` also draws `sky.png`. `compose.py <renders> <output>` crops and grades the rendered layers into `images/woolgathering` |
+| `sheep` | `parts.blend` (separate parts), `sheep.blend` (unwrapped and textured), `sheep_fur.blend` (with the fleece shells), the exported `sheep.glb`, the baked normal map, and the stage scripts with their settings in `sheep.json` |
+
+The sheep stages run in the order `parts.py`, `bake.py`, `fur_tex.py`, `fur.py`. `bake.py` needs the wool and skin maps and `fur_tex.py` the fuzz map: export them from their graphs. `fur_tex.py` and `fur.py` read and write textures in the folder that `bake.py` baked into. `parts.py` needs the generated 3D scan the sheep was cut from, which is not in the repository; start from `parts.blend` instead.
 
 ### Export
 
