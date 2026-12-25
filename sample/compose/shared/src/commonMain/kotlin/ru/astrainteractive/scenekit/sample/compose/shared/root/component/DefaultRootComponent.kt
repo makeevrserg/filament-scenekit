@@ -12,6 +12,7 @@ import com.arkivanov.decompose.router.stack.pop
 import com.arkivanov.decompose.router.stack.pushNew
 import com.arkivanov.decompose.value.Value
 import ru.astrainteractive.scenekit.sample.compose.shared.catalog.component.CatalogComponent
+import ru.astrainteractive.scenekit.sample.compose.shared.catalog.feature.CatalogFeature
 import ru.astrainteractive.scenekit.sample.compose.shared.root.composable.RootScreenComposable
 import ru.astrainteractive.scenekit.sample.compose.shared.root.model.RootChild
 import ru.astrainteractive.scenekit.sample.compose.shared.root.model.RootConfiguration
@@ -22,6 +23,7 @@ import ru.astrainteractive.scenekit.sample.compose.shared.viewer.component.Viewe
 
 internal class DefaultRootComponent(
     componentContext: ComponentContext,
+    private val catalogFeatureFactory: CatalogFeature.Factory,
     private val sceneFeatureFactory: SceneFeature.Factory,
     private val controlsRepository: SceneControlsRepository
 ) : RootComponent, ComponentContext by componentContext {
@@ -50,6 +52,7 @@ internal class DefaultRootComponent(
             RootConfiguration.Catalog -> RootChild.Catalog(
                 catalogComponent = CatalogComponent(
                     componentContext = childContext,
+                    catalogFeatureFactory = catalogFeatureFactory,
                     onSceneSelectedCallback = ::openViewer
                 )
             )

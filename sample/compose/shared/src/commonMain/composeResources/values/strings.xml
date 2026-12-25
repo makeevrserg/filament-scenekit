@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="catalog_import_error">Could not open the file. Pick a .sks file</string>
     <string name="catalog_title">SceneKit Sample</string>
     <string name="controls_anti_aliasing_title">Anti-aliasing</string>
     <string name="controls_bloom_levels_title">Bloom levels</string>
@@ -50,6 +51,8 @@
     <string name="controls_title">Scene controls</string>
     <string name="controls_upscaling_title">Upscaling quality</string>
     <string name="controls_vignette_title">Vignette</string>
+    <string name="scene_custom_desc">Pick a .sks file from this device</string>
+    <string name="scene_custom_title">Your own scene</string>
     <string name="scene_woolgathering_desc">Sheep drifting across a quiet meadow</string>
     <string name="scene_woolgathering_title">Woolgathering</string>
     <string name="viewer_back_action">Back</string>

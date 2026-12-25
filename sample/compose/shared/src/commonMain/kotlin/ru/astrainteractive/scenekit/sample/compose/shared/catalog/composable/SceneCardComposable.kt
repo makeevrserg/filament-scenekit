@@ -18,12 +18,14 @@ import ru.astrainteractive.scenekit.sample.compose.shared.util.toTitleResource
 @Composable
 internal fun SceneCardComposable(
     scene: SampleScene,
+    isEnabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Card(
         onClick = onClick,
-        modifier = modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth(),
+        enabled = isEnabled
     ) {
         Column(
             modifier = Modifier.padding(16.dp),

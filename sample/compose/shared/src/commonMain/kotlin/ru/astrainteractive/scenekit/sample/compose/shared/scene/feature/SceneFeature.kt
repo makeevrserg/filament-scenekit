@@ -13,24 +13,21 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import okio.FileSystem
-import okio.Path.Companion.toPath
 import ru.astrainteractive.scenekit.core.filament.SceneKitRuntime
 import ru.astrainteractive.scenekit.core.filament.SceneKitScene
-import ru.astrainteractive.scenekit.core.folder.okio.SceneFolder
 import ru.astrainteractive.scenekit.core.log.api.SceneLogger
 import ru.astrainteractive.scenekit.sample.compose.shared.meadow.memory.MeadowMemory
 import ru.astrainteractive.scenekit.sample.compose.shared.scene.api.SceneControlsRepository
+import ru.astrainteractive.scenekit.sample.compose.shared.scene.api.SceneFolderRepository
 import ru.astrainteractive.scenekit.sample.compose.shared.scene.model.SampleScene
 import ru.astrainteractive.scenekit.sample.compose.shared.scene.model.SceneControls
 import ru.astrainteractive.scenekit.sample.compose.shared.scene.model.SceneState
-import ru.astrainteractive.scenekit.sample.compose.shared.scene.util.resolveBundlePath
 import kotlin.coroutines.cancellation.CancellationException
 
 internal class SceneFeature(
     sampleScene: SampleScene,
     runtime: SceneKitRuntime,
-    fileSystem: FileSystem,
+    sceneFolderRepository: SceneFolderRepository,
     controlsRepository: SceneControlsRepository,
     private val logger: SceneLogger
 ) : InstanceKeeper.Instance {
@@ -89,8 +86,7 @@ internal class SceneFeature(
     init {
         mainCoroutineScope.launch {
             val scene = runCatching {
-                val bundlePath = sampleScene.resolveBundlePath().toPath()
-                runtime.openScene(SceneFolder(fileSystem, bundlePath))
+                runtime.openScene(sceneFolderRepository.resolveFolder(sampleScene))
             }
                 .onFailure { t -> if (t is CancellationException) throw t }
                 .onFailure(::reportFailure)

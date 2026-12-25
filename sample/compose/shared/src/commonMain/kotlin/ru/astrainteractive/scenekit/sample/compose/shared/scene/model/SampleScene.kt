@@ -4,5 +4,6 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 internal enum class SampleScene {
-    WOOLGATHERING
+    WOOLGATHERING,
+    CUSTOM
 }

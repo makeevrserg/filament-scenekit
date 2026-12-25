@@ -14,6 +14,8 @@ commons-compress = "1.27.1"
 klibs-gradleplugin = "2.12.0"
 filament = "1.81.0" # the Filament build TrideKit resolves on Android
 decompose = "3.5.0" # https://github.com/arkivanov/Decompose/releases
+essenty = "2.5.0" # the version Decompose 3.5.0 requires
+filekit = "0.16.0" # https://github.com/vinceglb/FileKit/releases
 androidx-activity-compose = "1.13.0" # https://developer.android.com/jetpack/androidx/releases/activity
 compose-material3 = "1.12.0-alpha03" # the material3 of Compose Multiplatform 1.12.1, see its CHANGELOG
 
@@ -40,6 +42,9 @@ compose-material3 = { module = "org.jetbrains.compose.material3:material3", vers
 compose-components-resources = { module = "org.jetbrains.compose.components:components-resources", version.ref = "compose-multiplatform" }
 decompose-core = { module = "com.arkivanov.decompose:decompose", version.ref = "decompose" }
 decompose-compose = { module = "com.arkivanov.decompose:extensions-compose", version.ref = "decompose" }
+essenty-lifecycle-coroutines = { module = "com.arkivanov.essenty:lifecycle-coroutines", version.ref = "essenty" }
+filekit-core = { module = "io.github.vinceglb:filekit-core", version.ref = "filekit" }
+filekit-dialogs-compose = { module = "io.github.vinceglb:filekit-dialogs-compose", version.ref = "filekit" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidx-activity-compose" }
 kotlin-coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "kotlin-coroutines" }
 

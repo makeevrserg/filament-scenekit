@@ -26,7 +26,10 @@ internal fun SceneStageComposable(
     modifier: Modifier = Modifier
 ) {
     BoxWithConstraints(modifier = modifier) {
-        val frameHeight = maxOf(maxHeight, maxWidth / FRAME_ASPECT_RATIO)
+        val frameHeight = when (sampleScene) {
+            SampleScene.WOOLGATHERING -> maxOf(maxHeight, maxWidth / FRAME_ASPECT_RATIO)
+            SampleScene.CUSTOM -> maxHeight
+        }
         SceneKitSceneComposable(
             scene = state.scene,
             modifier = Modifier.fillMaxSize(),
@@ -52,6 +55,7 @@ internal fun SceneStageComposable(
                         frameHeight = frameHeight
                     )
                 }
+                SampleScene.CUSTOM -> Unit
             }
         }
     }
