@@ -26,15 +26,14 @@ internal class SensorMeadowPoseSource(private val view: View) : MeadowPoseSource
 
             override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) = Unit
         }
-        SENSOR_TYPES
-            .mapNotNull { type -> sensorManager.getDefaultSensor(type) }
-            .firstOrNull { sensor ->
-                sensorManager.registerListener(
-                    listener,
-                    sensor,
-                    SAMPLING_PERIOD_MICROS
-                )
-            }
+        val sensor = SENSOR_TYPES.firstNotNullOfOrNull { type -> sensorManager.getDefaultSensor(type) }
+        if (sensor != null) {
+            sensorManager.registerListener(
+                listener,
+                sensor,
+                SAMPLING_PERIOD_MICROS
+            )
+        }
         awaitClose { sensorManager.unregisterListener(listener) }
     }.conflate()
 
