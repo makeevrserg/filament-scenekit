@@ -30,7 +30,7 @@ Use the `scenekit-verify-look` skill (checksums, `sk-pack` verify, frame capture
 - `sk-matgen` and `sk-pack` default to `tools/filament/bin/` of the checkout they were built from; pass `--matc` / `--basisu` when the tools live elsewhere. The addon exporter finds the checkout through `SCENEKIT_ROOT` or the `addons/scenekit` symlink.
 - Exporting, Android/iOS materials and app packaging: use the `scenekit-export` skill. Exported `.filamat` are Metal only.
 - Consumers read mavenLocal: republish after every Kotlin or Rust change, or the fix "does not work".
-- Kotlin uses a Filament fork with extra API (`pipelineCacheFile`, `destroySwapChainKeepingWindow`); do not assume upstream has it.
+- Kotlin uses a Filament fork with extra API (`busy-app/filament`: `blobCache`, `destroySwapChainKeepingWindow`); do not assume upstream has it.
 
 ## Outside the repo
 

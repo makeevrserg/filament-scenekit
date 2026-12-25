@@ -40,5 +40,5 @@ Chain: `.trd (zip) → unzip → scenekit-tride-converter → sk-matgen → sk-p
 ## Rules
 
 - `.trd` is the Tride source of truth: never edit it, work in `build/scenes/`.
-- Use a `matc` from the Filament line of the runtime (1.81).
+- Use a `matc` from the Filament release of the runtime (`busy-app/filament` 1.83.0-fork2.3).
 - This is not a look proof. For "is the picture the same as Tride" use `scenekit-compare-tride` (`look`).
