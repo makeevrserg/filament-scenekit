@@ -37,7 +37,7 @@ fun main() {
             state = windowState,
             title = "SceneKit Sample",
             onKeyEvent = { event ->
-                (event.key == Key.Escape && event.type == KeyEventType.KeyUp) && backDispatcher.back()
+                (event.key == Key.Escape && event.type == KeyEventType.KeyDown) && backDispatcher.back()
             }
         ) {
             rootComponent.Render(Modifier.fillMaxSize())
