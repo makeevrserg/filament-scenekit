@@ -22,11 +22,4 @@ internal class CatalogComponent(
     fun interface OnSceneSelectedCallback {
         operator fun invoke(scene: SampleScene)
     }
-
-    fun interface Factory {
-        operator fun invoke(
-            componentContext: ComponentContext,
-            onSceneSelectedCallback: OnSceneSelectedCallback
-        ): CatalogComponent
-    }
 }

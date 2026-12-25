@@ -33,12 +33,4 @@ internal class SceneControlsComponent(
     fun interface OnDismissedCallback {
         operator fun invoke()
     }
-
-    fun interface Factory {
-        operator fun invoke(
-            componentContext: ComponentContext,
-            scene: SampleScene,
-            onDismissedCallback: OnDismissedCallback
-        ): SceneControlsComponent
-    }
 }

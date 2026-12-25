@@ -15,13 +15,15 @@ import ru.astrainteractive.scenekit.sample.compose.shared.catalog.component.Cata
 import ru.astrainteractive.scenekit.sample.compose.shared.root.composable.RootScreenComposable
 import ru.astrainteractive.scenekit.sample.compose.shared.root.model.RootChild
 import ru.astrainteractive.scenekit.sample.compose.shared.root.model.RootConfiguration
+import ru.astrainteractive.scenekit.sample.compose.shared.scene.api.SceneControlsRepository
+import ru.astrainteractive.scenekit.sample.compose.shared.scene.feature.SceneFeature
 import ru.astrainteractive.scenekit.sample.compose.shared.scene.model.SampleScene
 import ru.astrainteractive.scenekit.sample.compose.shared.viewer.component.ViewerComponent
 
 internal class DefaultRootComponent(
     componentContext: ComponentContext,
-    private val catalogComponentFactory: CatalogComponent.Factory,
-    private val viewerComponentFactory: ViewerComponent.Factory
+    private val sceneFeatureFactory: SceneFeature.Factory,
+    private val controlsRepository: SceneControlsRepository
 ) : RootComponent, ComponentContext by componentContext {
     private val navigation = StackNavigation<RootConfiguration>()
     private val childStack: Value<ChildStack<RootConfiguration, RootChild>> = childStack(
@@ -46,15 +48,17 @@ internal class DefaultRootComponent(
     ): RootChild {
         return when (configuration) {
             RootConfiguration.Catalog -> RootChild.Catalog(
-                catalogComponent = catalogComponentFactory.invoke(
+                catalogComponent = CatalogComponent(
                     componentContext = childContext,
                     onSceneSelectedCallback = ::openViewer
                 )
             )
             is RootConfiguration.Viewer -> RootChild.Viewer(
-                viewerComponent = viewerComponentFactory.invoke(
+                viewerComponent = ViewerComponent(
                     componentContext = childContext,
                     sampleScene = configuration.scene,
+                    sceneFeatureFactory = sceneFeatureFactory,
+                    controlsRepository = controlsRepository,
                     onBackCallback = ::closeViewer
                 )
             )
