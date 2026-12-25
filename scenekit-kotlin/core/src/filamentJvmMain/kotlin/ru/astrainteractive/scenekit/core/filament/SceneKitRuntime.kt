@@ -99,7 +99,7 @@ public class SceneKitRuntime internal constructor(
                 val nativesMillis = nativesLoaded.minus(started).formatMillis()
                 val engineMillis = built.minus(nativesLoaded).formatMillis()
                 val message = "natives=${nativesMillis}ms engine=${engineMillis}ms " +
-                    "backend=${config.backend} ${formatPipelineCacheStats()}"
+                    "backend=${config.backend} ${engine.formatPipelineCacheStats()}"
                 logger.info(LOG_TAG, message)
             } catch (t: Throwable) {
                 engineState.compareAndSet(EngineState.Loading, EngineState.Failed(t))

@@ -3,6 +3,7 @@ package ru.astrainteractive.scenekit.core.filament
 import android.graphics.SurfaceTexture
 import com.google.android.filament.Engine
 import com.google.android.filament.Fence
+import com.google.android.filament.NativeWindowReference
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds
@@ -14,7 +15,7 @@ internal class RetiringOutputQueue(
     private val retiring = ArrayList<RetiringOutput>()
     private var isPollingRetired = false
 
-    fun retire(window: Long, previous: SceneOutput.Texture) {
+    fun retire(window: NativeWindowReference?, previous: SceneOutput.Texture) {
         val fence = engine.createFence()
         engine.flush()
         retiring += RetiringOutput(

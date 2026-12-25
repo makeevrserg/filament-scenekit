@@ -66,7 +66,7 @@ internal fun fetchFilamentRelease(
     return fetchCachedArchive(
         cacheDir = cacheDir,
         name = "filament-v$version-$asset.tgz",
-        url = "https://github.com/google/filament/releases/download/v$version/filament-v$version-$asset.tgz",
+        url = "https://github.com/busy-app/filament/releases/download/v$version/filament-v$version-$asset.tgz",
         logger = logger,
     )
 }
@@ -79,7 +79,7 @@ internal fun fetchFilamentSource(
     return fetchCachedArchive(
         cacheDir = cacheDir,
         name = "filament-src-v$version.tar.gz",
-        url = "https://github.com/google/filament/archive/refs/tags/v$version.tar.gz",
+        url = "https://github.com/busy-app/filament/archive/refs/tags/v$version.tar.gz",
         logger = logger,
     )
 }

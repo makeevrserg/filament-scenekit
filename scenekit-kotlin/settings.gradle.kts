@@ -11,6 +11,11 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        maven("https://reposilite.astrainteractive.ru/releases") {
+            content {
+                includeGroup("ru.astrainteractive.filament")
+            }
+        }
     }
 }
 

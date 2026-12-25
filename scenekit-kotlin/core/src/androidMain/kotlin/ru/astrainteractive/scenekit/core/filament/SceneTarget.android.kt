@@ -1,7 +1,6 @@
 package ru.astrainteractive.scenekit.core.filament
 
 import android.graphics.SurfaceTexture
-import com.google.android.filament.Engine
 import com.google.android.filament.SwapChain
 import com.google.android.filament.Viewport
 import kotlinx.coroutines.Job
@@ -59,7 +58,7 @@ internal actual class SceneTarget actual constructor(
         when (val output = previous.output) {
             is SceneOutput.Holder -> {
                 engine.flushAndWait()
-                Engine.releaseNativeWindow(window)
+                window?.close()
                 output.release()
             }
             is SceneOutput.Texture -> retiringQueue.retire(window, output)

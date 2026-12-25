@@ -34,7 +34,7 @@ public class SceneKitModule(
     private val loadDispatcher = Dispatchers.IO.limitedParallelism(LOAD_PARALLELISM)
     private val imageDecoder = PlatformImageDecoder()
     private val settingsApplierFactory = RenderSettingsApplier.Factory(::RenderSettingsApplier)
-    private val engineFactory = SceneEngine.Factory { SceneEngine(resolvedConfig) }
+    private val engineFactory = SceneEngine.Factory { SceneEngine(resolvedConfig, resolvedLogger) }
     private val capturerFactory = SceneCapturer.Factory { stage ->
         SceneCapturer(
             stage = stage,

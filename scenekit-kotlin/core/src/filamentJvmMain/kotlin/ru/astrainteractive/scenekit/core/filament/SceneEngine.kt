@@ -6,14 +6,19 @@ import com.google.android.filament.Texture
 import com.google.android.filament.utils.KTX1Loader
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
+import ru.astrainteractive.scenekit.core.log.api.SceneLogger
 import ru.astrainteractive.scenekit.core.model.SceneRuntimeConfig
 import ru.astrainteractive.scenekit.core.util.toDirectByteBuffer
 import ru.astrainteractive.scenekit.core.util.toFilamentBackend
 import java.nio.ByteBuffer
 
-internal class SceneEngine(config: SceneRuntimeConfig) : AutoCloseable {
+internal class SceneEngine(
+    config: SceneRuntimeConfig,
+    logger: SceneLogger,
+) : AutoCloseable {
     private val materials = HashMap<String, Material>()
     private val cubemaps = HashMap<ByteString, Texture>()
+    private val pipelineCacheFile = buildPipelineCacheFile(config.backend, logger)
 
     val engine: Engine = Engine.Builder()
         .backend(config.backend.toFilamentBackend())
@@ -25,7 +30,8 @@ internal class SceneEngine(config: SceneRuntimeConfig) : AutoCloseable {
         )
         .feature("engine.color_grading.use_1d_lut", true)
         .feature("backend.enable_priority_override_mitigation", false)
-        .applyPlatformBackend(config.backend)
+        .feature("backend.vulkan.enable_pipeline_cache_persistence", pipelineCacheFile != null)
+        .blobCache(pipelineCacheFile)
         .build()
 
     val isAstcSupported: Boolean by lazy {
@@ -56,6 +62,8 @@ internal class SceneEngine(config: SceneRuntimeConfig) : AutoCloseable {
             KTX1Loader.createTexture(engine, buffer.duplicate())
         }
     }
+
+    fun formatPipelineCacheStats(): String = pipelineCacheFile?.formatStats() ?: "pipelineCache=-"
 
     override fun close() {
         materials.values.forEach(engine::destroyMaterial)
