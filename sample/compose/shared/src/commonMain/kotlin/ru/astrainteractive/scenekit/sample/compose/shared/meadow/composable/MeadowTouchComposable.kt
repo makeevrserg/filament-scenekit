@@ -16,6 +16,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.unit.Dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -84,30 +87,38 @@ private suspend fun PointerInputScope.detectMeadowTouches(
 
 @Composable
 private fun MeadowClockEffectComposable(scene: SceneKitScene, memory: MeadowMemory) {
+    val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(
         scene,
-        memory
+        memory,
+        lifecycleOwner
     ) {
         val isRunningFlow = combine(
             scene.isPlaying,
             scene.isVisible
         ) { isPlaying, isVisible -> isPlaying && isVisible }
-        isRunningFlow
-            .distinctUntilChanged()
-            .collectLatest { isRunning -> if (isRunning) memory.clock.trackPlaying() }
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            isRunningFlow
+                .distinctUntilChanged()
+                .collectLatest { isRunning -> if (isRunning) memory.clock.trackPlaying() }
+        }
     }
 }
 
 @Composable
 private fun MeadowTiltEffectComposable(scene: SceneKitScene, memory: MeadowMemory) {
     val poseSource = rememberMeadowPoseSource()
+    val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(
         scene,
         memory,
-        poseSource
+        poseSource,
+        lifecycleOwner
     ) {
-        scene.isPlaying.collectLatest { isPlaying ->
-            if (isPlaying) poseSource.poses.collect(memory::tilt)
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            scene.isPlaying.collectLatest { isPlaying ->
+                if (isPlaying) poseSource.poses.collect(memory::tilt)
+            }
         }
     }
 }
