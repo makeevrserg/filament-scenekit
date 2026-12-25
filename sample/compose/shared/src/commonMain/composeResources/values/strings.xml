@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="catalog_title">SceneKit Sample</string>
+    <string name="controls_playing_label">Play animation</string>
+    <string name="controls_quality_authored_label">Authored</string>
+    <string name="controls_quality_balanced_label">Balanced</string>
+    <string name="controls_quality_battery_saver_label">Battery saver</string>
+    <string name="controls_quality_performance_label">Performance</string>
+    <string name="controls_quality_title">Quality</string>
+    <string name="controls_restart_action">Start over</string>
+    <string name="controls_title">Scene controls</string>
+    <string name="scene_woolgathering_desc">Sheep drifting across a quiet meadow</string>
+    <string name="scene_woolgathering_title">Woolgathering</string>
+    <string name="viewer_back_action">Back</string>
+    <string name="viewer_controls_action">Scene controls</string>
+    <string name="viewer_load_error">The scene could not be loaded</string>
+</resources>

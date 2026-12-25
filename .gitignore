@@ -23,6 +23,7 @@ __pycache__/
 !/.agents/**/*.md
 !/core/**/README.md
 !/scenekit-tride-converter/**/README.md
+!/sample/compose/*/README.md
 /scenekit-kotlin/.gradle/
 /scenekit-kotlin/.kotlin/
 /scenekit-kotlin/build/
@@ -30,6 +31,7 @@ __pycache__/
 /scenekit-kotlin/build-logic/.gradle/
 /scenekit-kotlin/jvm-native/*/build/
 /scenekit-kotlin/local.properties
+/sample/compose/*/build/
 /reference/
 /reports/
 /briefs/
