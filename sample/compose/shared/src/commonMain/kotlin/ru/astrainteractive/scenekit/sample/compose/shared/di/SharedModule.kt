@@ -7,7 +7,7 @@ import ru.astrainteractive.scenekit.core.log.logger.PlatformSceneLogger
 import ru.astrainteractive.scenekit.sample.compose.shared.root.component.DefaultRootComponent
 import ru.astrainteractive.scenekit.sample.compose.shared.root.component.RootComponent
 
-public class SharedModule(fileSystem: FileSystem) {
+class SharedModule(fileSystem: FileSystem) {
     private val logger = PlatformSceneLogger()
     private val sceneKitModule = SceneKitModule(logger = logger)
     private val sceneModule = SceneModule(
@@ -16,7 +16,7 @@ public class SharedModule(fileSystem: FileSystem) {
         logger = logger
     )
 
-    public fun buildRootComponent(componentContext: ComponentContext): RootComponent {
+    fun buildRootComponent(componentContext: ComponentContext): RootComponent {
         return DefaultRootComponent(
             componentContext = componentContext,
             sceneFeatureFactory = sceneModule.sceneFeatureFactory,
@@ -24,7 +24,7 @@ public class SharedModule(fileSystem: FileSystem) {
         )
     }
 
-    public fun close() {
+    fun close() {
         sceneKitModule.runtime.close()
     }
 }
