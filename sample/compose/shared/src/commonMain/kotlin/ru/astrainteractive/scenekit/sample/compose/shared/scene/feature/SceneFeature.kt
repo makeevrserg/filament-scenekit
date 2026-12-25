@@ -25,7 +25,6 @@ import ru.astrainteractive.scenekit.sample.compose.shared.scene.model.SampleScen
 import ru.astrainteractive.scenekit.sample.compose.shared.scene.model.SceneControls
 import ru.astrainteractive.scenekit.sample.compose.shared.scene.model.SceneState
 import ru.astrainteractive.scenekit.sample.compose.shared.scene.util.resolveBundlePath
-import ru.astrainteractive.scenekit.sample.compose.shared.scene.util.toRenderSettings
 import kotlin.coroutines.cancellation.CancellationException
 
 internal class SceneFeature(
@@ -49,7 +48,7 @@ internal class SceneFeature(
     val state: StateFlow<SceneState> = mutableState.asStateFlow()
 
     private fun applyControls(scene: SceneKitScene, controls: SceneControls) {
-        scene.setRenderSettings(controls.quality.toRenderSettings())
+        scene.setRenderSettings(controls.renderSettings)
         scene.setPlaying(controls.isPlaying)
     }
 

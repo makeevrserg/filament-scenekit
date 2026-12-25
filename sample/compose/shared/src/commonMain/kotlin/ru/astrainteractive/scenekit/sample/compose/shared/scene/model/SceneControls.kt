@@ -1,7 +1,9 @@
 package ru.astrainteractive.scenekit.sample.compose.shared.scene.model
 
+import ru.astrainteractive.scenekit.core.model.RenderSettings
+
 internal data class SceneControls(
     val isPlaying: Boolean,
-    val quality: SceneQuality,
+    val renderSettings: RenderSettings,
     val restartCount: Int
 )
