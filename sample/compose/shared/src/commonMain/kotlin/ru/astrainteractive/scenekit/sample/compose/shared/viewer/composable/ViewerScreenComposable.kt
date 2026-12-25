@@ -6,21 +6,23 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import ru.astrainteractive.scenekit.sample.compose.shared.resources.Res
-import ru.astrainteractive.scenekit.sample.compose.shared.resources.ic_arrow_back
+import ru.astrainteractive.scenekit.sample.compose.shared.resources.ic_chevron_back
 import ru.astrainteractive.scenekit.sample.compose.shared.resources.ic_tune
 import ru.astrainteractive.scenekit.sample.compose.shared.resources.viewer_back_action
 import ru.astrainteractive.scenekit.sample.compose.shared.resources.viewer_controls_action
@@ -40,25 +42,26 @@ private fun ViewerTopBarComposable(
     onControlsClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    TopAppBar(
+    CenterAlignedTopAppBar(
         title = { Text(sampleScene.toTitleResource().asComposableString()) },
         modifier = modifier,
         navigationIcon = {
-            IconButton(onClick = onBackClick) {
+            FilledTonalIconButton(onClick = onBackClick) {
                 Icon(
-                    painter = Res.drawable.ic_arrow_back.asPainter(),
+                    painter = Res.drawable.ic_chevron_back.asPainter(),
                     contentDescription = Res.string.viewer_back_action.asComposableString()
                 )
             }
         },
         actions = {
-            IconButton(onClick = onControlsClick) {
+            FilledTonalIconButton(onClick = onControlsClick) {
                 Icon(
                     painter = Res.drawable.ic_tune.asPainter(),
                     contentDescription = Res.string.viewer_controls_action.asComposableString()
                 )
             }
-        }
+        },
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
     )
 }
 
@@ -111,11 +114,7 @@ internal fun ViewerScreenComposable(
             )
         }
     ) { contentPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(contentPadding)
-        ) {
+        Box(modifier = Modifier.fillMaxSize()) {
             SceneStageComposable(
                 sampleScene = sampleScene,
                 state = state,
@@ -124,7 +123,9 @@ internal fun ViewerScreenComposable(
             SceneStatusComposable(
                 isLoading = state.isLoading,
                 isFailed = state.isFailed,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(contentPadding)
             )
         }
     }
