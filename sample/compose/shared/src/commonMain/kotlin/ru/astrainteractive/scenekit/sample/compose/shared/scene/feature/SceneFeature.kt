@@ -8,6 +8,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
@@ -17,6 +18,7 @@ import okio.Path.Companion.toPath
 import ru.astrainteractive.scenekit.core.filament.SceneKitRuntime
 import ru.astrainteractive.scenekit.core.filament.SceneKitScene
 import ru.astrainteractive.scenekit.core.folder.okio.SceneFolder
+import ru.astrainteractive.scenekit.core.log.api.SceneLogger
 import ru.astrainteractive.scenekit.sample.compose.shared.meadow.memory.MeadowMemory
 import ru.astrainteractive.scenekit.sample.compose.shared.scene.api.SceneControlsRepository
 import ru.astrainteractive.scenekit.sample.compose.shared.scene.model.SampleScene
@@ -30,7 +32,8 @@ internal class SceneFeature(
     sampleScene: SampleScene,
     runtime: SceneKitRuntime,
     fileSystem: FileSystem,
-    controlsRepository: SceneControlsRepository
+    controlsRepository: SceneControlsRepository,
+    private val logger: SceneLogger
 ) : InstanceKeeper.Instance {
     private val mainCoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val controls = controlsRepository.observeControls(sampleScene)
@@ -48,6 +51,15 @@ internal class SceneFeature(
     private fun applyControls(scene: SceneKitScene, controls: SceneControls) {
         scene.setRenderSettings(controls.quality.toRenderSettings())
         scene.setPlaying(controls.isPlaying)
+    }
+
+    private fun reportFailure(t: Throwable) {
+        logger.error(
+            LOG_TAG,
+            "Scene load failed",
+            t
+        )
+        mutableState.update { current -> current.copy(isFailed = true) }
     }
 
     override fun onDestroy() {
@@ -82,23 +94,26 @@ internal class SceneFeature(
                 runtime.openScene(SceneFolder(fileSystem, bundlePath))
             }
                 .onFailure { t -> if (t is CancellationException) throw t }
+                .onFailure(::reportFailure)
                 .getOrNull()
-            if (scene == null) {
-                mutableState.update { current -> current.copy(isFailed = true) }
-                return@launch
-            }
+                ?: return@launch
             applyControls(scene, mutableState.value.controls)
             mutableState.update { current -> current.copy(scene = scene) }
             scene.isFrameShown
                 .onEach { isFrameShown -> mutableState.update { current -> current.copy(isFrameShown = isFrameShown) } }
                 .launchIn(mainCoroutineScope)
             scene.failure
-                .onEach { t -> mutableState.update { current -> current.copy(isFailed = t != null) } }
+                .filterNotNull()
+                .onEach(::reportFailure)
                 .launchIn(mainCoroutineScope)
         }
     }
 
     fun interface Factory {
         operator fun invoke(sampleScene: SampleScene): SceneFeature
+    }
+
+    private companion object {
+        const val LOG_TAG = "SceneFeature"
     }
 }
