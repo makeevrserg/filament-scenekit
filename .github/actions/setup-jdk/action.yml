@@ -1,5 +1,5 @@
 name: "setup-jdk"
-description: "Sets up the project JDK (Temurin) used across all workflows"
+description: "Sets up the project JDK (Temurin, Corretto on arm64) used across all workflows"
 inputs:
   java-version:
     description: "JDK version to install"
@@ -11,5 +11,6 @@ runs:
     - name: "Set Up JDK ${{ inputs.java-version }}"
       uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6.0.0
       with:
-        distribution: 'temurin'
+        # setup-java misses the Temurin preinstalled on arm64 runners and downloads through api.adoptium.net
+        distribution: ${{ runner.arch == 'ARM64' && 'corretto' || 'temurin' }}
         java-version: ${{ inputs.java-version }}
