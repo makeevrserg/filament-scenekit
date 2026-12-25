@@ -1,0 +1,56 @@
+name: "Assemble JVM Natives"
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+# Builds the Filament JNI library of scenekit-jvm-native for the desktop targets other than the
+# macOS publishing host, which builds its own. The publication refuses an empty runtime jar.
+jobs:
+  assemble_jvm_natives:
+    name: "Build Filament JNI (${{ matrix.id }})"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: linux-x64
+            runner: ubuntu-24.04
+          - id: linux-arm64
+            runner: ubuntu-24.04-arm
+          - id: windows-x64
+            runner: windows-2025
+    defaults:
+      run:
+        shell: bash
+        working-directory: scenekit-kotlin
+    steps:
+      - name: "Checkout Repository"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: "Set Up JDK"
+        uses: ./.github/actions/setup-jdk
+      - name: "Set Up Gradle"
+        uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
+      - name: "Set Up Rust"
+        uses: ./.github/actions/setup-rust
+      - name: "Set Up Linux Native Libraries"
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/setup-linux-native
+      - name: "Make gradlew Executable"
+        run: chmod +x gradlew
+      - name: "Run cmakeBuild"
+        run: ./gradlew :scenekit-jvm-native:cmakeBuild --stacktrace
+      - name: "Upload Natives"
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: jvm-natives-${{ matrix.id }}
+          path: |
+            scenekit-kotlin/jvm-native/desktop/build/filament-jni/${{ matrix.id }}/*.dylib
+            scenekit-kotlin/jvm-native/desktop/build/filament-jni/${{ matrix.id }}/*.so
+            scenekit-kotlin/jvm-native/desktop/build/filament-jni/${{ matrix.id }}/*.dll
+          if-no-files-found: error
+          retention-days: 7

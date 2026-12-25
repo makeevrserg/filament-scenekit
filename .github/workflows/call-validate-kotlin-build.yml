@@ -1,0 +1,36 @@
+name: "Validate Kotlin Build"
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  validate_kotlin_build:
+    name: "Assemble scenekit-kotlin"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: scenekit-kotlin
+    steps:
+      - name: "Checkout Repository"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: "Set Up JDK"
+        uses: ./.github/actions/setup-jdk
+      - name: "Set Up Gradle"
+        uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
+      - name: "Set Up Rust"
+        uses: ./.github/actions/setup-rust
+        with:
+          targets: "aarch64-linux-android"
+      - name: "Set Up Android NDK"
+        uses: ./.github/actions/setup-android-ndk
+      - name: "Set Up Linux Native Libraries"
+        uses: ./.github/actions/setup-linux-native
+      - name: "Make gradlew Executable"
+        run: chmod +x gradlew
+      - name: "Run assemble"
+        run: ./gradlew assemble --stacktrace

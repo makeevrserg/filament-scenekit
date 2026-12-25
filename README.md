@@ -141,7 +141,7 @@ What the ffi unit does (`scenekit-kotlin/ffi/build.gradle.kts`):
 - On a macOS host the unit also has the Kotlin/Native targets `iosArm64`, `iosSimulatorArm64` and `macosArm64`, which link `libsk_ffi.a` through cinterop.
 - Wire generates the protobuf classes from `core/proto` into `commonMain`.
 
-Published coordinates (group `ru.astrainteractive.scenekit` from `klibs.publish.groupId`, version `0.4.0` from `klibs.project.version.string` in `scenekit-kotlin/gradle.properties`), in `~/.m2/repository/ru/astrainteractive/scenekit/`:
+Published coordinates (group `ru.astrainteractive.scenekit` from `klibs.publish.groupId`, version `0.5.0` from `klibs.project.version.string` in `scenekit-kotlin/gradle.properties`), in `~/.m2/repository/ru/astrainteractive/scenekit/` after `publishToMavenLocal`, and on Maven Central after a release (see Releases below):
 
 - `scenekit-ffi`, `scenekit-core`, `scenekit-compose` (KMP root) and their `-android` and `-jvm` variants.
 - `scenekit-ffi-iosarm64`, `scenekit-ffi-iossimulatorarm64` and `scenekit-ffi-macosarm64`, published only from a macOS host.
@@ -150,9 +150,18 @@ A consumer must declare `mavenLocal()` and must republish after every library or
 
 ### Swift lint
 
-Pull requests targeting `master` run strict linting with SwiftLint 0.65.1. To run the same check locally, use `cd scenekit-swift && swiftlint lint`.
+Pull requests targeting `master` run strict linting with SwiftLint 0.65.1 (`.github/workflows/call-run-swiftlint.yml`). To run the same check locally, use `cd scenekit-swift && swiftlint lint`.
 
 Once the Swift package's build dependencies are available, run `./scenekit-swift/lint.sh` from the repository root to also run compiler-based analysis on a clean macOS build that includes the test targets.
+
+### Releases
+
+CI lives in `.github/workflows`: `call-*.yml` are reusable workflows, `validate-pull-request.yml` and `release-master.yml` call them.
+
+- **One version.** `klibs.project.version.string` in `scenekit-kotlin/gradle.properties` is the version of every product: the Kotlin artifacts, the Godot addon and the Swift package. The GitHub release tag is that version without a prefix.
+- **Pull requests into `master`** run `Validate Pull Request`: the Gradle wrapper checksum, a check that the version differs from the one on `master`, SwiftLint, the Godot addon build, the XCFramework build and `./gradlew assemble` of `scenekit-kotlin`. Bump the version in every pull request, because every push to `master` releases it.
+- **Every push to `master`** runs `Release Master`. It builds the Godot addon zip, the XCFrameworks and the Filament JNI library for Linux x64, Linux arm64 and Windows x64. Then it publishes `scenekit-kotlin` to Maven Central from a macOS runner with `-PreleaseBuild=true` and `-PfilamentArtifactsDir` (OxiKT cross-compiles `sk-ffi` for every desktop and Android target there). Last, it creates the GitHub release with `scenekit-godot-addon.zip`, `scenekit-swift.zip` (the Swift package with its generated `sk_ffi.swift` and `Proto/` and both XCFrameworks), `SkFFI.xcframework.zip` and `Filament.xcframework.zip`. Maven Central cannot take a version back, so the publication waits for every other product to build.
+- **Secrets.** The Maven Central publication needs the repository secrets `ORG_GRADLE_PROJECT_MAVENCENTRALUSERNAME`, `ORG_GRADLE_PROJECT_MAVENCENTRALPASSWORD`, `ORG_GRADLE_PROJECT_SIGNINGINMEMORYKEY`, `ORG_GRADLE_PROJECT_SIGNINGINMEMORYKEYID` and `ORG_GRADLE_PROJECT_SIGNINGINMEMORYKEYPASSWORD`. `ACTIONS_TOKEN` is optional; without it the release is created with the workflow token.
 
 ## 4. Godot plugin and scene export
 
@@ -162,7 +171,7 @@ The addon targets the Godot 4.7 desktop editor. The release zip carries the libr
 
 **From a release (users).**
 
-1. Download `scenekit-godot-addon.zip`. Tagged versions (`godot-v*`) attach it to the GitHub release. Every run of the `Godot extension` workflow (`.github/workflows/godot-extension.yml`) also keeps it as a run artifact named `scenekit-godot-addon.zip`.
+1. Download `scenekit-godot-addon.zip` from the GitHub release of the version you want (section 3, Releases). Every pull request run of `Validate Pull Request` also keeps it inside the run artifact `release-godot-addon`.
 2. Unzip it into the root of your Godot project. The zip root is `addons/`, so you get `<project>/addons/scenekit/`.
 3. macOS only: the library and the tools are not signed with a Developer ID and not notarized. If the zip was downloaded with a browser, remove the quarantine flag before opening the project: `xattr -dr com.apple.quarantine <project>/addons/scenekit`.
 4. Open the project. The SceneKit editor plugin is registered by the native extension itself, so there is nothing to enable in Project Settings > Plugins. Restart the editor once after the first install.
