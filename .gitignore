@@ -32,6 +32,7 @@ __pycache__/
 /scenekit-kotlin/jvm-native/*/build/
 /scenekit-kotlin/local.properties
 /sample/compose/*/build/
+/sample/compose/*/.gradle/
 /reference/
 /reports/
 /briefs/
