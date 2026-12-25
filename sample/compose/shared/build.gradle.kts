@@ -1,5 +1,3 @@
-import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
-
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.kotlin.serialization)
@@ -20,21 +18,7 @@ kotlin {
     jvm()
     android {}
 
-    @OptIn(ExperimentalKotlinGradlePluginApi::class)
-    applyDefaultHierarchyTemplate {
-        common {
-            group("filamentJvm") {
-                withAndroidTarget()
-                withJvm()
-            }
-        }
-    }
-
     sourceSets {
-        androidMain.configure {
-            dependsOn(getByName("filamentJvmMain"))
-        }
-
         commonMain.dependencies {
             api(libs.compose.runtime)
             api(libs.compose.ui)
