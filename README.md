@@ -76,6 +76,7 @@ Tracked in git:
 | `scenekit-kotlin/core` | Gradle unit `:scenekit-core`: runtime, scene, Filament renderer, render settings, frame statistics. No Compose. |
 | `scenekit-kotlin/compose` | Gradle unit `:scenekit-compose`: `SceneKitSceneView` and `SceneCapture.toImageBitmap()`. |
 | `sample/godot` | Sample Godot project: the woolgathering meadow with sheep. It links the addon from `scenekit-godot/` (section 4, Sample project). |
+| `sample/compose` | Compose Multiplatform sample app for the woolgathering meadow on Android and desktop JVM: Gradle units `:sample:compose:shared`, `:sample:compose:android` and `:sample:compose:desktop` of the `scenekit-kotlin/` build (section 4, Compose sample). |
 | `scenekit-tride-converter/` | Standalone Rust CLI that converts Tride manifests (`tride_*` material nodes and `trideRuntimeVersion`) into SceneKit manifests for the iOS comparison benchmark. |
 | `tools/build_godot_extension.sh` | Builds `sk-godot` for the host into `scenekit-godot/addons/scenekit/bin/<os>/` (section 4). |
 | `tools/build_scene.sh` | Legacy path: builds a scene folder from a reference SceneKit manifest under `.ignore/reference/` with sk-matgen. It does not run sk-pack. Not used for Godot exports. |
@@ -141,7 +142,7 @@ What the ffi unit does (`scenekit-kotlin/ffi/build.gradle.kts`):
 - On a macOS host the unit also has the Kotlin/Native targets `iosArm64`, `iosSimulatorArm64` and `macosArm64`, which link `libsk_ffi.a` through cinterop.
 - Wire generates the protobuf classes from `core/proto` into `commonMain`.
 
-Published coordinates (group `ru.astrainteractive.scenekit` from `klibs.publish.groupId`, version `0.5.0` from `klibs.project.version.string` in `scenekit-kotlin/gradle.properties`), in `~/.m2/repository/ru/astrainteractive/scenekit/` after `publishToMavenLocal`, and on Maven Central after a release (see Releases below):
+Published coordinates (group `ru.astrainteractive.scenekit` from `klibs.publish.groupId`, version `0.6.0` from `klibs.project.version.string` in `scenekit-kotlin/gradle.properties`), in `~/.m2/repository/ru/astrainteractive/scenekit/` after `publishToMavenLocal`, and on Maven Central after a release (see Releases below):
 
 - `scenekit-ffi`, `scenekit-core`, `scenekit-compose` (KMP root) and their `-android` and `-jvm` variants.
 - `scenekit-ffi-iosarm64`, `scenekit-ffi-iossimulatorarm64` and `scenekit-ffi-macosarm64`, published only from a macOS host.
@@ -253,6 +254,17 @@ The background clouds drift on their own. The host app moves the camera, the she
 | `sheep` | `parts.blend` (separate parts), `sheep.blend` (unwrapped and textured), `sheep_fur.blend` (with the fleece shells), the exported `sheep.glb`, the baked normal map, and the stage scripts with their settings in `sheep.json` |
 
 The sheep stages run in the order `parts.py`, `bake.py`, `fur_tex.py`, `fur.py`. `bake.py` needs the wool and skin maps and `fur_tex.py` the fuzz map: export them from their graphs. `fur_tex.py` and `fur.py` read and write textures in the folder that `bake.py` baked into. `parts.py` needs the generated 3D scan the sheep was cut from, which is not in the repository; start from `parts.blend` instead.
+
+### Compose sample
+
+`sample/compose` plays the same meadow in a Compose Multiplatform app that uses the Kotlin library from source. The `shared` unit holds the screens and the scene bundle, `android` and `desktop` are the entry points. Run it from `scenekit-kotlin/`:
+
+```sh
+./gradlew :sample:compose:desktop:run
+./gradlew :sample:compose:android:installDebug
+```
+
+The Android build packages `sk-ffi` for `arm64-v8a` only unless `-PreleaseBuild=true` is set (section 3, Kotlin library).
 
 ### Export
 

@@ -35,3 +35,15 @@ project(":scenekit-core").projectDir = file("core")
 
 include(":scenekit-compose")
 project(":scenekit-compose").projectDir = file("compose")
+
+include(":sample")
+project(":sample").projectDir = file("../sample")
+
+include(":sample:compose")
+project(":sample:compose").projectDir = file("../sample/compose")
+
+listOf("android", "desktop", "shared").forEach { unit ->
+    val path = ":sample:compose:$unit"
+    include(path)
+    project(path).projectDir = file("../sample/compose/$unit")
+}
