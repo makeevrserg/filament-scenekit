@@ -35,6 +35,7 @@ trd_dir="${TRD_DIR:-$repo/reference/trd}"
 tools="$repo/core/target/release"
 converter="$repo/scenekit-tride-converter/target/release/scenekit-tride-converter"
 filament_bin="$repo/scenekit-swift/build/filament/mac/filament/bin"
+filament_version="$repo/scenekit-swift/build/filament/version"
 
 device="${DEVICE:-$(xcrun devicectl list devices --json-output - 2>/dev/null | python3 -c '
 import json, sys
@@ -63,11 +64,11 @@ run_logged() {
 
 build_scene() {
     local name="$1" trd="$trd_dir/$1.trd" work="$build/scenes/$1" log="$out/scene-$1.log"
-    if cmp -s "$trd" "$work.trd" && [ -f "$work/packed/manifest.json" ]; then
+    if cmp -s "$trd" "$work.trd" && cmp -s "$filament_version" "$work.filament" && [ -f "$work/packed/manifest.json" ]; then
         return
     fi
     echo "building our $name from $trd" >&2
-    rm -rf "$work" "$work.trd"
+    rm -rf "$work" "$work.trd" "$work.filament"
     mkdir -p "$work"
     unzip -q "$trd" -d "$work"
     rm -rf "$work/assets/materials"
@@ -76,6 +77,7 @@ build_scene() {
     run_logged "$log" "$tools/sk-matgen" "$work/manifest.json" "$work/materials-ios" --compile ios --matc "$filament_bin/matc"
     run_logged "$log" "$tools/sk-pack" "$work" --basisu "$filament_bin/basisu"
     cp "$trd" "$work.trd"
+    cp "$filament_version" "$work.filament"
 }
 
 target_of() {

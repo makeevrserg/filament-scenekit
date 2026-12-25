@@ -157,7 +157,7 @@ def runtimes(repo, here):
         "scenekit": {"id": "scenekit", "name": f"scenekit {head[:9]}{'+dirty' if dirty else ''}",
                      "version": f"scenekit-{head[:9]}", "build": "tree", "baseRelease": None,
                      "coreCommit": head, "builtAt": built, "formatVersion": None,
-                     "source": "filament-scenekit: sk-core, SceneKitRenderer, Filament 1.81 (upstream)"},
+                     "source": "filament-scenekit: sk-core, SceneKitRenderer, Filament 1.83.0-fork2.3 (busy-app/filament)"},
         "tride": {"id": "release", "name": tride_version, "version": tride_version, "build": "release",
                   "baseRelease": tride_version, "coreCommit": None, "builtAt": None, "formatVersion": None,
                   "source": f"TrideKit {tride_version} from github.com/trideapp/tride-ios"},
