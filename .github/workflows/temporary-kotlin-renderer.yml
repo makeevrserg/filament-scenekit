@@ -174,12 +174,20 @@ jobs:
         run: |
           set -euo pipefail
           project="$WORK/project"
-          cp -R sample/godot "$project"
-          rm -rf "$project/addons/scenekit"
+          mkdir "$project"
+          # The addon of the sample is a link, which the Windows runner cannot copy
+          tar -cf - -C sample/godot --exclude=./addons/scenekit . | tar -xf - -C "$project"
+          mkdir -p "$project/addons"
           cp -R scenekit-godot/addons/scenekit "$project/addons/scenekit"
           # The first import of a project may crash at shutdown (README, Pitfalls), the second one has to pass
           "$GODOT" --headless --import --path "$project" > "$WORK/logs/import-1.log" 2>&1 || true
-          "$GODOT" --headless --import --path "$project" > "$WORK/logs/import-2.log" 2>&1
+          code=0
+          "$GODOT" --headless --import --path "$project" > "$WORK/logs/import-2.log" 2>&1 || code=$?
+          if [ "$code" -ne 0 ]; then
+            cat "$WORK/logs/import-1.log" "$WORK/logs/import-2.log"
+            echo "::error::the import ended with $code"
+            exit 1
+          fi
           scene=res://scenes/woolgathering_1_0.tscn
           for run in 1 2; do
             mkdir -p "$WORK/output/$run"
