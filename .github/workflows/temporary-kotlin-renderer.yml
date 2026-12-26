@@ -98,6 +98,18 @@ jobs:
             exit 1
           fi
           FETCH
+          # The Windows runner has 7z and no unzip
+          cat > "$work/unpack.sh" <<'UNPACK'
+          #!/bin/bash
+          set -euo pipefail
+          archive=$1 folder=$2
+          mkdir "$folder"
+          if command -v unzip > /dev/null; then
+            unzip -q "$archive" -d "$folder"
+          else
+            7z x -y -o"$folder" "$archive" > /dev/null
+          fi
+          UNPACK
       - name: "Fetch Filament Tools"
         run: |
           set -euo pipefail
@@ -122,8 +134,7 @@ jobs:
           bash "$WORK/fetch.sh" \
             "https://github.com/godotengine/godot/releases/download/$GODOT_VERSION/Godot_v${GODOT_VERSION}_${{ matrix.godot }}.zip" \
             "${{ matrix.godot_sha256 }}" "$WORK/download/godot.zip"
-          mkdir "$WORK/godot"
-          unzip -q "$WORK/download/godot.zip" -d "$WORK/godot"
+          bash "$WORK/unpack.sh" "$WORK/download/godot.zip" "$WORK/godot"
           chmod +x "$WORK/godot/${{ matrix.godot_binary }}"
           echo "GODOT=$WORK/godot/${{ matrix.godot_binary }}" >> "$GITHUB_ENV"
       # Runners have no GPU. The software drivers stay on the runner and never go into the addon.
@@ -147,9 +158,9 @@ jobs:
           bash "$WORK/fetch.sh" \
             "https://sdk.lunarg.com/sdk/download/$VULKAN_VERSION/windows/VulkanRT-X64-$VULKAN_VERSION-Components.zip" \
             "$VULKAN_SHA256" "$WORK/download/vulkan.zip"
-          mkdir "$WORK/mesa" "$WORK/vulkan"
+          mkdir "$WORK/mesa"
           7z x -y -o"$WORK/mesa" "$WORK/download/mesa.7z" > /dev/null
-          unzip -q "$WORK/download/vulkan.zip" -d "$WORK/vulkan"
+          bash "$WORK/unpack.sh" "$WORK/download/vulkan.zip" "$WORK/vulkan"
           driver="$(find "$WORK/mesa" -path '*x64*' -name 'lvp_icd*.json' | head -n 1)"
           loader="$(find "$WORK/vulkan" -path '*x64*' -name 'vulkan-1.dll' | head -n 1)"
           test -n "$driver"
