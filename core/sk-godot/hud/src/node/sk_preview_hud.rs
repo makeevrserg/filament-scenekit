@@ -9,11 +9,13 @@ use crate::util::{
     read_float_property, read_int_argument,
 };
 use godot::builtin::{Callable, Color, GString, Side, Variant, Vector2, Vector3};
-use godot::classes::control::{FocusMode, LayoutPreset, MouseFilter, SizeFlags};
+use godot::classes::box_container::AlignmentMode;
+use godot::classes::control::{FocusMode, GrowDirection, LayoutPreset, MouseFilter, SizeFlags};
+use godot::classes::object::ConnectFlags;
 use godot::classes::scroll_container::ScrollMode;
-use godot::classes::text_server::AutowrapMode;
+use godot::classes::text_server::{AutowrapMode, OverrunBehavior};
 use godot::classes::{
-    Button, CanvasLayer, CenterContainer, ColorRect, Control, Engine, HBoxContainer,
+    BoxContainer, Button, CanvasLayer, CenterContainer, ColorRect, Control, Engine, HBoxContainer,
     HFlowContainer, HSlider, ICanvasLayer, ImageTexture, InputEvent, InputEventKey,
     InputEventMouseButton, InputEventMouseMotion, Label, LineEdit, Node3D, Object, OptionButton,
     PanelContainer, ScrollContainer, SpinBox, VBoxContainer,
@@ -40,7 +42,12 @@ pub struct SkPreviewHud {
     source: Option<Rc<dyn HudScene>>,
     panel: Option<Gd<PanelContainer>>,
     dock: Option<Gd<PanelContainer>>,
+    dock_rows: Option<Gd<BoxContainer>>,
     status_pill: Option<Gd<PanelContainer>>,
+    renderer_card: Option<Gd<PanelContainer>>,
+    renderer_label: Option<Gd<Label>>,
+    renderer_separator: Option<Gd<ColorRect>>,
+    renderer_buttons: Vec<RendererButton>,
     play_button: Option<Gd<Button>>,
     cam_button: Option<Gd<Button>>,
     frame_button: Option<Gd<Button>>,
@@ -78,6 +85,10 @@ impl SkPreviewHud {
         self.source.as_ref().is_some_and(|source| source.is_playing())
     }
 
+    fn has_renderer(&self) -> bool {
+        self.source.as_ref().is_some_and(|source| !source.renderer().is_empty())
+    }
+
     fn play_text(is_playing: bool) -> &'static str {
         if is_playing { "⏸  Pause" } else { "▶  Play" }
     }
@@ -95,11 +106,10 @@ impl SkPreviewHud {
         Callable::from_object_method(&self.to_gd(), method)
     }
 
-    fn build_status_pill(&mut self, scene_name: &str) {
+    fn build_status_pill(&mut self, scene_name: &str) -> Gd<PanelContainer> {
         let mut pill = PanelContainer::new_alloc();
         pill.set_mouse_filter(MouseFilter::STOP);
-        pill.set_offset(Side::LEFT, 14.0);
-        pill.set_offset(Side::TOP, 14.0);
+        pill.set_h_size_flags(SizeFlags::SHRINK_BEGIN);
         pill.add_theme_stylebox_override(
             "panel",
             &build_hud_box(HudPalette::GLASS, HudPalette::GLASS_BORDER, 18, 12.0, 6.0),
@@ -126,10 +136,50 @@ impl SkPreviewHud {
         badge.connect("pressed", &self.callable_for("on_toggle_camera_mode"));
         row.add_child(&badge);
         pill.add_child(&row);
-        self.base_mut().add_child(&pill);
-        self.status_pill = Some(pill);
+        self.status_pill = Some(pill.clone());
         self.stats_label = Some(stats);
         self.cam_badge = Some(badge);
+        pill
+    }
+
+    fn build_renderer_card(&mut self) -> Gd<PanelContainer> {
+        let mut card = PanelContainer::new_alloc();
+        card.set_visible(false);
+        card.set_mouse_filter(MouseFilter::STOP);
+        card.set_h_size_flags(SizeFlags::SHRINK_BEGIN);
+        card.add_theme_stylebox_override(
+            "panel",
+            &build_hud_box(HudPalette::GLASS, HudPalette::GLASS_BORDER, 14, Self::CARD_PAD_X, 8.0),
+        );
+        let mut label = Label::new_alloc();
+        label.set_mouse_filter(MouseFilter::IGNORE);
+        label.set_autowrap_mode(AutowrapMode::WORD_SMART);
+        label.set_max_lines_visible(Self::STATUS_LINES);
+        label.set_text_overrun_behavior(OverrunBehavior::TRIM_ELLIPSIS);
+        label.add_theme_font_size_override("font_size", Self::STATUS_FONT_SIZE);
+        label.add_theme_color_override("font_color", HudPalette::TEXT);
+        card.add_child(&label);
+        card.connect_flags(
+            "item_rect_changed",
+            &self.callable_for("on_viewport_resized"),
+            ConnectFlags::DEFERRED,
+        );
+        self.renderer_card = Some(card.clone());
+        self.renderer_label = Some(label);
+        card
+    }
+
+    fn build_status_column(&mut self, scene_name: &str) {
+        let mut column = VBoxContainer::new_alloc();
+        column.set_mouse_filter(MouseFilter::IGNORE);
+        column.set_anchor(Side::BOTTOM, 1.0);
+        column.set_offset(Side::LEFT, 14.0);
+        column.set_offset(Side::TOP, 14.0);
+        column.set_offset(Side::BOTTOM, -14.0);
+        column.add_theme_constant_override("separation", 10);
+        column.add_child(&self.build_status_pill(scene_name));
+        column.add_child(&self.build_renderer_card());
+        self.base_mut().add_child(&column);
     }
 
     fn build_vertical_separator() -> Gd<ColorRect> {
@@ -140,8 +190,30 @@ impl SkPreviewHud {
         separator
     }
 
-    fn build_dock_row(&mut self) -> Gd<HBoxContainer> {
+    fn build_renderer_row(&mut self) -> Gd<HBoxContainer> {
         let mut row = HBoxContainer::new_alloc();
+        row.set_alignment(AlignmentMode::CENTER);
+        row.add_theme_constant_override("separation", 6);
+        let mut title = Label::new_alloc();
+        title.set_text("Renderer");
+        title.add_theme_font_size_override("font_size", 12);
+        title.add_theme_color_override("font_color", HudPalette::MUTED);
+        row.add_child(&title);
+        for (renderer, label) in Self::RENDERERS.into_iter().zip(Self::RENDERER_TITLES) {
+            let mut button = build_pill_button(label, false);
+            button.set_toggle_mode(true);
+            button.set_tooltip_text(&format!("Draw the preview with {label} (G switches)"));
+            let callable = self.callable_for("on_set_renderer").bind(&[renderer.to_variant()]);
+            button.connect("pressed", &callable);
+            row.add_child(&button);
+            self.renderer_buttons.push(RendererButton { renderer, button });
+        }
+        row
+    }
+
+    fn build_playback_row(&mut self) -> Gd<HBoxContainer> {
+        let mut row = HBoxContainer::new_alloc();
+        row.set_alignment(AlignmentMode::CENTER);
         row.add_theme_constant_override("separation", 6);
         let mut play = build_pill_button("⏸  Pause", true);
         play.set_custom_minimum_size(Vector2::new(88.0, 0.0));
@@ -198,17 +270,27 @@ impl SkPreviewHud {
         holder.set_anchor(Side::BOTTOM, 1.0);
         holder.set_offset(Side::TOP, -62.0);
         holder.set_offset(Side::BOTTOM, -14.0);
+        holder.set_v_grow_direction(GrowDirection::BEGIN);
         let mut dock = PanelContainer::new_alloc();
         dock.set_mouse_filter(MouseFilter::STOP);
         dock.add_theme_stylebox_override(
             "panel",
             &build_hud_box(HudPalette::GLASS, HudPalette::GLASS_BORDER, 22, 10.0, 6.0),
         );
-        let row = self.build_dock_row();
-        dock.add_child(&row);
+        let mut rows = BoxContainer::new_alloc();
+        rows.add_theme_constant_override("separation", 6);
+        rows.add_child(&self.build_playback_row());
+        if self.has_renderer() {
+            let separator = Self::build_vertical_separator();
+            rows.add_child(&separator);
+            rows.add_child(&self.build_renderer_row());
+            self.renderer_separator = Some(separator);
+        }
+        dock.add_child(&rows);
         holder.add_child(&dock);
         self.base_mut().add_child(&holder);
         self.dock = Some(dock);
+        self.dock_rows = Some(rows);
     }
 
     fn link_scene_methods(&self, scene: &Gd<Node3D>) {
@@ -224,6 +306,17 @@ impl SkPreviewHud {
         );
         hud.connect("playing_changed", &Callable::from_object_method(scene, "set_playing"));
         hud.connect("speed_changed", &Callable::from_object_method(scene, "set_preview_speed"));
+    }
+
+    fn link_scene_renderer(&self, scene: &Gd<Node3D>) {
+        self.to_gd().upcast::<Object>().connect(
+            "renderer_changed",
+            &Callable::from_object_method(scene, "set_preview_renderer"),
+        );
+        scene.clone().connect(
+            "renderer_status_changed",
+            &self.callable_for("on_renderer_status_changed"),
+        );
     }
 
     fn emit_preview_value(hud: &Gd<Self>, id: &str, value: &Variant) {
@@ -562,6 +655,18 @@ impl SkPreviewHud {
         self.layers_label = Some(layers.label);
     }
 
+    fn build_key_hint(&self) -> Gd<Label> {
+        let renderer = if self.has_renderer() { " · G Renderer" } else { "" };
+        let text = format!("Space Play · R Reset{renderer} · Drag Orbit · Scroll Zoom · H Hide");
+        let mut hint = Label::new_alloc();
+        hint.set_text(&text);
+        hint.set_horizontal_alignment(HorizontalAlignment::CENTER);
+        hint.set_autowrap_mode(AutowrapMode::WORD_SMART);
+        hint.add_theme_font_size_override("font_size", 10);
+        hint.add_theme_color_override("font_color", HudPalette::MUTED);
+        hint
+    }
+
     fn build_panel(&mut self) {
         let mut panel = PanelContainer::new_alloc();
         panel.set_mouse_filter(MouseFilter::STOP);
@@ -600,13 +705,7 @@ impl SkPreviewHud {
             }
         }
         self.build_layers_section(&mut content);
-        let mut hint = Label::new_alloc();
-        hint.set_text("Space Play · R Reset · Drag Orbit · Scroll Zoom · H Hide");
-        hint.set_horizontal_alignment(HorizontalAlignment::CENTER);
-        hint.set_autowrap_mode(AutowrapMode::WORD_SMART);
-        hint.add_theme_font_size_override("font_size", 10);
-        hint.add_theme_color_override("font_color", HudPalette::MUTED);
-        root_column.add_child(&hint);
+        root_column.add_child(&self.build_key_hint());
         self.base_mut().add_child(&panel);
         self.panel = Some(panel);
     }
@@ -668,6 +767,84 @@ impl SkPreviewHud {
         }
     }
 
+    fn mark_renderer_buttons(&mut self, renderer: &str) {
+        for renderer_button in &mut self.renderer_buttons {
+            let is_current = renderer_button.renderer == renderer;
+            renderer_button.button.set_pressed_no_signal(is_current);
+        }
+    }
+
+    fn fit_renderer_status(&mut self, viewport_width: f32) {
+        let Some(label) = self.renderer_label.as_mut() else {
+            return;
+        };
+        let Some(font) = label.get_theme_font("font") else {
+            return;
+        };
+        let text = label.get_text();
+        let needed = font
+            .get_multiline_string_size_ex(&text)
+            .font_size(Self::STATUS_FONT_SIZE)
+            .done()
+            .x
+            .ceil();
+        let usable = viewport_width - 28.0 - Self::CARD_PAD_X * 2.0;
+        let limit = Self::STATUS_WIDTH.min(usable.max(120.0));
+        label.set_custom_minimum_size(Vector2::new(needed.min(limit), 0.0));
+    }
+
+    fn compute_tight_panel_top(&self) -> f32 {
+        let card = self.renderer_card.as_ref().filter(|card| card.is_visible());
+        card.map_or(58.0, |card| card.get_global_rect().end().y + 10.0)
+    }
+
+    fn layout_for_viewport(&mut self) {
+        let Some(viewport) = self.base().get_viewport() else {
+            return;
+        };
+        let size = viewport.get_visible_rect().size;
+        self.fit_renderer_status(size.x);
+        let tight_top = self.compute_tight_panel_top();
+        let is_stacked = size.x < Self::WIDE_DOCK_WIDTH;
+        let has_second_row = is_stacked && self.has_renderer();
+        if let Some(rows) = self.dock_rows.as_mut() {
+            rows.set_vertical(is_stacked);
+        }
+        if let Some(separator) = self.renderer_separator.as_mut() {
+            separator.set_visible(!is_stacked);
+        }
+        if let Some(panel) = self.panel.as_mut() {
+            let is_tight = size.x < 760.0;
+            let width = if is_tight {
+                let usable = size.x - 28.0;
+                Self::PANEL_WIDTH.min(usable.max(180.0))
+            } else {
+                Self::PANEL_WIDTH
+            };
+            panel.set_offset(Side::LEFT, -(width + 14.0));
+            panel.set_offset(Side::TOP, if is_tight { tight_top } else { 14.0 });
+            panel.set_offset(Side::BOTTOM, if has_second_row { -112.0 } else { -74.0 });
+        }
+        let show_speeds = size.x >= 640.0;
+        if let Some(separator) = self.speed_separator.as_mut() {
+            separator.set_visible(show_speeds);
+        }
+        for speed_button in &mut self.speed_buttons {
+            speed_button.button.set_visible(show_speeds);
+        }
+    }
+
+    fn show_renderer_status(&mut self, status: &str) {
+        if let Some(label) = self.renderer_label.as_mut() {
+            label.set_text(status);
+        }
+        if let Some(card) = self.renderer_card.as_mut() {
+            card.set_tooltip_text(status);
+            card.set_visible(!status.is_empty());
+        }
+        self.layout_for_viewport();
+    }
+
     fn sync_controls(&mut self) {
         let is_playing = self.is_scene_playing();
         if let Some(button) = self.play_button.as_mut() {
@@ -687,32 +864,11 @@ impl SkPreviewHud {
         }
         let speed = self.source.as_ref().map_or(1.0, |source| source.speed());
         self.mark_speed_buttons(speed);
+        if let Some(source) = self.source.clone() {
+            self.mark_renderer_buttons(&source.renderer());
+            self.show_renderer_status(&source.renderer_status());
+        }
         Self::apply_binding_syncs(&self.binding_syncs);
-    }
-
-    fn layout_for_viewport(&mut self) {
-        let Some(viewport) = self.base().get_viewport() else {
-            return;
-        };
-        let size = viewport.get_visible_rect().size;
-        if let Some(panel) = self.panel.as_mut() {
-            let is_tight = size.x < 760.0;
-            let width = if is_tight {
-                let usable = size.x - 28.0;
-                Self::PANEL_WIDTH.min(usable.max(180.0))
-            } else {
-                Self::PANEL_WIDTH
-            };
-            panel.set_offset(Side::LEFT, -(width + 14.0));
-            panel.set_offset(Side::TOP, if is_tight { 58.0 } else { 14.0 });
-        }
-        let show_speeds = size.x >= 640.0;
-        if let Some(separator) = self.speed_separator.as_mut() {
-            separator.set_visible(show_speeds);
-        }
-        for speed_button in &mut self.speed_buttons {
-            speed_button.button.set_visible(show_speeds);
-        }
     }
 
     fn is_over_ui(&self, position: Vector2) -> bool {
@@ -720,6 +876,7 @@ impl SkPreviewHud {
             self.panel.clone().map(Gd::upcast::<Control>),
             self.dock.clone().map(Gd::upcast::<Control>),
             self.status_pill.clone().map(Gd::upcast::<Control>),
+            self.renderer_card.clone().map(Gd::upcast::<Control>),
         ];
         controls
             .into_iter()
@@ -799,6 +956,14 @@ impl SkPreviewHud {
         }
     }
 
+    fn switch_renderer(&mut self) {
+        let current = self.source.as_ref().map(|source| source.renderer()).unwrap_or_default();
+        let next = Self::RENDERERS.into_iter().find(|renderer| *renderer != current);
+        if let Some(next) = next {
+            self.on_set_renderer(GString::from(next));
+        }
+    }
+
     fn react_to_key(&mut self, key_event: &Gd<InputEventKey>) {
         if !key_event.is_pressed() || key_event.is_echo() {
             return;
@@ -823,6 +988,8 @@ impl SkPreviewHud {
             self.on_toggle_camera_mode();
         } else if keycode == Key::F {
             self.on_toggle_phone_frame();
+        } else if keycode == Key::G && self.has_renderer() {
+            self.switch_renderer();
         } else if keycode == Key::H || keycode == Key::TAB {
             let is_visible = self.panel.as_ref().is_some_and(|panel| panel.is_visible());
             self.set_panel_visible(!is_visible);
@@ -917,6 +1084,13 @@ impl SkPreviewHud {
     const STATS_INTERVAL: Duration = Duration::from_millis(100);
     const DRAG_THRESHOLD_PX: f32 = 4.0;
     const SPEED_PRESETS: [f64; 4] = [0.25, 0.5, 1.0, 2.0];
+    const RENDERERS: [&'static str; 2] = ["godot", "filament"];
+    const RENDERER_TITLES: [&'static str; 2] = ["Godot", "Filament"];
+    const WIDE_DOCK_WIDTH: f32 = 820.0;
+    const CARD_PAD_X: f32 = 12.0;
+    const STATUS_WIDTH: f32 = 340.0;
+    const STATUS_LINES: i32 = 6;
+    const STATUS_FONT_SIZE: i32 = 12;
 }
 
 #[godot_api]
@@ -936,6 +1110,9 @@ impl SkPreviewHud {
     #[signal]
     pub fn speed_changed(speed: f64);
 
+    #[signal]
+    pub fn renderer_changed(renderer: GString);
+
     pub fn show_scene(&mut self, scene: Gd<Node3D>, source: Rc<dyn HudScene>) {
         let scene_name = scene.get_name().to_string();
         self.scene = Some(scene);
@@ -946,7 +1123,7 @@ impl SkPreviewHud {
             knob_highlight: build_circle_texture(16, Color::WHITE),
         });
         self.build_phone_frame();
-        self.build_status_pill(&scene_name);
+        self.build_status_column(&scene_name);
         self.build_dock();
         self.build_panel();
         if let Some(mut viewport) = self.base().get_viewport() {
@@ -964,8 +1141,11 @@ impl SkPreviewHud {
     #[func]
     fn attach(&mut self, scene: Gd<Node3D>) {
         self.link_scene_methods(&scene);
-        let source = Rc::new(NamedScene { node: scene.clone() });
-        self.show_scene(scene, source);
+        let source = NamedScene { node: scene.clone() };
+        if !source.renderer().is_empty() {
+            self.link_scene_renderer(&scene);
+        }
+        self.show_scene(scene, Rc::new(source));
     }
 
     #[func]
@@ -1038,6 +1218,17 @@ impl SkPreviewHud {
         self.signals().speed_changed().emit(value);
         self.mark_speed_buttons(value);
     }
+
+    #[func]
+    fn on_set_renderer(&mut self, renderer: GString) {
+        self.signals().renderer_changed().emit(&renderer);
+        self.mark_renderer_buttons(&renderer.to_string());
+    }
+
+    #[func]
+    pub fn on_renderer_status_changed(&mut self, status: GString) {
+        self.show_renderer_status(&status.to_string());
+    }
 }
 
 #[godot_api]
@@ -1079,6 +1270,9 @@ impl ICanvasLayer for SkPreviewHud {
         if let Some(button) = self.play_button.as_mut() {
             button.set_text(Self::play_text(is_playing));
         }
+        if let Some(source) = self.source.clone() {
+            self.mark_renderer_buttons(&source.renderer());
+        }
     }
 
     fn input(&mut self, event: Gd<InputEvent>) {
@@ -1114,6 +1308,11 @@ impl ICanvasLayer for SkPreviewHud {
 
 struct SpeedButton {
     preset: f64,
+    button: Gd<Button>,
+}
+
+struct RendererButton {
+    renderer: &'static str,
     button: Gd<Button>,
 }
 

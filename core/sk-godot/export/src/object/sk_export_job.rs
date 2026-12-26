@@ -3,20 +3,24 @@
     reason = "godot_api macro expansion emits sibling items referencing std::sync::Mutex"
 )]
 
-use crate::model::{ExportProgress, ExportStepResult};
+use crate::model::{
+    ExportJobRequest, ExportProgress, ExportStep, ExportStepKind, ExportStepOutcome, ToolStep,
+};
 
 use crate::scope::TaskScope;
 
 use crate::usecase::{
-    BuildExportJobRequestUseCase, ResolveExportToolUseCase, RunExportStepsUseCase,
+    BuildExportJobRequestUseCase, RenderFirstFrameUseCase, ResolveExportToolUseCase,
+    RunToolStepUseCase,
 };
 use godot::builtin::{GString, VarDictionary, vdict};
+use godot::classes::{Os, ProjectSettings};
 use godot::global::godot_error;
-use godot::obj::Gd;
+use godot::obj::{Gd, Singleton};
 use godot::register::{GodotClass, godot_api};
 use parking_lot::Mutex;
 use sk_core::process::system::SystemToolRunner;
-use std::iter;
+use sk_godot_renderer::system::{ProcessLocale, SystemRendererLoader};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -32,46 +36,63 @@ pub struct SkExportJob {
 
 impl SkExportJob {
     fn fail_progress(progress: &Mutex<ExportProgress>, output: String) {
-        let result = ExportStepResult {
-            key: RunExportStepsUseCase::EXPORT_STEPS[0].key,
-            code: -1,
-            output,
-        };
-        let mut failed = progress.lock();
-        let next = ExportProgress {
-            step_index: failed.step_index,
-            results: failed.results.iter().cloned().chain(iter::once(result)).collect(),
-            is_done: true,
-            is_ok: failed.is_ok,
-            is_cancelled: failed.is_cancelled,
-        };
-        *failed = next;
+        let outcome = ExportStepOutcome::Finished { code: -1, output };
+        let mut current = progress.lock();
+        let failed = current.add_outcome(Self::EXPORT_STEPS[0].key, outcome);
+        *current = failed;
     }
 
-    pub fn abort_all() {
-        EXPORT_JOBS.abort();
+    pub(crate) fn run_steps(
+        request: &ExportJobRequest,
+        cancel: &AtomicBool,
+        progress: &Mutex<ExportProgress>,
+    ) {
+        let runner = SystemToolRunner;
+        let loader = SystemRendererLoader::new(request.cache_root.clone());
+        let run_tool_step = RunToolStepUseCase::new(&runner);
+        let render_first_frame = RenderFirstFrameUseCase::new(&loader);
+        for (index, step) in Self::EXPORT_STEPS.iter().enumerate() {
+            let mut current = progress.lock();
+            let entered = current.enter_step(index);
+            *current = entered;
+            drop(current);
+            let outcome = match step.kind {
+                ExportStepKind::Tool(tool_step) => run_tool_step.invoke(tool_step, request, cancel),
+                ExportStepKind::FirstFrame => render_first_frame.invoke(request, cancel),
+            };
+            let mut current = progress.lock();
+            let next = current.add_outcome(step.key, outcome);
+            let is_done = next.is_done;
+            *current = next;
+            if is_done {
+                return;
+            }
+        }
+        let mut current = progress.lock();
+        let completed = current.complete();
+        *current = completed;
     }
-}
 
-#[godot_api]
-impl SkExportJob {
-    #[func]
-    pub fn start(dir: GString, #[opt(default = "")] bundle_path: GString) -> Gd<SkExportJob> {
-        let resolve_tool = ResolveExportToolUseCase::new();
+    pub fn start_with_bindings(
+        dir: &GString,
+        bundle_path: &GString,
+        binding_values: &VarDictionary,
+    ) -> Gd<SkExportJob> {
+        let resolve_tool =
+            ResolveExportToolUseCase::new(ProjectSettings::singleton(), Os::singleton());
         let request = BuildExportJobRequestUseCase::new().invoke(
-            &dir,
-            &bundle_path,
+            dir,
+            bundle_path,
             resolve_tool.invoke("matc"),
             resolve_tool.invoke("basisu"),
+            binding_values,
         );
+        ProcessLocale::keep_on_thread();
         let cancel_flag = Arc::new(AtomicBool::new(false));
         let progress = Arc::new(Mutex::new(ExportProgress::new()));
         let worker_cancel = Arc::clone(&cancel_flag);
         let worker_progress = Arc::clone(&progress);
-        let work = move || {
-            let runner = SystemToolRunner;
-            RunExportStepsUseCase::new(&runner).invoke(&request, &worker_cancel, &worker_progress);
-        };
+        let work = move || Self::run_steps(&request, &worker_cancel, &worker_progress);
         let spawned = EXPORT_JOBS.spawn(Arc::clone(&cancel_flag), work);
         let id = match spawned {
             Ok(id) => Some(id),
@@ -89,10 +110,59 @@ impl SkExportJob {
         })
     }
 
+    pub fn stop(&self) {
+        if let Some(id) = self.id {
+            EXPORT_JOBS.stop(id);
+        }
+    }
+
+    pub fn abort_all() {
+        EXPORT_JOBS.abort();
+    }
+
+    pub fn job_scope() -> &'static TaskScope {
+        &EXPORT_JOBS
+    }
+
+    const EXPORT_STEPS: [ExportStep; 4] = [
+        Self::MATGEN_STEP,
+        Self::MATGEN_MOBILE_STEP,
+        Self::PACK_STEP,
+        Self::FIRST_FRAME_STEP,
+    ];
+    const MATGEN_STEP: ExportStep = ExportStep {
+        key: "matgen",
+        label: "Compiling desktop shaders",
+        kind: ExportStepKind::Tool(ToolStep::DesktopShaders),
+    };
+    const MATGEN_MOBILE_STEP: ExportStep = ExportStep {
+        key: "matgen_mobile",
+        label: "Compiling mobile shaders",
+        kind: ExportStepKind::Tool(ToolStep::MobileShaders),
+    };
+    const PACK_STEP: ExportStep = ExportStep {
+        key: "pack",
+        label: "Packing textures & bundle",
+        kind: ExportStepKind::Tool(ToolStep::Pack),
+    };
+    const FIRST_FRAME_STEP: ExportStep = ExportStep {
+        key: "first_frame",
+        label: "First frame",
+        kind: ExportStepKind::FirstFrame,
+    };
+}
+
+#[godot_api]
+impl SkExportJob {
+    #[func]
+    pub fn start(dir: GString, #[opt(default = "")] bundle_path: GString) -> Gd<SkExportJob> {
+        Self::start_with_bindings(&dir, &bundle_path, &VarDictionary::new())
+    }
+
     #[func]
     pub fn poll(&self) -> VarDictionary {
         let progress = self.progress.lock().clone();
-        let steps = RunExportStepsUseCase::EXPORT_STEPS;
+        let steps = Self::EXPORT_STEPS;
         let step = steps.get(progress.step_index);
         let key = step.map(|step| step.key).unwrap_or_default();
         let label = step.map(|step| step.label).unwrap_or_default();
@@ -116,8 +186,6 @@ impl SkExportJob {
 
 impl Drop for SkExportJob {
     fn drop(&mut self) {
-        if let Some(id) = self.id {
-            EXPORT_JOBS.stop(id);
-        }
+        self.stop();
     }
 }

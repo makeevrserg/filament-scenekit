@@ -4,3 +4,8 @@ pub mod resource {
     mod sk_binding;
     mod sk_event;
 }
+
+pub mod util {
+    pub use binding_value_seed::seed_binding_values;
+    mod binding_value_seed;
+}

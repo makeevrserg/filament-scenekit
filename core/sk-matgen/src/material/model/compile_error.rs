@@ -30,6 +30,23 @@ pub enum CompileError {
         #[source]
         source: Box<dyn Error + Send + Sync>,
     },
+    #[error("cannot read the material compiler {}: {source}", path.display())]
+    ReadCompiler {
+        path: PathBuf,
+        #[source]
+        source: Box<dyn Error + Send + Sync>,
+    },
+    #[error("cannot use the compiled material {}: {source}", path.display())]
+    Cache {
+        path: PathBuf,
+        #[source]
+        source: Box<dyn Error + Send + Sync>,
+    },
+    #[error("cannot start the material compiler threads: {source}")]
+    StartThreads {
+        #[source]
+        source: Box<dyn Error + Send + Sync>,
+    },
     #[error("cancelled")]
     Cancelled,
 }

@@ -8,15 +8,18 @@ import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import ru.astrainteractive.scenekit.core.log.api.SceneLogger
 import ru.astrainteractive.scenekit.core.material.model.AstcBlockSize
+import ru.astrainteractive.scenekit.core.model.SceneBackend
 import ru.astrainteractive.scenekit.core.model.SceneRuntimeConfig
 import ru.astrainteractive.scenekit.core.util.toDirectByteBuffer
 import ru.astrainteractive.scenekit.core.util.toFilamentBackend
 import java.nio.ByteBuffer
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.TimeSource
 
 internal class SceneEngine(
     config: SceneRuntimeConfig,
     lane: RenderLane,
-    logger: SceneLogger,
+    private val logger: SceneLogger,
 ) : AutoCloseable {
     private val materials = HashMap<String, Material>()
     private val cubemaps = HashMap<ByteString, Texture>()
@@ -24,6 +27,7 @@ internal class SceneEngine(
     private val astcBlockSupport = HashMap<AstcBlockSize, Boolean>()
     private val blobCache = buildSceneBlobCache(config, logger)
 
+    val backend: SceneBackend = config.backend
     val engine: Engine = Engine.Builder()
         .backend(config.backend.toFilamentBackend())
         .config(
@@ -43,6 +47,9 @@ internal class SceneEngine(
         .build()
 
     val outputRetirer: EngineOutputRetirer = EngineOutputRetirer(engine, lane)
+
+    var isStalled: Boolean = false
+        private set
 
     val isAstcSupported: Boolean
         get() = isAstcBlockSupported(AstcBlockSize.B4X4)
@@ -108,7 +115,20 @@ internal class SceneEngine(
 
     fun formatPipelineCacheStats(): String = blobCache?.formatStats() ?: "blobCache=-"
 
+    fun awaitBackend(): Boolean {
+        if (isStalled) return false
+        val started = TimeSource.Monotonic.markNow()
+        val isDone = engine.flushAndWait(BACKEND_TIMEOUT.inWholeNanoseconds)
+        isStalled = !isDone && started.elapsedNow() >= BACKEND_TIMEOUT
+        return isDone
+    }
+
     override fun close() {
+        awaitBackend()
+        if (isStalled) {
+            logger.warn(LOG_TAG, "the graphics driver does not answer, so the engine stays in memory")
+            return
+        }
         activeStages.clear()
         outputRetirer.close()
         materials.values.forEach(engine::destroyMaterial)
@@ -124,5 +144,7 @@ internal class SceneEngine(
 
     private companion object {
         const val SHARED_UBO_INITIAL_BYTES = 65_536L
+        const val LOG_TAG = "SceneKitEngine"
+        val BACKEND_TIMEOUT = 3.minutes
     }
 }

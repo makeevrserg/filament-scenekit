@@ -42,6 +42,7 @@ pub(crate) mod util {
         find_category_stylebox, find_editor_color, find_editor_icon, select_severity_color,
     };
     pub(crate) use export_report_build::build_initial_export_report;
+    pub(crate) use first_frame_print::print_first_frame;
     pub(crate) use inspector_panel_build::{
         build_action_button, build_audit_view, build_button_grid, build_category_banner,
         build_property_row, set_play_button_state,
@@ -58,6 +59,7 @@ pub(crate) mod util {
     mod editor_camera_align;
     mod editor_theme_find;
     mod export_report_build;
+    mod first_frame_print;
     mod inspector_panel_build;
     mod last_audit_read;
     mod matgen_section_read;

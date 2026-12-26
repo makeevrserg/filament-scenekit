@@ -1,5 +1,5 @@
 use crate::material::model::{
-    CompileError, CompileReport, CompileRequest, MatcCompiler, Material, Options, Shader,
+    CompileError, CompileReport, CompileRequest, MatcCompiler, Material, Options, Output, Shader,
 };
 use crate::material::util::generate_full;
 use sk_core::process::api::ToolRunner;
@@ -52,7 +52,7 @@ fn write_material_params(out_dir: &Path, materials: &[Material]) -> Result<(), C
     Ok(())
 }
 
-fn compile_shader(
+pub(crate) fn compile_shader(
     runner: &dyn ToolRunner,
     compiler: &MatcCompiler,
     mat: &Path,
@@ -105,11 +105,7 @@ fn write_shaders(
     })
 }
 
-pub fn compile_materials(
-    request: &CompileRequest,
-    runner: &dyn ToolRunner,
-    cancel: &AtomicBool,
-) -> Result<CompileReport, CompileError> {
+pub(crate) fn write_generated_materials(request: &CompileRequest) -> Result<Output, CompileError> {
     let manifest_text = fs::read_to_string(&request.manifest);
     let text = manifest_text.map_err(|error| CompileError::ReadManifest {
         path: request.manifest.clone(),
@@ -125,6 +121,15 @@ pub fn compile_materials(
     })?;
     remove_stale_outputs(&request.out_dir)?;
     write_material_params(&request.out_dir, &output.materials)?;
+    Ok(output)
+}
+
+pub fn compile_materials(
+    request: &CompileRequest,
+    runner: &dyn ToolRunner,
+    cancel: &AtomicBool,
+) -> Result<CompileReport, CompileError> {
+    let output = write_generated_materials(request)?;
     write_shaders(request, runner, &output.shaders, output.warnings, cancel)
 }
 
