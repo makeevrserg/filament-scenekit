@@ -267,35 +267,6 @@ internal final class SceneRenderer {
     deinit {}
 }
 
-extension SceneRenderer {
-    private func reapplyReplacedScene() {
-        guard let decoded = try? decode(core.frame()) else {
-            return
-        }
-        frame = decoded
-        generatedMeshes.forEach { $0.invalidate() }
-        applyFrame()
-    }
-
-    @discardableResult
-    internal func selectSlot(_ slotId: String) -> Bool {
-        guard core.selectSlot(slotId: slotId) else {
-            return false
-        }
-        reapplyReplacedScene()
-        return true
-    }
-
-    @discardableResult
-    internal func dropSlot(_ slotId: String) -> Bool {
-        guard core.dropSlot(slotId: slotId) else {
-            return false
-        }
-        reapplyReplacedScene()
-        return true
-    }
-}
-
 extension Array {
     internal subscript(safe index: Int) -> Element? {
         index >= 0 && index < count ? self[index] : nil
