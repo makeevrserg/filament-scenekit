@@ -13,6 +13,7 @@ use crate::usage::util::{scan_usage, select_block_materials};
 use serde_json::Value;
 use sk_core::scene::model::Prepared;
 use std::collections::HashMap;
+use std::path::Path;
 
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
@@ -46,18 +47,85 @@ fn collect_datablock_materials(manifest: &Value, datablocks: &[String]) -> Vec<S
     materials
 }
 
-fn select_motion_materials(
-    manifest_json: &str,
-    manifest: &Value,
-) -> Result<MotionMaterials, MaterialError> {
-    let prepared = Prepared::from_json(manifest_json)?;
+fn select_motion_materials(prepared: &Prepared, manifest: &Value) -> MotionMaterials {
     let all = collect_datablock_materials(manifest, &prepared.select_motion_datablocks());
-    let with_curl = collect_datablock_materials(manifest, &prepared.select_motion_curl_datablocks());
-    Ok(MotionMaterials { all, with_curl })
+    let with_curl =
+        collect_datablock_materials(manifest, &prepared.select_motion_curl_datablocks());
+    MotionMaterials { all, with_curl }
 }
 
-fn resolve_scene_variants(manifest: &Value) -> SceneVariants {
-    let settings = manifest.get("renderSettings");
+fn is_render_setting_enabled(manifest: &Value, section: &str) -> bool {
+    let render_path = format!("/renderSettings/{section}/enabled");
+    let view_path = format!("/view/{section}/enabled");
+    manifest.pointer(&render_path).and_then(Value::as_bool) == Some(true)
+        || manifest.pointer(&view_path).and_then(Value::as_bool) == Some(true)
+}
+
+fn is_render_settings_target(target: &str) -> bool {
+    let root = target
+        .trim_start_matches('/')
+        .split('/')
+        .next()
+        .unwrap_or_default();
+    root.eq_ignore_ascii_case("render_settings")
+        || root.eq_ignore_ascii_case("renderSettings")
+        || root.eq_ignore_ascii_case("view")
+}
+
+fn matches_setting_key(segment: &str, keys: &[&str]) -> bool {
+    keys.iter().any(|key| segment.eq_ignore_ascii_case(key))
+}
+
+fn is_pointer_targeting_setting(pointer: &str, keys: &[&str]) -> bool {
+    let mut segments = pointer.trim_start_matches('/').split('/');
+    let Some(root) = segments.next() else {
+        return false;
+    };
+    if !is_render_settings_target(root) {
+        return false;
+    }
+    segments
+        .next()
+        .is_some_and(|segment| matches_setting_key(segment, keys))
+}
+
+fn is_timeline_animating_setting(manifest: &Value, keys: &[&str]) -> bool {
+    manifest
+        .get("timelines")
+        .and_then(Value::as_array)
+        .is_some_and(|timelines| {
+            timelines
+                .iter()
+                .filter_map(|timeline| timeline.get("keyedObjects").and_then(Value::as_array))
+                .flatten()
+                .filter(|object| {
+                    object
+                        .get("target")
+                        .and_then(Value::as_str)
+                        .is_some_and(is_render_settings_target)
+                })
+                .filter_map(|object| object.get("channels").and_then(Value::as_array))
+                .flatten()
+                .filter_map(|channel| channel.get("property").and_then(Value::as_str))
+                .any(|property| {
+                    let head = property
+                        .trim_start_matches('/')
+                        .split('/')
+                        .next()
+                        .unwrap_or_default();
+                    matches_setting_key(head, keys)
+                })
+        })
+}
+
+fn is_render_setting_animated(manifest: &Value, prepared: &Prepared, keys: &[&str]) -> bool {
+    prepared
+        .select_property_pointers()
+        .any(|pointer| is_pointer_targeting_setting(pointer, keys))
+        || is_timeline_animating_setting(manifest, keys)
+}
+
+fn resolve_scene_variants(manifest: &Value, prepared: &Prepared) -> SceneVariants {
     let lights_cast = manifest
         .get("lights")
         .and_then(Value::as_array)
@@ -75,14 +143,22 @@ fn resolve_scene_variants(manifest: &Value) -> SceneVariants {
         });
     let has_shadows = lights_cast;
     let has_vsm = has_shadows;
-    let has_ssr = settings
-        .and_then(|value| value.pointer("/screenSpaceReflections/enabled"))
-        .and_then(Value::as_bool)
-        == Some(true);
+    let has_ssr = is_render_setting_enabled(manifest, "screenSpaceReflections");
+    let has_fog = is_render_setting_enabled(manifest, "fog")
+        || is_render_setting_animated(manifest, prepared, &["fog"]);
+    let has_motion_vectors = is_render_setting_enabled(manifest, "taa")
+        || is_render_setting_enabled(manifest, "temporalAntiAliasing")
+        || is_render_setting_animated(
+            manifest,
+            prepared,
+            &["taa", "temporalAntiAliasing", "temporal_anti_aliasing"],
+        );
     SceneVariants {
         has_shadows,
         has_vsm,
         has_ssr,
+        has_fog,
+        has_motion_vectors,
     }
 }
 
@@ -177,6 +253,19 @@ fn parse_manifest_value(manifest_json: &str) -> Result<Value, MaterialError> {
     })
 }
 
+fn compile_material_graph(
+    id: &str,
+    material: &Value,
+    manifest: &Value,
+    asset_root: Option<&Path>,
+    warnings: &mut Vec<String>,
+) -> Result<Compiled, MaterialError> {
+    compile_graph(material, manifest, asset_root, warnings).map_err(|source| MaterialError::Graph {
+        id: id.to_string(),
+        source,
+    })
+}
+
 pub fn generate_full(manifest_json: &str, options: &Options) -> Result<Output, MaterialError> {
     let manifest = parse_manifest_value(manifest_json)?;
     let material_overrides = manifest
@@ -184,8 +273,10 @@ pub fn generate_full(manifest_json: &str, options: &Options) -> Result<Output, M
         .and_then(Value::as_array)
         .ok_or(MaterialError::MissingOverrides)?;
     let usage = scan_usage(&manifest);
-    let scene_variants = resolve_scene_variants(&manifest);
-    let motion = select_motion_materials(manifest_json, &manifest)?;
+    let prepared = Prepared::from_json(manifest_json)?;
+    let scene_variants = resolve_scene_variants(&manifest, &prepared);
+    let motion = select_motion_materials(&prepared, &manifest);
+    let asset_root = options.asset_root.as_deref();
     let mut out = Output {
         shaders: Vec::new(),
         materials: Vec::new(),
@@ -198,20 +289,12 @@ pub fn generate_full(manifest_json: &str, options: &Options) -> Result<Output, M
             .and_then(Value::as_str)
             .ok_or(MaterialError::MissingMaterialId)?
             .to_string();
-        let compiled = compile_graph(
-            material,
-            &manifest,
-            options.asset_root.as_deref(),
-            &mut out.warnings,
-        )
-        .map_err(|source| MaterialError::Graph {
-            id: id.clone(),
-            source,
-        })?;
+        let compiled =
+            compile_material_graph(&id, material, &manifest, asset_root, &mut out.warnings)?;
         let kinds = collect_material_kinds(&id, &usage, &motion.all);
         let has_curl = motion.with_curl.iter().any(|entry| entry == &id);
-        let render = |shader_name: &str, kind: Kind| {
-            render_variant_source(shader_name, material, &compiled, kind, has_curl, scene_variants)
+        let render = |name: &str, kind: Kind| {
+            render_variant_source(name, material, &compiled, kind, has_curl, scene_variants)
         };
         let variants: Vec<Variant> = kinds
             .into_iter()

@@ -1,5 +1,5 @@
 use crate::binding::util::build_bindings;
-use crate::curl::util::encode_baked_curl_paths;
+use crate::curl::util::{encode_baked_curl_paths, encode_curl_binary};
 use crate::deformer::model::{BendStack, BendStep, DeformerParams};
 use crate::deformer::util::build_deformer_frame;
 use crate::lsystem::model::LSystem;
@@ -50,12 +50,22 @@ fn build_runtime_manifest(base: &Manifest) -> Manifest {
         render_settings: serde_json::Value::Null,
         textures: Vec::new(),
         baked_curl_paths: Vec::new(),
+        baked_curl_path_uris: Vec::new(),
+        baked_timelines_uri: None,
         images: Vec::new(),
     }
 }
 
 impl Scene {
     pub fn new(prepared: Arc<Prepared>, noise: Perlin) -> Self {
+        Self::new_with_motion(prepared, noise, Vec::new())
+    }
+
+    pub fn new_with_motion(
+        prepared: Arc<Prepared>,
+        noise: Perlin,
+        motion_datablocks: Vec<String>,
+    ) -> Self {
         let base = &prepared.manifest;
         let bindings = build_bindings(&base.bindings);
         let mut datablock_scales = Vec::new();
@@ -87,7 +97,7 @@ impl Scene {
             generators: Vec::new(),
             cloner_scratch: build_empty_cloner_scratch(),
             curl_paths: HashMap::new(),
-            motion_datablocks: Vec::new(),
+            motion_datablocks,
             is_motion_refresh: false,
             lsystems: HashMap::new(),
             datablock_channels,
@@ -327,6 +337,18 @@ impl Scene {
                 let built = self.curl_paths[key].curl.paths.as_ref()?;
                 let node = &self.manifest.nodes.get(key.node)?.uid;
                 encode_baked_curl_paths(node, key.slot, built)
+            })
+            .collect()
+    }
+
+    pub fn collect_baked_curl_binaries(&self) -> Vec<Vec<u8>> {
+        let mut keys: Vec<_> = self.curl_paths.keys().copied().collect();
+        keys.sort_by_key(|key| (key.node, key.slot));
+        keys.iter()
+            .filter_map(|key| {
+                let built = self.curl_paths[key].curl.paths.as_ref()?;
+                let node = &self.manifest.nodes.get(key.node)?.uid;
+                encode_curl_binary(node, key.slot, built)
             })
             .collect()
     }

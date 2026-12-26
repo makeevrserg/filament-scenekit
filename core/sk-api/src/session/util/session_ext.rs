@@ -1,26 +1,16 @@
 use crate::description::util::build_description;
-use crate::frame::model::{Published, Publisher};
-use crate::session::model::{Session, SessionError};
+use crate::frame::model::Published;
+use crate::session::model::{PreparedSession, Session, SessionError};
 use crate::v1::command::Action;
 use crate::v1::{Command, SceneDescription};
 use prost::Message;
-use sk_core::scene::model::{Prepared, Scene};
+use sk_core::scene::model::Scene;
 use sk_core::value::model::Value;
-use std::sync::Arc;
 use std::time::Duration;
 
 impl Session {
     pub fn load(json: impl AsRef<str>) -> Result<Self, SessionError> {
-        let prepared = Arc::new(Prepared::from_json(json.as_ref())?);
-        let scene = Scene::from_prepared(Arc::clone(&prepared));
-        let publisher = Publisher::new(prepared.manifest());
-        Ok(Self {
-            initial: None,
-            scene,
-            prepared,
-            publisher,
-            is_pristine: true,
-        })
+        Ok(PreparedSession::load(json, &[])?.start(&[]))
     }
 
     fn snapshot_initial(&mut self) {
@@ -29,7 +19,7 @@ impl Session {
         }
     }
 
-    fn update_motion(&mut self, positions: &[u32]) {
+    pub fn update_motion(&mut self, positions: &[u32]) {
         let blocks = &self.prepared.manifest().datablocks;
         let datablocks: Vec<String> = positions
             .iter()

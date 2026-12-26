@@ -1,12 +1,10 @@
-use crate::astc::model::{AstcError, PsnrScore};
+use crate::astc::model::{AstcBlockSize, AstcError, PsnrScore};
 use crate::pixel::model::Rgba8;
 use crate::pixel::util::BYTES_PER_PIXEL;
 
 const IDENTIFIER: [u8; 12] = [
     0xAB, 0x4B, 0x54, 0x58, 0x20, 0x32, 0x30, 0xBB, 0x0D, 0x0A, 0x1A, 0x0A,
 ];
-const VK_FORMAT_ASTC_4X4_UNORM: u32 = 157;
-const VK_FORMAT_ASTC_4X4_SRGB: u32 = 158;
 const VK_FORMAT_AT: usize = 12;
 const WIDTH_AT: usize = 20;
 const HEIGHT_AT: usize = 24;
@@ -17,7 +15,6 @@ const LEVEL_COUNT_AT: usize = 40;
 const SUPERCOMPRESSION_AT: usize = 44;
 const LEVEL_INDEX_AT: usize = 80;
 const LEVEL_INDEX_BYTES: usize = 24;
-const BLOCK_EDGE: u32 = 4;
 const BLOCK_BYTES: u64 = 16;
 const MAX_PSNR: f64 = 100.0;
 const CHANNEL_MAX: f64 = 255.0;
@@ -48,18 +45,17 @@ pub(crate) fn verify_astc_layout(
     width: u32,
     height: u32,
     is_srgb: bool,
+    block_size: AstcBlockSize,
 ) -> Result<(), AstcError> {
     if !bytes.starts_with(&IDENTIFIER) {
         return Err(AstcError::NotKtx2);
     }
-    let expected_format = if is_srgb {
-        VK_FORMAT_ASTC_4X4_SRGB
-    } else {
-        VK_FORMAT_ASTC_4X4_UNORM
-    };
+    let expected_format = block_size.vk_format(is_srgb);
     let levels = read_u32(bytes, LEVEL_COUNT_AT)?;
     let expected_levels = u32::BITS - width.max(height).leading_zeros();
-    let matches = read_u32(bytes, VK_FORMAT_AT)? == expected_format
+    let matches = width > 0
+        && height > 0
+        && read_u32(bytes, VK_FORMAT_AT)? == expected_format
         && read_u32(bytes, WIDTH_AT)? == width
         && read_u32(bytes, HEIGHT_AT)? == height
         && read_u32(bytes, DEPTH_AT)? == 0
@@ -71,19 +67,24 @@ pub(crate) fn verify_astc_layout(
         return Err(AstcError::InvalidHeader {
             width,
             height,
+            block_size: block_size.label(),
             expected_levels,
         });
     }
+    let block_edge = block_size.edge();
     for level in 0..levels {
         let entry = LEVEL_INDEX_AT + level as usize * LEVEL_INDEX_BYTES;
         let offset = read_u64(bytes, entry)?;
         let length = read_u64(bytes, entry + 8)?;
         let level_width = width >> level;
         let level_height = height >> level;
-        let blocks_x = u64::from(level_width.max(1).div_ceil(BLOCK_EDGE));
-        let blocks_y = u64::from(level_height.max(1).div_ceil(BLOCK_EDGE));
-        let blocks = blocks_x * blocks_y;
-        if length != blocks * BLOCK_BYTES || offset + length > bytes.len() as u64 {
+        let blocks_x = u64::from(level_width.max(1).div_ceil(block_edge));
+        let blocks_y = u64::from(level_height.max(1).div_ceil(block_edge));
+        let expected_length = blocks_x * blocks_y * BLOCK_BYTES;
+        let is_out_of_bounds = offset
+            .checked_add(length)
+            .is_none_or(|end| end > bytes.len() as u64);
+        if length != expected_length || is_out_of_bounds {
             return Err(AstcError::InvalidLevel { level });
         }
     }

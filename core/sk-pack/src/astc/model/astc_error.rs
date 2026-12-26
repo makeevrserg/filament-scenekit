@@ -23,11 +23,12 @@ pub enum AstcError {
     #[error("ASTC KTX2 is truncated")]
     Truncated,
     #[error(
-        "ASTC KTX2 header does not describe a {width}x{height} 4x4 texture with {expected_levels} levels"
+        "ASTC KTX2 header does not describe a {width}x{height} {block_size} texture with {expected_levels} levels"
     )]
     InvalidHeader {
         width: u32,
         height: u32,
+        block_size: &'static str,
         expected_levels: u32,
     },
     #[error("ASTC KTX2 level {level} has an unexpected size or range")]

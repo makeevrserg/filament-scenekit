@@ -5,6 +5,8 @@ use sk_core::scene::model::{ModuleOutput, Scene};
 
 pub(crate) const NODE_ROW_BYTES: usize = 16 * size_of::<f32>();
 pub(crate) const COLOR_ROW_BYTES: usize = 4 * size_of::<f32>();
+const BASIS_FLOATS: usize = 12;
+const BASIS_BYTES: usize = BASIS_FLOATS * size_of::<f32>();
 const UNIT_SCALE: [f32; 3] = [1.0; 3];
 const CHUNK_FLOATS: usize = 16;
 
@@ -51,6 +53,36 @@ pub(crate) fn store_floats(out: &mut [u8], values: &[f32]) -> bool {
         .fold(false, |overwritten, (target, chunk)| {
             store_chunk(target, chunk, overwritten)
         })
+}
+
+pub(crate) fn update_module_basis(basis: &mut Vec<u32>, transform_bytes: &[u8]) -> bool {
+    let (rows, _) = transform_bytes.as_chunks::<NODE_ROW_BYTES>();
+    let expected_len = rows.len() * BASIS_FLOATS;
+    let has_matching_len = !basis.is_empty() && basis.len() == expected_len;
+    if !has_matching_len {
+        basis.clear();
+        basis.reserve(expected_len);
+        for row in rows {
+            let (words, _) = row[..BASIS_BYTES].as_chunks::<{ size_of::<u32>() }>();
+            for word in words {
+                basis.push(u32::from_le_bytes(*word));
+            }
+        }
+        return false;
+    }
+    let mut unchanged = true;
+    for (row_index, row) in rows.iter().enumerate() {
+        let row_basis = &mut basis[row_index * BASIS_FLOATS..(row_index + 1) * BASIS_FLOATS];
+        let (words, _) = row[..BASIS_BYTES].as_chunks::<{ size_of::<u32>() }>();
+        for (stored, word) in row_basis.iter_mut().zip(words) {
+            let next = u32::from_le_bytes(*word);
+            if *stored != next {
+                *stored = next;
+                unchanged = false;
+            }
+        }
+    }
+    unchanged
 }
 
 pub(crate) fn scale_columns(mut transform: [f32; 16], scale: Option<[f32; 3]>) -> [f32; 16] {

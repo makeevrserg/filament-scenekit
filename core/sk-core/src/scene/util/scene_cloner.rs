@@ -6,7 +6,9 @@ use crate::manifest::model::ClonerDef;
 use crate::math::model::Mat4;
 use crate::math::util::{build_mat4_from_trs, build_quat_from_euler_xyz_degrees};
 use crate::motion::model::{ModuleSlot, MotionInput};
-use crate::motion::util::{build_empty_motion_state, update_motion_output};
+use crate::motion::util::{
+    build_empty_motion_state, try_update_motion_uniforms, update_motion_output,
+};
 use crate::scene::model::{
     ClonerScratch, ClonerTarget, Context, CurlSlotKey, GeneratorOutput, Instance, MeshTraversal,
     SourceMesh,
@@ -193,6 +195,47 @@ fn write_cloner_transforms(
             }
         }
     }
+}
+
+pub(crate) fn try_update_cloner_motion_fast(
+    ctx: &Context<'_>,
+    target: &ClonerTarget<'_>,
+    id: &str,
+    def: &ClonerDef,
+    scratch: &ClonerScratch,
+    curl_paths: &HashMap<CurlSlotKey, EffectorCache>,
+    output: &mut GeneratorOutput,
+) -> bool {
+    let Some(program) = target.motion else {
+        return false;
+    };
+    let node_index = target.node;
+    let Some(state) = scratch.motion.get(&node_index) else {
+        return false;
+    };
+    let key = CurlSlotKey {
+        node: node_index,
+        slot: program.select_curl_slot(),
+    };
+    let Some(caches) = curl_paths.get(&key) else {
+        return false;
+    };
+    let slots = prepare_cloner_slots(ctx, node_index, def, output);
+    let cloner_world = ctx.worlds[node_index];
+    let input = MotionInput {
+        program,
+        cloner: def,
+        cloner_world: &cloner_world,
+        instances: &[],
+        selection: &[],
+        slots: &slots,
+    };
+    if !try_update_motion_uniforms(ctx, &input, caches, state, &mut output.modules) {
+        return false;
+    }
+    replace_text(&mut output.id, id);
+    replace_text(&mut output.node, &ctx.manifest.nodes[node_index].uid);
+    true
 }
 
 pub(crate) fn update_cloner_output(

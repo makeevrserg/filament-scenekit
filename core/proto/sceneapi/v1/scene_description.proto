@@ -19,6 +19,8 @@ message SceneDescription {
   repeated string baked_texture_uris = 12;
   // ASTC 4x4 KTX2 file with a full mip chain of each entry in texture_uris; empty when the scene ships no ASTC variant.
   repeated string baked_astc_texture_uris = 13;
+  // Binary SKC1 baked curl path files written by sk-pack; empty when none are baked.
+  repeated string baked_curl_path_uris = 14;
 }
 
 enum NodeKind {

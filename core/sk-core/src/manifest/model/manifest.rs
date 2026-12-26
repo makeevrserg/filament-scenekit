@@ -26,4 +26,6 @@ pub struct Manifest {
     pub textures: Vec<Texture>,
     pub images: Vec<Image>,
     pub baked_curl_paths: Vec<BakedCurlPaths>,
+    pub baked_curl_path_uris: Vec<String>,
+    pub baked_timelines_uri: Option<String>,
 }

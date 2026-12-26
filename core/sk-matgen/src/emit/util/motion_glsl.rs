@@ -83,7 +83,7 @@ pub(crate) fn build_motion_pass_source(name: &str, has_curl: bool) -> String {
     depthCulling : false,
     shadowMultiplier : false,
     flipUV : false,
-    variantFilter : [ skinning, stereo, shadowReceiver, vsm, ssr, fog ],
+    variantFilter : [ skinning, stereo, shadowReceiver, vsm, ssr, fog, motionVectors ],
     parameters : [
         {{ type : sampler2d, format : float, precision : high, name : instanceTransforms }},
         {{ type : float4[{UNIFORM_SLOTS}], name : motion, precision : high }}

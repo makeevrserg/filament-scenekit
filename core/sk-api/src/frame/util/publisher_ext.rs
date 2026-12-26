@@ -70,6 +70,12 @@ impl Publisher {
 
     pub(crate) fn mark_scene_replaced(&mut self) {
         self.is_scene_replaced = true;
+        for modules in &mut self.modules {
+            for track in modules {
+                track.basis.clear();
+                track.positions_only = false;
+            }
+        }
     }
 
     pub(crate) fn data(&self) -> &[u8] {

@@ -7,7 +7,12 @@ const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 const JPEG_SIGNATURE: [u8; 3] = [0xFF, 0xD8, 0xFF];
 pub(crate) const BYTES_PER_PIXEL: usize = 4;
 
-fn create_rgba8(width: u32, height: u32, pixels: Vec<u8>) -> Result<Rgba8, PixelError> {
+fn create_rgba8(
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+    has_source_alpha: bool,
+) -> Result<Rgba8, PixelError> {
     if pixels.len() != width as usize * height as usize * BYTES_PER_PIXEL {
         return Err(PixelError::SizeMismatch);
     }
@@ -15,6 +20,7 @@ fn create_rgba8(width: u32, height: u32, pixels: Vec<u8>) -> Result<Rgba8, Pixel
         width,
         height,
         pixels,
+        has_source_alpha,
     })
 }
 
@@ -42,7 +48,12 @@ fn decode_jpeg(bytes: &[u8]) -> Result<Rgba8, PixelError> {
             });
         }
     };
-    create_rgba8(u32::from(info.width), u32::from(info.height), pixels)
+    create_rgba8(
+        u32::from(info.width),
+        u32::from(info.height),
+        pixels,
+        false,
+    )
 }
 
 pub(crate) fn decode_png(bytes: &[u8]) -> Result<Rgba8, PixelError> {
@@ -88,7 +99,11 @@ pub(crate) fn decode_png(bytes: &[u8]) -> Result<Rgba8, PixelError> {
             .collect(),
         ColorType::Indexed => return Err(PixelError::UnexpandedPalette),
     };
-    create_rgba8(frame.width, frame.height, pixels)
+    let has_source_alpha = matches!(
+        frame.color_type,
+        ColorType::Rgba | ColorType::GrayscaleAlpha
+    );
+    create_rgba8(frame.width, frame.height, pixels, has_source_alpha)
 }
 
 pub(crate) fn decode_image(bytes: &[u8]) -> Result<Rgba8, PixelError> {

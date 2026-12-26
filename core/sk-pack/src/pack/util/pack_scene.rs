@@ -1,14 +1,16 @@
 use crate::astc::model::Basisu;
 use crate::pack::model::{BakeTools, PackError};
 use crate::pack::util::{
-    ASTC_DIR, MANIFEST_FILE, MESHES_DIR, PACKED_DIR, STAGING_DIR, TEXTURES_DIR, WORK_DIR,
-    bake_curl_paths, bake_meshes, bake_textures, collect_used_images, create_dir,
-    format_texture_report, pack_material_params, remove_dir, write_bytes,
+    ASTC_DIR, CURLS_DIR, MANIFEST_FILE, MESHES_DIR, PACKED_DIR, STAGING_DIR, TEXTURES_DIR,
+    TIMELINES_FILE, WORK_DIR, bake_curl_paths, bake_meshes, bake_textures,
+    collect_optimization_warnings, collect_used_images, create_dir, format_texture_report,
+    pack_material_params, remove_dir, write_bytes,
 };
 use crate::verify::util::verify_same_scene;
 use serde_json::Value;
-use sk_core::manifest::model::Manifest;
+use sk_core::manifest::model::{Manifest, Timeline};
 use sk_core::process::api::ToolRunner;
+use sk_core::timeline::util::encode_timelines;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
@@ -30,6 +32,53 @@ fn serialize_tree(tree: &Value) -> Result<String, PackError> {
     serde_json::to_string(tree).map_err(|error| PackError::SerializeJson {
         source: Box::new(error),
     })
+}
+
+fn write_baked_timelines(
+    staging: &Path,
+    timelines: &[Timeline],
+    tree: &mut Value,
+) -> Result<Option<Vec<u8>>, PackError> {
+    let root = tree.as_object_mut().ok_or(PackError::MissingField {
+        part: "root object".to_string(),
+    })?;
+    if timelines.is_empty() {
+        root.remove("bakedTimelinesUri");
+        return Ok(None);
+    }
+    let blob = encode_timelines(timelines)?;
+    write_bytes(&staging.join(TIMELINES_FILE), &blob)?;
+    root.remove("timelines");
+    root.insert(
+        "bakedTimelinesUri".to_string(),
+        Value::String(format!("{PACKED_DIR}/{TIMELINES_FILE}")),
+    );
+    Ok(Some(blob))
+}
+
+fn write_baked_curls(
+    staging: &Path,
+    curls: &[Vec<u8>],
+    tree: &mut Value,
+) -> Result<String, PackError> {
+    let root = tree.as_object_mut().ok_or(PackError::MissingField {
+        part: "root object".to_string(),
+    })?;
+    root.remove("bakedCurlPaths");
+    if curls.is_empty() {
+        root.remove("bakedCurlPathUris");
+        return serialize_tree(tree);
+    }
+    let curls_dir = staging.join(CURLS_DIR);
+    create_dir(&curls_dir)?;
+    let mut uris = Vec::with_capacity(curls.len());
+    for (index, blob) in curls.iter().enumerate() {
+        let name = format!("{index}.skcurl");
+        write_bytes(&curls_dir.join(&name), blob)?;
+        uris.push(Value::String(format!("{PACKED_DIR}/{CURLS_DIR}/{name}")));
+    }
+    root.insert("bakedCurlPathUris".to_string(), Value::Array(uris));
+    serialize_tree(tree)
 }
 
 pub fn pack_scene(
@@ -60,22 +109,11 @@ pub fn pack_scene(
     remove_dir(&staging.join(WORK_DIR))?;
     let meshes = bake_meshes(folder, &staging, &manifest, &mut tree)?;
     let params = pack_material_params(folder, &staging)?;
-    let packed = serialize_tree(&tree)?;
-    let curls = bake_curl_paths(&packed)?;
-    let packed = if curls.is_empty() {
-        packed
-    } else {
-        let value = serde_json::to_value(&curls).map_err(|error| PackError::SerializeJson {
-            source: Box::new(error),
-        })?;
-        tree.as_object_mut()
-            .ok_or(PackError::MissingField {
-                part: "root object".to_string(),
-            })?
-            .insert("bakedCurlPaths".to_string(), value);
-        serialize_tree(&tree)?
-    };
-    verify_same_scene(&source, &packed)?;
+    let prelim = serialize_tree(&tree)?;
+    let curls = bake_curl_paths(&prelim)?;
+    let timelines = write_baked_timelines(&staging, &manifest.timelines, &mut tree)?;
+    let packed = write_baked_curls(&staging, &curls, &mut tree)?;
+    verify_same_scene(&source, &packed, timelines.as_deref(), &curls, &staging)?;
     write_bytes(&staging.join(MANIFEST_FILE), packed.as_bytes())?;
     let target = folder.join(PACKED_DIR);
     remove_dir(&target)?;
@@ -83,16 +121,20 @@ pub fn pack_scene(
         path: target,
         source: Box::new(error),
     })?;
+    let timeline_bytes = timelines.as_ref().map_or(0, Vec::len);
     let summary = format!(
-        "packed {}: manifest {} -> {} bytes, {} textures, {meshes} meshes, {params} material params, {} baked curl paths",
+        "packed {}: manifest {} -> {} bytes, timelines {} bytes, {} textures, {meshes} meshes, {params} material params, {} baked curl paths",
         folder.display(),
         source.len(),
         packed.len(),
+        timeline_bytes,
         textures.len(),
         curls.len()
     );
+    let warnings = collect_optimization_warnings(folder, &manifest, &textures)?;
     let lines: Vec<String> = std::iter::once(summary)
         .chain(format_texture_report(&textures))
+        .chain(warnings)
         .collect();
     Ok(lines.join("\n"))
 }

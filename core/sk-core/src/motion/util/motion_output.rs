@@ -144,6 +144,52 @@ pub(crate) fn build_empty_motion_state() -> MotionState {
     }
 }
 
+pub(crate) fn try_update_motion_uniforms(
+    ctx: &Context,
+    input: &MotionInput,
+    caches: &EffectorCache,
+    state: &MotionState,
+    modules: &mut [ModuleOutput],
+) -> bool {
+    let Distribution::Grid(grid) = &input.cloner.distribution else {
+        return false;
+    };
+    let count: usize = grid.count.iter().map(|&axis| axis as usize).product();
+    let is_table_ready = state.revision > 0
+        && state.count == count
+        && state.slots.as_slice() == input.slots
+        && !modules.is_empty()
+        && modules.iter().all(|module| module.motion.is_some());
+    if !is_table_ready {
+        return false;
+    }
+    let curl_params = match input.program.curl {
+        Some(curl_slot) => {
+            let EffectorParams::Curl(params) = &ctx.manifest.effectors[curl_slot.effector].params
+            else {
+                return false;
+            };
+            let is_curl_ready = caches.curl.paths.as_ref().is_some_and(|paths| {
+                paths.is_ready_for_motion(params, count, input.program.path_points)
+            });
+            if !is_curl_ready {
+                return false;
+            }
+            Some(params)
+        }
+        None => None,
+    };
+    let uniforms = build_motion_uniforms(ctx, input, grid, curl_params);
+    for motion in modules
+        .iter_mut()
+        .filter_map(|module| module.motion.as_mut())
+    {
+        motion.uniforms.clear();
+        motion.uniforms.extend_from_slice(&uniforms);
+    }
+    true
+}
+
 pub(crate) fn update_motion_output(
     ctx: &Context,
     input: &MotionInput,

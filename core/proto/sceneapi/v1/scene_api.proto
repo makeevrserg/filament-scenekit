@@ -84,6 +84,8 @@ message ModuleFrame {
   uint64 revision = 7;
   // Present when the clones move on the GPU; transforms is then empty.
   optional MotionFrame motion = 8;
+  // True when transforms match the previous published frame in columns 0..2 (first 12 floats of every clone).
+  bool positions_only = 9;
 }
 
 message MotionFrame {
