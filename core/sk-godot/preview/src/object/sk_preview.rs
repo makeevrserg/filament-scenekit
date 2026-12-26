@@ -245,12 +245,11 @@ impl SkPreview {
         state: &mut PreviewState,
         root: &mut Gd<Node3D>,
         nodes: &[VarDictionary],
-    ) -> i64 {
+    ) {
         let Some(mut core) = state.core.clone() else {
-            return 0;
+            return;
         };
         let generators = core.bind_mut().generators();
-        let mut total = 0;
         for generator in generators.iter_shared() {
             let Ok(generator) = generator.try_to::<VarDictionary>() else {
                 continue;
@@ -280,10 +279,18 @@ impl SkPreview {
                     generator: generator.read_text("id"),
                     symbol: module.read_text("symbol"),
                 });
-                total += module.read_number("count", 0.0) as i64;
             }
         }
-        total
+    }
+
+    fn count_instances(core: &mut Gd<SkCore>) -> i64 {
+        let generators = core.bind_mut().generators();
+        generators
+            .iter_shared()
+            .filter_map(|generator| generator.try_to::<VarDictionary>().ok())
+            .flat_map(|generator| generator.read_sections("modules"))
+            .map(|module| module.read_number("count", 0.0) as i64)
+            .sum()
     }
 
     fn resolve_active_camera(state: &mut PreviewState, nodes: &[VarDictionary]) {
@@ -382,8 +389,12 @@ impl SkPreview {
         let nodes = state.manifest.read_sections("nodes");
         let hidden = collect_hidden_indices(&state.manifest, &nodes);
         Self::build_node_visuals(state, root, &nodes, &hidden);
-        let total = Self::build_cloner_modules(state, root, &nodes);
-        state.instances = total;
+        Self::build_cloner_modules(state, root, &nodes);
+        state.has_visuals = true;
+    }
+
+    fn build_view(state: &mut PreviewState, root: &mut Gd<Node3D>) {
+        let nodes = state.manifest.read_sections("nodes");
         Self::resolve_active_camera(state, &nodes);
         if !GodotEngine::singleton().is_editor_hint() {
             Self::disable_scene_cameras(root.get_parent(), root);
@@ -392,8 +403,36 @@ impl SkPreview {
         }
     }
 
+    fn build_root(owner: &mut Gd<Node3D>, is_drawn: bool) -> Gd<Node3D> {
+        let mut root = Node3D::new_alloc();
+        root.set_name("_SKPreview");
+        root.set_visible(is_drawn);
+        Self::add_internal_child(owner, &root);
+        root
+    }
+
+    fn read_scene_entries(state: &mut PreviewState) {
+        state.datablocks.clear();
+        for entry in state.manifest.read_sections("datablocks") {
+            state.datablocks.insert(entry.read_text("uid"), entry);
+        }
+        state.material_defs.clear();
+        for entry in state.manifest.read_sections("materialOverrides") {
+            state.material_defs.insert(entry.read_text("id"), entry);
+        }
+    }
+
+    fn start_simulation(state: &mut PreviewState, core: &mut Gd<SkCore>, values: &VarDictionary) {
+        for (id, value) in values.iter_shared() {
+            core.bind_mut().set_binding(id.stringify(), value);
+        }
+        core.bind_mut().tick(0.0);
+        Self::apply_state(state);
+    }
+
     fn clear_state(state: &mut PreviewState) {
         state.is_ready = false;
+        state.has_visuals = false;
         state.free_camera = false;
         let root = state.root.take().filter(Gd::is_instance_valid);
         if let Some(root) = root {
@@ -434,11 +473,18 @@ impl SkPreview {
         }
     }
 
-    fn apply_properties(state: &PreviewState, core: &Gd<SkCore>) {
-        let properties = core.bind().properties();
-        if properties.is_empty() {
+    fn apply_camera_angle(state: &PreviewState, properties: &VarDictionary) {
+        let Some(mut camera) = state.camera.clone().filter(|_| !state.camera_id.is_empty()) else {
             return;
+        };
+        let fov_key = format!("/cameras/{}/yfov", state.camera_id);
+        if let Some(yfov) = properties.read_value(&fov_key) {
+            let yfov = yfov.try_to_relaxed::<f64>().unwrap_or(0.785);
+            camera.set_fov(rad_to_deg(yfov).clamp(5.0, 170.0) as f32);
         }
+    }
+
+    fn apply_visual_properties(state: &PreviewState, properties: &VarDictionary) {
         for entry in &state.watch {
             if let Some(value) = properties.read_value(&entry.pointer) {
                 SkMatShader::apply_property(
@@ -449,15 +495,7 @@ impl SkPreview {
                 );
             }
         }
-        Self::apply_light_properties(state, &properties);
-        let has_camera_id = !state.camera_id.is_empty();
-        if let Some(mut camera) = state.camera.clone() && has_camera_id {
-            let fov_key = format!("/cameras/{}/yfov", state.camera_id);
-            if let Some(yfov) = properties.read_value(&fov_key) {
-                let yfov = yfov.try_to_relaxed::<f64>().unwrap_or(0.785);
-                camera.set_fov(rad_to_deg(yfov).clamp(5.0, 170.0) as f32);
-            }
-        }
+        Self::apply_light_properties(state, properties);
         let Some(mut environment) = state.environment.clone() else {
             return;
         };
@@ -470,14 +508,8 @@ impl SkPreview {
         environment.set_adjustment_saturation(saturation.clamp(0.0, 2.0) as f32);
     }
 
-    fn apply_state(state: &mut PreviewState) {
-        let Some(mut core) = state.core.clone() else {
-            return;
-        };
-        let started = Instant::now();
-        let worlds = core.bind_mut().node_worlds();
+    fn apply_visuals(state: &mut PreviewState, core: &mut Gd<SkCore>, worlds: &[f32]) {
         let visible = core.bind_mut().node_visible();
-        let worlds = worlds.as_slice();
         let visible = visible.as_slice();
         let is_visible = |index: usize| visible.get(index) == Some(&1);
         for node in &mut state.mesh_nodes {
@@ -506,7 +538,21 @@ impl SkPreview {
             total += i64::from(count);
         }
         state.instances = total;
-        Self::apply_properties(state, &core);
+    }
+
+    fn apply_state(state: &mut PreviewState) {
+        let Some(mut core) = state.core.clone() else {
+            return;
+        };
+        let started = Instant::now();
+        let worlds = core.bind_mut().node_worlds();
+        let worlds = worlds.as_slice();
+        let properties = core.bind().properties();
+        if state.is_drawn {
+            Self::apply_visuals(state, &mut core, worlds);
+            Self::apply_visual_properties(state, &properties);
+        }
+        Self::apply_camera_angle(state, &properties);
         let is_free_camera = state.free_camera;
         let camera_index = state
             .camera_index
@@ -577,30 +623,26 @@ impl SkPreview {
             let clip_seconds = built.read_section("clip_durations").read_number(&clip_id, 0.0);
             state.clip_duration = Duration::try_from_secs_f64(clip_seconds).unwrap_or_default();
         }
-        let mut root = Node3D::new_alloc();
-        root.set_name("_SKPreview");
-        owner
-            .add_child_ex(&root)
-            .force_readable_name(false)
-            .internal(InternalMode::FRONT)
-            .done();
+        let mut root = Self::build_root(&mut owner, state.is_drawn);
         state.root = Some(root.clone());
-        state.datablocks.clear();
-        for entry in state.manifest.read_sections("datablocks") {
-            state.datablocks.insert(entry.read_text("uid"), entry);
+        Self::read_scene_entries(&mut state);
+        state.instances = Self::count_instances(&mut core);
+        if state.is_drawn {
+            Self::build_visuals(&mut state, &mut root);
         }
-        state.material_defs.clear();
-        for entry in state.manifest.read_sections("materialOverrides") {
-            state.material_defs.insert(entry.read_text("id"), entry);
-        }
-        Self::build_visuals(&mut state, &mut root);
-        for (id, value) in values.iter_shared() {
-            core.bind_mut().set_binding(id.stringify(), value);
-        }
-        core.bind_mut().tick(0.0);
-        Self::apply_state(&mut state);
+        Self::build_view(&mut state, &mut root);
+        Self::start_simulation(&mut state, &mut core, &values);
         state.is_ready = true;
         true
+    }
+
+    #[func]
+    fn restart(&self, values: VarDictionary) {
+        let mut state = self.state.borrow_mut();
+        if let (Some(mut core), true) = (state.core.clone(), state.is_ready) {
+            core.bind_mut().reset();
+            Self::start_simulation(&mut state, &mut core, &values);
+        }
     }
 
     #[func]
@@ -630,22 +672,52 @@ impl SkPreview {
     }
 
     #[func]
-    fn scrub(&self, seconds: f64) {
-        let mut state = self.state.borrow_mut();
-        let Some(mut core) = state.core.clone() else {
-            return;
-        };
+    fn resolve_scrub_bindings(&self, seconds: f64) -> VarDictionary {
+        let state = self.state.borrow();
         if !state.is_ready || !state.is_scrubbing {
-            return;
+            return VarDictionary::new();
         }
         let fraction = if state.clip_duration.is_zero() {
             0.0
         } else {
             seconds.div(state.clip_duration.as_secs_f64()).clamp(0.0, 1.0)
         };
-        core.bind_mut()
-            .set_binding(GString::from(Self::SCRUB_BINDING), fraction.to_variant());
+        vdict! { Self::SCRUB_BINDING => fraction }
+    }
+
+    #[func]
+    fn scrub(&self, seconds: f64) {
+        let bindings = self.resolve_scrub_bindings(seconds);
+        let mut state = self.state.borrow_mut();
+        let Some(mut core) = state.core.clone() else {
+            return;
+        };
+        if bindings.is_empty() {
+            return;
+        }
+        for (id, value) in bindings.iter_shared() {
+            core.bind_mut().set_binding(id.stringify(), value);
+        }
         Self::step_state(&mut state, Duration::ZERO);
+    }
+
+    #[func]
+    fn set_drawn(&self, is_drawn: bool) {
+        let mut state = self.state.borrow_mut();
+        if state.is_drawn == is_drawn {
+            return;
+        }
+        state.is_drawn = is_drawn;
+        let Some(mut root) = state.root.clone().filter(Gd::is_instance_valid) else {
+            return;
+        };
+        if is_drawn && state.is_ready {
+            if !state.has_visuals {
+                Self::build_visuals(&mut state, &mut root);
+            }
+            Self::apply_state(&mut state);
+        }
+        root.set_visible(is_drawn);
     }
 
     #[func]

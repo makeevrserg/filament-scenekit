@@ -12,10 +12,12 @@ pub mod model {
     pub use frame::Frame;
     pub use frame_size::FrameSize;
     pub use renderer_error::RendererError;
+    pub use view_camera::ViewCamera;
     mod binding_value;
     mod frame;
     mod frame_size;
     mod renderer_error;
+    mod view_camera;
 }
 
 pub mod system {

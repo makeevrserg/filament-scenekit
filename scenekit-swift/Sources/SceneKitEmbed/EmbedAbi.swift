@@ -3,7 +3,7 @@ import Metal
 import SceneKitRenderer
 
 private enum EmbedAbi {
-    static let version: UInt32 = 1
+    static let version: UInt32 = 2
     static let bytesPerPixel: Int = 4
     static let success: Int32 = 0
     static let failure: Int32 = -1
@@ -36,7 +36,7 @@ private func read(_ text: UnsafePointer<CChar>?, _ name: String) throws -> Strin
     return String(cString: text)
 }
 
-/// The version of these C functions. It changes when a function changes or goes away, not when one is added.
+/// The version of these C functions. It changes when a function changes, goes away, or is added and required.
 @_cdecl("ske_abi_version")
 public func skeAbiVersion() -> UInt32 { EmbedAbi.version }
 
@@ -108,8 +108,42 @@ public func skeSceneStep(_ scene: UnsafeMutableRawPointer?, _ seconds: Float) ->
     }
 }
 
-/// Draws the scene with its own camera into `rgba`: `width` * `height` * 4 bytes, RGBA8, sRGB, top row first.
+/// Fires a trigger; the next step runs it. Returns 0, or -1 when the scene refuses it.
+@_cdecl("ske_scene_fire")
+public func skeSceneFire(_ scene: UnsafeMutableRawPointer?, _ name: UnsafePointer<CChar>?) -> Int32 {
+    runOnLane { try borrow(scene).fireTrigger(read(name, "trigger name")) }
+}
+
+/// Draws the scene through this camera from now on, in place of its own camera.
 ///
+/// `model` is the camera to world matrix: 16 floats, column by column, the camera looks along -Z. `projection` is
+/// the matrix from the camera to clip space with z from -1 to 1: 16 doubles, column by column. `near` and `far` are
+/// the distances of its clip planes. Returns 0, or -1 when a matrix is missing.
+@_cdecl("ske_scene_set_camera")
+public func skeSceneSetCamera(
+    _ scene: UnsafeMutableRawPointer?,
+    _ model: UnsafePointer<Float>?,
+    _ projection: UnsafePointer<Double>?,
+    _ near: Double,
+    _ far: Double
+) -> Int32 {
+    runOnLane {
+        guard let model, let projection else {
+            throw EmbedError.argumentMissing("camera matrix")
+        }
+        let camera: ViewCamera = .init(
+            model: Array(UnsafeBufferPointer(start: model, count: ViewCamera.matrixSize)),
+            projection: Array(UnsafeBufferPointer(start: projection, count: ViewCamera.matrixSize)),
+            near: near,
+            far: far
+        )
+        try borrow(scene).setCamera(camera)
+    }
+}
+
+/// Draws the scene into `rgba`: `width` * `height` * 4 bytes, RGBA8, sRGB, top row first.
+///
+/// The camera is the one of ``skeSceneSetCamera(_:_:_:_:_:)``, or the camera of the scene when none was set.
 /// `length` is the size of `rgba` in bytes. Returns 0, or -1 when it fails.
 @_cdecl("ske_scene_render")
 public func skeSceneRender(

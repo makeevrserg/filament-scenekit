@@ -12,6 +12,8 @@ type DestroyScene = unsafe extern "C" fn(*mut c_void);
 type SetBool = unsafe extern "C" fn(*mut c_void, *const c_char, bool) -> i32;
 type SetNumber = unsafe extern "C" fn(*mut c_void, *const c_char, f64) -> i32;
 type SetText = unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char) -> i32;
+type FireTrigger = unsafe extern "C" fn(*mut c_void, *const c_char) -> i32;
+type SetCamera = unsafe extern "C" fn(*mut c_void, *const f32, *const f64, f64, f64) -> i32;
 type StepScene = unsafe extern "C" fn(*mut c_void, f32) -> i32;
 type RenderScene = unsafe extern "C" fn(*mut c_void, u32, u32, *mut u8, usize) -> i32;
 
@@ -23,6 +25,8 @@ pub(crate) struct RendererLibrary {
     pub(crate) set_bool: SetBool,
     pub(crate) set_number: SetNumber,
     pub(crate) set_text: SetText,
+    pub(crate) fire_trigger: FireTrigger,
+    pub(crate) set_camera: SetCamera,
     pub(crate) step_scene: StepScene,
     pub(crate) render_scene: RenderScene,
 }
@@ -82,6 +86,8 @@ impl RendererLibrary {
         let set_bool = Self::find_symbol(path, c"ske_scene_set_bool")?;
         let set_number = Self::find_symbol(path, c"ske_scene_set_number")?;
         let set_text = Self::find_symbol(path, c"ske_scene_set_text")?;
+        let fire_trigger = Self::find_symbol(path, c"ske_scene_fire")?;
+        let set_camera = Self::find_symbol(path, c"ske_scene_set_camera")?;
         let step_scene = Self::find_symbol(path, c"ske_scene_step")?;
         let render_scene = Self::find_symbol(path, c"ske_scene_render")?;
         // SAFETY: the version matches, so each symbol has the signature of its field in
@@ -94,6 +100,8 @@ impl RendererLibrary {
                 set_bool: mem::transmute::<NonNull<c_void>, SetBool>(set_bool),
                 set_number: mem::transmute::<NonNull<c_void>, SetNumber>(set_number),
                 set_text: mem::transmute::<NonNull<c_void>, SetText>(set_text),
+                fire_trigger: mem::transmute::<NonNull<c_void>, FireTrigger>(fire_trigger),
+                set_camera: mem::transmute::<NonNull<c_void>, SetCamera>(set_camera),
                 step_scene: mem::transmute::<NonNull<c_void>, StepScene>(step_scene),
                 render_scene: mem::transmute::<NonNull<c_void>, RenderScene>(render_scene),
             }
@@ -128,5 +136,5 @@ impl RendererLibrary {
         }
     }
 
-    const ABI_VERSION: u32 = 1;
+    const ABI_VERSION: u32 = 2;
 }

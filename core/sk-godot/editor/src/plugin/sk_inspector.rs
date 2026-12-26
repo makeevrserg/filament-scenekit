@@ -456,6 +456,61 @@ impl SkInspector {
         grid
     }
 
+    fn build_renderer_row(scene: &Gd<Node3D>) -> Gd<HBoxContainer> {
+        let choices = Self::RENDERERS.map(str::to_owned);
+        let mut picker = OptionButton::new_alloc();
+        for title in Self::RENDERER_TITLES {
+            picker.add_item(title);
+        }
+        let current = scene.read_property("preview_renderer");
+        select_option(&mut picker, &choices, &current.stringify().to_string());
+        let scene_ref = scene.clone();
+        let on_item_selected = Callable::from_fn("sk_signal_reaction", move |arguments: &[&Variant]| {
+            let index = usize::try_from(read_int_argument(arguments)).ok();
+            let choice = index.and_then(|index| choices.get(index));
+            let Some(choice) = choice.filter(|_| scene_ref.is_instance_valid()) else {
+                return;
+            };
+            let mut scene = scene_ref.clone();
+            scene.set("preview_renderer", &choice.to_variant());
+            EditorInterface::singleton().mark_scene_as_unsaved();
+        });
+        picker.clone().connect("item_selected", &on_item_selected);
+        let scene_ref = scene.clone();
+        let shown_picker = picker.clone();
+        let on_status_changed =
+            Callable::from_linked_fn("sk_signal_reaction", &picker, move |_: &[&Variant]| {
+                let choices = Self::RENDERERS.map(str::to_owned);
+                let current = scene_ref.read_property("preview_renderer").stringify();
+                select_option(&mut shown_picker.clone(), &choices, &current.to_string());
+            });
+        scene
+            .clone()
+            .connect("renderer_status_changed", &on_status_changed);
+        build_property_row("Renderer", picker.upcast::<Control>())
+    }
+
+    fn build_renderer_status(scene: &Gd<Node3D>) -> Gd<Label> {
+        let status = scene.read_property("renderer_status").stringify();
+        let mut label = Label::new_alloc();
+        label.set_autowrap_mode(AutowrapMode::WORD_SMART);
+        label.set_text(&status);
+        label.set_visible(!status.is_empty());
+        let shown_label = label.clone();
+        let on_status_changed =
+            Callable::from_linked_fn("sk_signal_reaction", &label, move |arguments: &[&Variant]| {
+                let status = arguments.first().map(|status| status.stringify());
+                let status = status.unwrap_or_default();
+                let mut label = shown_label.clone();
+                label.set_text(&status);
+                label.set_visible(!status.is_empty());
+            });
+        scene
+            .clone()
+            .connect("renderer_status_changed", &on_status_changed);
+        label
+    }
+
     fn build_inspector_panel(scene: &Gd<Node3D>) -> Gd<Control> {
         let scale = EditorInterface::singleton().get_editor_scale();
         let mut margin = MarginContainer::new_alloc();
@@ -488,6 +543,8 @@ impl SkInspector {
             scale,
         ));
         root.add_child(&status_label);
+        root.add_child(&Self::build_renderer_row(scene));
+        root.add_child(&Self::build_renderer_status(scene));
         if let Some(triggers) = Self::build_triggers_section(scene, scale) {
             root.add_child(&HSeparator::new_alloc());
             root.add_child(&triggers);
@@ -526,6 +583,9 @@ impl SkInspector {
         refresh_audit.invoke(read_last_audit(scene));
         margin.upcast::<Control>()
     }
+
+    const RENDERERS: [&'static str; 2] = ["godot", "filament"];
+    const RENDERER_TITLES: [&'static str; 2] = ["Godot", "Filament"];
 }
 
 #[godot_api]

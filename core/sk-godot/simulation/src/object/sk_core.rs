@@ -128,7 +128,7 @@ impl SkCore {
     }
 
     #[func]
-    fn reset(&mut self) -> bool {
+    pub fn reset(&mut self) -> bool {
         self.apply_action(Action::Reset(Reset {}), "reset")
     }
 

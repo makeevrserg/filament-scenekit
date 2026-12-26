@@ -12,6 +12,8 @@ use std::time::Duration;
 pub(crate) struct PreviewState {
     pub(crate) core: Option<Gd<SkCore>>,
     pub(crate) is_ready: bool,
+    pub(crate) is_drawn: bool,
+    pub(crate) has_visuals: bool,
     pub(crate) free_camera: bool,
     pub(crate) last_events: PackedStringArray,
     pub(crate) tick_duration: Duration,
@@ -42,6 +44,8 @@ impl PreviewState {
         Self {
             core: None,
             is_ready: false,
+            is_drawn: true,
+            has_visuals: false,
             free_camera: false,
             last_events: PackedStringArray::new(),
             tick_duration: Duration::ZERO,

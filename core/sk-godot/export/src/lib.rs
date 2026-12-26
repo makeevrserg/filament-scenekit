@@ -1,5 +1,5 @@
 pub mod model {
-    pub(crate) use current_binding::CurrentBinding;
+    pub use current_binding::CurrentBinding;
     pub(crate) use export_job_request::ExportJobRequest;
     pub(crate) use export_progress::ExportProgress;
     pub(crate) use export_step::{ExportStep, ExportStepKind, ToolStep};
@@ -10,7 +10,7 @@ pub mod model {
     pub(crate) use first_frame_error::FirstFrameError;
     pub(crate) use manifest_scene_parts::ManifestSceneParts;
     pub use scene_content::SceneContent;
-    pub(crate) use tool_resolution::ToolResolution;
+    pub use tool_resolution::ToolResolution;
     mod current_binding;
     mod export_job_request;
     mod export_progress;
@@ -34,15 +34,15 @@ pub mod object {
     mod sk_timelines;
 }
 
-pub(crate) mod scope {
-    pub(crate) use task_scope::TaskScope;
+pub mod scope {
+    pub use task_scope::TaskScope;
     mod task_scope;
 }
 
-pub(crate) mod usecase {
+pub mod usecase {
     pub(crate) use build_export_job_request_use_case::BuildExportJobRequestUseCase;
     pub(crate) use render_first_frame_use_case::RenderFirstFrameUseCase;
-    pub(crate) use resolve_export_tool_use_case::ResolveExportToolUseCase;
+    pub use resolve_export_tool_use_case::ResolveExportToolUseCase;
     pub(crate) use run_tool_step_use_case::RunToolStepUseCase;
     mod build_export_job_request_use_case;
     mod render_first_frame_use_case;
@@ -61,12 +61,12 @@ pub(crate) mod file {
     mod executable_permission_windows;
 }
 
-pub(crate) mod util {
+pub mod util {
     pub(crate) use animation_player_find::find_animation_player;
     pub(crate) use block_target_resolve::resolve_block_target;
     pub(crate) use channel_group::{add_combo_track, group_channel};
     pub(crate) use cloner_generator_build::build_cloner_generator;
-    pub(crate) use current_binding_read::read_current_bindings;
+    pub use current_binding_read::read_current_bindings;
     pub(crate) use failed_plan_build::build_failed_plan;
     pub(crate) use keyframe_build::{build_bezier_keys, convert_value, read_key_kind};
     pub(crate) use manifest_collect::collect_manifests;

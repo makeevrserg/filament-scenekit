@@ -218,17 +218,37 @@ The exporter looks for each tool in this order and uses the first file that exis
 2. The project setting `scenekit/export/matc_path` or `scenekit/export/basisu_path`, then the environment variable `SCENEKIT_MATC` or `SCENEKIT_BASISU`.
 3. `<SCENEKIT_ROOT>/tools/filament/bin/<tool>[.exe]`.
 
-When macOS refuses to run a downloaded tool because of its quarantine flag, the export fails with a message naming the command that removes it for the tools. The Filament renderer below carries the same flag, and with it the export writes no picture. This command removes the flag from the tools and the renderer: `xattr -dr com.apple.quarantine <addon>/bin/macos`. The exporter never removes the flag itself.
+When macOS refuses to run a downloaded tool because of its quarantine flag, the export fails with a message naming the command that removes it. The Filament renderer below carries the same flag, and with it the export writes no picture and the preview stays with Godot. The command removes the flag from the tools and the renderer: `xattr -dr com.apple.quarantine <addon>/bin/macos`. The addon never removes the flag itself.
 
-The Filament renderer that draws the first frame of an export is a library of its own:
+The Filament renderer that draws the first frame of an export and the Filament preview is a library of its own:
 
 ```text
 res://addons/scenekit/bin/macos/libSceneKitEmbed.dylib
 ```
 
-It is the renderer of `scenekit-swift` with Filament linked in, behind a small C interface. `sk-godot` loads it on the first export that needs it and keeps it until the editor quits, so restart the editor after replacing it. The library runs only on Apple silicon with macOS 14 or newer. The release zip carries it, with the license of swift-protobuf in `addons/scenekit/licenses/swift-protobuf/LICENSE`. Everything else works without it.
+It is the renderer of `scenekit-swift` with Filament linked in, behind a small C interface. `sk-godot` loads it on the first export or preview that needs it and keeps it until the editor quits, so restart the editor after replacing it. The library runs only on Apple silicon with macOS 14 or newer. The release zip carries it, with the license of swift-protobuf in `addons/scenekit/licenses/swift-protobuf/LICENSE`. Everything else works without it.
 
-A scene is a `.tscn` with one `SKScene` node (`extends Node3D`). Its inspector has a Preview group (`preview_enabled`, `preview_mode`, `playing`, `preview_clip`, `preview_time`, `preview_speed`). The preview instantiates `SKCore` (`load_json`, `tick`, `node_worlds`, `module_transforms`, `set_binding`, `fire`, ...) and draws Godot meshes; it is a preview, not the runtime renderer.
+A scene is a `.tscn` with one `SKScene` node (`extends Node3D`). Its inspector has a Preview group (`preview_enabled`, `preview_mode`, `preview_renderer`, `playing`, `preview_clip`, `preview_time`, `preview_speed`). The preview instantiates `SKCore` (`load_json`, `tick`, `node_worlds`, `module_transforms`, `set_binding`, `fire`, ...) and draws the scene with one of two renderers.
+
+### Preview renderer
+
+`preview_renderer` of `SKScene` chooses who draws the preview. The same choice is at the top of the scene's inspector panel. It is saved in the `.tscn`.
+
+| Value | What draws the scene |
+|---|---|
+| `godot` (default) | Godot meshes and materials that imitate the scene. It works on every platform and shows an edit at once, but colours, lights and materials differ from the app. |
+| `filament` | The Filament renderer of `scenekit-swift`, the one that draws the scene on Apple platforms. It draws in the same 3D viewport, through the camera of that viewport, in the editor and in the running project. |
+
+Bindings, triggers, Play, speed, restart and the animation mode work the same with both. Switching to Filament starts the scene from its beginning. The grid, the gizmos and the selection outline stay on top of the Filament picture.
+
+- **Delay after an edit.** Filament needs the exported form of the scene, so every edit is prepared in the background. The panel says so, and until the new version is ready the viewport shows the previous one, or the Godot preview when there is none yet. Only materials whose shader changed are compiled again. The first preparation of a scene compiles all of them and takes seconds.
+- **Cache.** The compiled materials and the converted images are in `.godot/scenekit/filament` of the project, up to 256 MB each; the oldest files go first. The folder can be deleted at any time.
+- **Requirements.** Apple silicon, macOS 14 or newer, `libSceneKitEmbed.dylib` and `matc` in the addon (Addon binary layout). When something is missing or Filament fails, the Godot preview stays and the panel shows the reason. The saved choice does not change. A headless Godot never starts Filament.
+- **Camera.** The editor's own "Preview" checkbox of a camera does not move the Filament picture. To look through the scene's camera, use Align Camera in the panel.
+- **Background.** Filament shows the background of the scene, black when it has none, and not the preview sky of the editor.
+- **Split viewports.** With several 3D viewports open, only the first one shows Filament.
+- **Several scenes.** One viewport shows the Filament picture of one `SKScene`. Another one in the same viewport stays with Godot, its panel names the scene that uses the viewport, and it takes over when that scene leaves Filament or fails. A scene that failed keeps the reason in its panel and tries again on its next edit; when another scene uses the viewport by then, it waits for it like any other.
+- **Other nodes.** In the editor, Godot nodes that are not part of the SceneKit scene, such as a `MeshInstance3D`, are drawn over the Filament picture and are never hidden behind it. In the running project it is the other way round: the picture covers every 3D node of the viewport, and only 2D nodes and UI are drawn over it.
 
 ### Pitfalls (read these)
 

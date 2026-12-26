@@ -14,8 +14,9 @@ use crate::usecase::{
     RunToolStepUseCase,
 };
 use godot::builtin::{GString, VarDictionary, vdict};
+use godot::classes::{Os, ProjectSettings};
 use godot::global::godot_error;
-use godot::obj::Gd;
+use godot::obj::{Gd, Singleton};
 use godot::register::{GodotClass, godot_api};
 use parking_lot::Mutex;
 use sk_core::process::system::SystemToolRunner;
@@ -77,7 +78,8 @@ impl SkExportJob {
         bundle_path: &GString,
         binding_values: &VarDictionary,
     ) -> Gd<SkExportJob> {
-        let resolve_tool = ResolveExportToolUseCase::new();
+        let resolve_tool =
+            ResolveExportToolUseCase::new(ProjectSettings::singleton(), Os::singleton());
         let request = BuildExportJobRequestUseCase::new().invoke(
             dir,
             bundle_path,
@@ -115,6 +117,10 @@ impl SkExportJob {
 
     pub fn abort_all() {
         EXPORT_JOBS.abort();
+    }
+
+    pub fn job_scope() -> &'static TaskScope {
+        &EXPORT_JOBS
     }
 
     const EXPORT_STEPS: [ExportStep; 4] = [

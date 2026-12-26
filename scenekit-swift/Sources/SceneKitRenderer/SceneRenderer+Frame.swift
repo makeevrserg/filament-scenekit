@@ -19,7 +19,7 @@ extension SceneRenderer {
             if isVisibilityPass { light.inScene = toggle(light.entity, light.inScene, isVisible(light.node)) }
         }
         if cameraNode >= 0, cameraNode < nodeChanged.count, nodeChanged[cameraNode], readWorld(cameraNode) {
-            skf_stage_set_camera_model(stage.stage, matrix)
+            stage.setCameraModel(matrix)
         }
         applyGenerators(isVisibilityPass)
         for mesh in generatedMeshes {

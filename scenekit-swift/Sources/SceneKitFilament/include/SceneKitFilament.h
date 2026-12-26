@@ -189,6 +189,7 @@ void skf_stage_set_clear_color(SKFStage *stage, float r, float g, float b, float
 void skf_stage_set_viewport(SKFStage *stage, uint32_t width, uint32_t height);
 void skf_stage_set_frustum(SKFStage *stage, double left, double right, double bottom, double top, double near, double far);
 void skf_stage_set_vertical_fov(SKFStage *stage, double degrees, double aspect, double near, double far);
+void skf_stage_set_projection(SKFStage *stage, const double *matrix, double near, double far);
 void skf_stage_set_camera_model(SKFStage *stage, const float *matrix);
 void skf_stage_set_exposure(SKFStage *stage, float aperture, float shutter, float iso);
 void skf_stage_add(SKFStage *stage, uint32_t entity);

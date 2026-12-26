@@ -9,9 +9,11 @@ name = "sk-matgen"
 path = "src/main.rs"
 
 [dependencies]
+rayon.workspace = true
 sk-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 
 [lints]

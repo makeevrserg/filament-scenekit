@@ -221,7 +221,9 @@ impl SkExporter {
 
     #[func]
     fn resolve_tool(name: GString) -> VarDictionary {
-        match ResolveExportToolUseCase::new().invoke(&name.to_string()) {
+        let resolve_tool =
+            ResolveExportToolUseCase::new(ProjectSettings::singleton(), Os::singleton());
+        match resolve_tool.invoke(&name.to_string()) {
             ToolResolution::Found { path } => {
                 let path = GString::from(&path.display().to_string());
                 vdict! { "ok" => true, "path" => &path, "error" => "" }
@@ -1677,7 +1679,8 @@ impl SkExporter {
         if !run_matgen {
             return Ok(report);
         }
-        let resolve_tool = ResolveExportToolUseCase::new();
+        let resolve_tool =
+            ResolveExportToolUseCase::new(ProjectSettings::singleton(), Os::singleton());
         let request = BuildExportJobRequestUseCase::new().invoke(
             dir,
             bundle_path,

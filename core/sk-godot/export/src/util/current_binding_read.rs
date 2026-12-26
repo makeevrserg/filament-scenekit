@@ -5,7 +5,7 @@ use sk_api::v1::command::Action;
 use sk_godot_renderer::model::BindingValue;
 use sk_godot_scriptvalue::util::find_variant_action;
 
-pub(crate) fn read_current_bindings(values: &VarDictionary) -> Vec<CurrentBinding> {
+pub fn read_current_bindings(values: &VarDictionary) -> Vec<CurrentBinding> {
     let mut bindings = Vec::new();
     for (id, value) in values.iter_shared() {
         let id = id.stringify().to_string();
@@ -14,7 +14,7 @@ pub(crate) fn read_current_bindings(values: &VarDictionary) -> Vec<CurrentBindin
             Some(Action::SetNumber(command)) => BindingValue::Number(command.value),
             Some(Action::SetText(command)) => BindingValue::Text(command.value),
             _ => {
-                godot_error!("first frame: binding {id} has an unsupported value type");
+                godot_error!("Filament renderer: binding {id} has an unsupported value type");
                 continue;
             }
         };

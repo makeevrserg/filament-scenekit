@@ -1,5 +1,5 @@
 use crate::api::LoadedScene;
-use crate::model::{BindingValue, Frame, FrameSize, RendererError};
+use crate::model::{BindingValue, Frame, FrameSize, RendererError, ViewCamera};
 use crate::system::RendererLibrary;
 use std::ffi::c_void;
 use std::ptr::NonNull;
@@ -48,6 +48,36 @@ impl LoadedScene for SystemLoadedScene {
             }
         };
         self.check_status(status, operation)
+    }
+
+    #[expect(unsafe_code, reason = "ske_scene_fire is a C call")]
+    fn fire_trigger(&self, id: &str) -> Result<(), RendererError> {
+        let operation = format!("fire the trigger {id}");
+        let name = RendererLibrary::build_c_string(&operation, id.as_bytes())?;
+        // SAFETY: the scene lives until drop and the name is a valid C string.
+        let status = unsafe { (self.library.fire_trigger)(self.scene.as_ptr(), name.as_ptr()) };
+        self.check_status(status, operation)
+    }
+
+    #[expect(unsafe_code, reason = "ske_scene_set_camera is a C call")]
+    fn set_camera(&self, camera: &ViewCamera) -> Result<(), RendererError> {
+        let ViewCamera {
+            model,
+            projection,
+            near,
+            far,
+        } = camera;
+        // SAFETY: the scene lives until drop, and each matrix has the 16 numbers the call reads.
+        let status = unsafe {
+            (self.library.set_camera)(
+                self.scene.as_ptr(),
+                model.as_ptr(),
+                projection.as_ptr(),
+                *near,
+                *far,
+            )
+        };
+        self.check_status(status, "set the camera".to_owned())
     }
 
     #[expect(unsafe_code, reason = "ske_scene_step is a C call")]

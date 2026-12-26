@@ -1288,6 +1288,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "sk-godot-filament"
+version = "0.2.0"
+dependencies = [
+ "godot",
+ "parking_lot",
+ "png",
+ "sk-core",
+ "sk-godot-export",
+ "sk-godot-renderer",
+ "sk-godot-scriptvalue",
+ "sk-matgen",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "sk-godot-graph"
 version = "0.2.0"
 dependencies = [
@@ -1352,6 +1368,7 @@ dependencies = [
  "sk-godot-block",
  "sk-godot-environment",
  "sk-godot-export",
+ "sk-godot-filament",
  "sk-godot-graph",
  "sk-godot-hud",
  "sk-godot-manifest",
@@ -1410,9 +1427,11 @@ dependencies = [
 name = "sk-matgen"
 version = "0.2.0"
 dependencies = [
+ "rayon",
  "serde",
  "serde_json",
  "sk-core",
+ "tempfile",
  "thiserror",
 ]
 
