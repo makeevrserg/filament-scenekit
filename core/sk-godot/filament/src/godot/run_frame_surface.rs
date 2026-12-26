@@ -2,10 +2,11 @@ use crate::api::FrameSurface;
 use crate::godot::{FrameTexture, ViewportClaim};
 use crate::model::{FilamentStartError, SurfaceView};
 use crate::util::build_surface_view;
+use godot::builtin::Side;
 use godot::classes::control::{LayoutPreset, MouseFilter};
 use godot::classes::node::InternalMode;
 use godot::classes::texture_rect::ExpandMode;
-use godot::classes::{CanvasLayer, Node3D, TextureRect};
+use godot::classes::{CanvasLayer, Node3D, SubViewport, TextureRect};
 use godot::obj::{Gd, NewAlloc};
 use sk_godot_renderer::model::Frame;
 
@@ -45,6 +46,18 @@ impl RunFrameSurface {
         })
     }
 
+    fn cover_sub_viewport(&mut self) {
+        let viewport = self.layer.get_viewport();
+        let Some(viewport) = viewport.and_then(|found| found.try_cast::<SubViewport>().ok()) else {
+            return;
+        };
+        let scale = viewport.get_stretch_transform().scale();
+        let drawn = viewport.get_size().to_vector2() / scale;
+        let overhang = drawn - viewport.get_visible_rect().size;
+        self.rect.set_offset(Side::RIGHT, overhang.x);
+        self.rect.set_offset(Side::BOTTOM, overhang.y);
+    }
+
     const LAYER: i32 = -128;
 }
 
@@ -62,6 +75,7 @@ impl FrameSurface for RunFrameSurface {
         }
         if let Some(texture) = self.texture.upload(frame) {
             self.rect.set_texture(&texture);
+            self.cover_sub_viewport();
             self.layer.set_visible(true);
         }
     }
