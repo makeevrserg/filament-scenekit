@@ -8,6 +8,7 @@ import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import ru.astrainteractive.scenekit.core.log.api.SceneLogger
 import ru.astrainteractive.scenekit.core.material.model.AstcBlockSize
+import ru.astrainteractive.scenekit.core.model.SceneBackend
 import ru.astrainteractive.scenekit.core.model.SceneRuntimeConfig
 import ru.astrainteractive.scenekit.core.util.toDirectByteBuffer
 import ru.astrainteractive.scenekit.core.util.toFilamentBackend
@@ -24,6 +25,7 @@ internal class SceneEngine(
     private val astcBlockSupport = HashMap<AstcBlockSize, Boolean>()
     private val blobCache = buildSceneBlobCache(config, logger)
 
+    val backend: SceneBackend = config.backend
     val engine: Engine = Engine.Builder()
         .backend(config.backend.toFilamentBackend())
         .config(
