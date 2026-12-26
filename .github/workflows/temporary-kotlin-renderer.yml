@@ -222,6 +222,60 @@ jobs:
           JAVA
           java "$WORK/check/CheckPicture.java" \
             "$WORK/output/1/woolgathering_1_0.jpg" "$WORK/output/2/woolgathering_1_0.jpg" | tee "$WORK/logs/pictures.txt"
+      # Godot has to survive every case. A case ends with a picture or with the reason why there is none
+      - name: "Export under Java Options and from Other Folders"
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          scene=res://scenes/woolgathering_1_0.tscn
+          failed=0
+          run_case() {
+            local tag=$1 project=$2 expected=$3 code=0
+            local log="$WORK/logs/case-$tag.log" output="$WORK/output/$tag"
+            mkdir -p "$output"
+            "$GODOT" --headless --path "$project" --main-loop SKExportCli "$scene" -- \
+              "$scene" "$output/woolgathering_1_0.sks" > "$log" 2>&1 || code=$?
+            cat "$log"
+            local verdict=passed
+            if [ "$code" -ne 0 ]; then
+              verdict="failed, Godot ended with $code"
+            elif [ "$expected" = picture ]; then
+              java "$WORK/check/CheckPicture.java" "$output/woolgathering_1_0.jpg" || verdict="failed, no picture"
+            elif ! grep -qF "$expected" "$log"; then
+              verdict="failed, no message '$expected'"
+            fi
+            echo "case $tag: $verdict" | tee -a "$WORK/logs/runs.txt"
+            if [ "$verdict" != passed ]; then failed=1; fi
+          }
+          refusal="the Java runtime refused to start"
+          unreadable="the Filament renderer cannot read its own path"
+          project="$WORK/project"
+          JAVA_TOOL_OPTIONS=-XX:+UseG1GC run_case tool-options-collector "$project" picture
+          JAVA_TOOL_OPTIONS=-javaagent:missing.jar run_case tool-options-agent "$project" "$refusal"
+          _JAVA_OPTIONS=-XX:+UseG1GC run_case java-options-collector "$project" "$refusal"
+          cp -R "$project" "$WORK/Übung"
+          cp -R "$project" "$WORK/проект"
+          case "${{ matrix.os }}" in
+            linux)
+              LC_ALL=C.UTF-8 run_case folder-latin "$WORK/Übung" picture
+              LC_ALL=C.UTF-8 run_case folder-cyrillic "$WORK/проект" picture
+              LC_ALL=C run_case folder-cyrillic-ascii-locale "$WORK/проект" "$unreadable"
+              ;;
+            windows)
+              powershell -NoProfile -Command \
+                "(Get-ItemProperty HKLM:/SYSTEM/CurrentControlSet/Control/Nls/CodePage).ACP" | tee "$WORK/logs/code-page.txt"
+              # The code page of the runner is 1252, which has the first name and not the second
+              run_case folder-latin "$WORK/Übung" picture
+              run_case folder-cyrillic "$WORK/проект" "$unreadable"
+              ;;
+            macos)
+              run_case folder-latin "$WORK/Übung" picture
+              run_case folder-cyrillic "$WORK/проект" picture
+              ;;
+          esac
+          # Vulkan keeps a pipeline cache: it belongs into the project and not into the user's folder
+          find "$project/.godot/scenekit" "$HOME/.scenekit-filament" -name 'pipeline-cache*' 2>&1 | tee "$WORK/logs/pipeline-cache.txt" || true
+          exit "$failed"
       - name: "Upload Pictures and Logs"
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
