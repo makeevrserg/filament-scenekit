@@ -1,3 +1,5 @@
+import org.gradle.nativeplatform.MachineArchitecture
+import org.gradle.nativeplatform.OperatingSystemFamily
 import scenekit.filament.FilamentDesktopTarget
 import scenekit.godot.CreateJavaRuntimeTask
 import scenekit.godot.StripNativeLibrariesTask
@@ -20,8 +22,14 @@ dependencies {
     add(hostNativesDependencies.name, project(path = ":scenekit-jvm-native", configuration = "hostNatives"))
 }
 
-val jnaPlatform = resolveJnaPlatform(FilamentDesktopTarget.resolveHost())
-val runtimeJars = configurations.named("runtimeClasspath")
+val hostTarget = FilamentDesktopTarget.resolveHost()
+val jnaPlatform = resolveJnaPlatform(hostTarget)
+val runtimeJars = configurations.named("runtimeClasspath") {
+    attributes {
+        attribute(OperatingSystemFamily.OPERATING_SYSTEM_ATTRIBUTE, objects.named(hostTarget.osFamily))
+        attribute(MachineArchitecture.ARCHITECTURE_ATTRIBUTE, objects.named(hostTarget.machineArchitecture))
+    }
+}
 
 val createJavaRuntime = tasks.register<CreateJavaRuntimeTask>("createJavaRuntime") {
     group = "godot"
@@ -41,13 +49,14 @@ val stripNativeLibraries = tasks.register<StripNativeLibrariesTask>("stripNative
     group = "godot"
     description = "Copies the jars of the renderer without the native libraries inside them."
     jars.from(tasks.named("jar"))
-    jars.from(runtimeJars.map { files -> files.filterNot { jar -> jar.name.startsWith("scenekit-jvm-native-runtime-") } })
+    jars.from(runtimeJars.map { files -> files.filter { jar -> !jar.name.startsWith("scenekit-jvm-native-runtime-") } })
     outputDir.set(layout.buildDirectory.dir("jars"))
 }
 
 tasks.register<Sync>("stageRenderer") {
     group = "godot"
     description = "Collects the Java runtime, jars and native libraries the Godot plugin loads."
+    dependsOn(runtimeJars)
     into(layout.buildDirectory.dir("renderer"))
     from(createJavaRuntime) {
         into("runtime")
