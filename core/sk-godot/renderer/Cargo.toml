@@ -6,10 +6,9 @@ publish.workspace = true
 
 [dependencies]
 godot.workspace = true
+jni.workspace = true
+libloading.workspace = true
 thiserror.workspace = true
-
-[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
-libc.workspace = true
 
 [lints]
 workspace = true

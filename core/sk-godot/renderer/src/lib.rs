@@ -21,25 +21,15 @@ pub mod model {
 }
 
 pub mod system {
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    pub use renderer_loader_macos::SystemRendererLoader;
-    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
-    pub use renderer_loader_unsupported::SystemRendererLoader;
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    pub(crate) use renderer_library::RendererLibrary;
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub(crate) use java_host::JavaHost;
+    pub(crate) use java_library::JavaLibrary;
     pub(crate) use system_loaded_scene::SystemLoadedScene;
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub use system_renderer_loader::SystemRendererLoader;
     pub(crate) use system_scene_renderer::SystemSceneRenderer;
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    mod renderer_library;
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    mod renderer_loader_macos;
-    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
-    mod renderer_loader_unsupported;
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    mod java_host;
+    mod java_library;
     mod system_loaded_scene;
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    mod system_renderer_loader;
     mod system_scene_renderer;
 }
 

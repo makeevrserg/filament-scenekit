@@ -26,7 +26,6 @@ internal final class MaterialLibrary {
     private var sharedInstances: [String: OpaquePointer?] = [:]
     private var everyInstance: [OpaquePointer] = []
     internal var everyTexture: [OpaquePointer] = []
-    internal private(set) var failure: (any Error)?
     internal lazy var fallbackArray: OpaquePointer = solidArray()
 
     internal init(
@@ -194,16 +193,6 @@ internal final class MaterialLibrary {
         return nil
     }
 
-    private func loadPackage(_ path: String) -> Data? {
-        do {
-            return try folder.materialPackage(path)
-        } catch {
-            print("\(error)")
-            failure = failure ?? error
-            return nil
-        }
-    }
-
     private func material(_ params: MaterialParams, file: String, kind: MeshKind, priority: SKFCompilePriority)
         -> OpaquePointer? {
         if let cached = materials[file] {
@@ -216,10 +205,10 @@ internal final class MaterialLibrary {
         #endif
         let path: String = "\(shaderRoot)/\(file).filamat"
         let key: String = params.shaderKeys[file] ?? "\(folder.name)/\(file)"
-        let material: OpaquePointer? = runtime.resolveMaterial(key: "\(shaderRoot)/\(key)") { loadPackage(path) }
+        let material: OpaquePointer? = runtime.resolveMaterial(key: "\(shaderRoot)/\(key)") { folder.data(path) }
         if let material {
             compile(material, kind: kind, priority: priority)
-        } else if failure == nil {
+        } else {
             print("material file missing: \(path)")
         }
         materials[file] = material
@@ -268,7 +257,6 @@ internal final class MaterialLibrary {
         everyTexture.forEach { skf_texture_destroy(engine, $0) }
         everyInstance.removeAll()
         everyTexture.removeAll()
-        states.values.forEach { $0?.uniforms.removeAll() }
     }
 
     deinit {}

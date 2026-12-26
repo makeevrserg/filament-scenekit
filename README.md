@@ -75,6 +75,7 @@ Tracked in git:
 | `scenekit-kotlin/ffi` | Gradle unit `:scenekit-ffi`: the OxiKT Gradle plugin builds `sk-ffi` (JVM host, Android arm64-v8a, and on macOS iosArm64, iosSimulatorArm64, macosArm64) and generates the Kotlin Multiplatform bindings; Wire generates classes from `core/proto`. |
 | `scenekit-kotlin/core` | Gradle unit `:scenekit-core`: runtime, scene, Filament renderer, render settings, frame statistics. No Compose. |
 | `scenekit-kotlin/compose` | Gradle unit `:scenekit-compose`: `SceneKitSceneView` and `SceneCapture.toImageBitmap()`. |
+| `scenekit-kotlin/godot` | Gradle unit `:scenekit-godot`: the renderer of the Godot addon, called through JNI, and the task `stageRenderer` that collects it with a trimmed Java runtime (section 4). Not published. |
 | `sample/godot` | Sample Godot project: the woolgathering meadow with sheep. It links the addon from `scenekit-godot/` (section 4, Sample project). |
 | `sample/compose` | Compose Multiplatform sample app for the woolgathering meadow on Android and desktop JVM: Gradle units `:sample:compose:shared`, `:sample:compose:android` and `:sample:compose:desktop` of the `scenekit-kotlin/` build (section 4, Compose sample). |
 | `scenekit-tride-converter/` | Standalone Rust CLI that converts Tride manifests (`tride_*` material nodes and `trideRuntimeVersion`) into SceneKit manifests for the iOS comparison benchmark. |
@@ -109,7 +110,7 @@ Outside this repository:
 | Android NDK | 26.1.10909125 (`scenekit.ndk.version` in `scenekit-kotlin/gradle.properties`) | Android `sk-ffi` |
 | Xcode command line tools | - | Apple `sk-ffi` targets, macOS hosts only |
 | Android SDK | compileSdk 37, minSdk 26 | Kotlin library |
-| JDK | 21 (kbench uses `jvmToolchain(21)`) | Gradle |
+| JDK | 21 (kbench uses `jvmToolchain(21)`); 25 for the renderer of the Godot addon, which carries a runtime cut from it | Gradle |
 | Godot | 4.7.2 (`compatibility_minimum = 4.7`) | authoring, export |
 | Filament `matc`, `basisu` | see section 2 | materials, ASTC |
 
@@ -181,7 +182,7 @@ The addon targets the Godot 4.7 desktop editor. The release zip carries the libr
 **From a checkout (developers).**
 
 1. Symlink the addon into the project: `ln -s <checkout>/scenekit-godot/addons/scenekit <project>/addons/scenekit`.
-2. Build the library for your host, with no editor running that project: `tools/build_godot_extension.sh`. It runs `cargo build --release -p sk-godot` in `core/` and installs the result into `scenekit-godot/addons/scenekit/bin/<os>/`. On macOS it builds a universal library when the rustup targets `aarch64-apple-darwin` and `x86_64-apple-darwin` are both installed, else only the host architecture. Options: `--locked` passes `--locked` to Cargo; `--with-tools` also copies `matc` and `basisu` from `tools/filament/bin/` (or from `$FILAMENT_BIN`) into `bin/<os>/tools/`, and fails before building when either is missing or not executable; `--with-renderer` also builds the Filament renderer `libSceneKitEmbed.dylib` from `scenekit-swift/` into `bin/macos/`, only on macOS on Apple silicon, and needs Xcode with Swift 6.2 or newer, `protoc` on `PATH` and network access for the Filament archive and the Swift packages. The renderer is built from a copy of the Swift package in `scenekit-swift/build/embed/`, so the XCFrameworks in `scenekit-swift/` stay as they are. The script installs the library file that `cargo build --message-format=json-render-diagnostics` reports, so Cargo's target directory and target settings (`CARGO_TARGET_DIR`, `CARGO_BUILD_TARGET_DIR`, `CARGO_BUILD_TARGET`, `build.target-dir`, `build.target`) are honoured. The script replaces the library by renaming a new file over it, never by writing into the old one.
+2. Build the library for your host, with no editor running that project: `tools/build_godot_extension.sh`. It runs `cargo build --release -p sk-godot` in `core/` and installs the result into `scenekit-godot/addons/scenekit/bin/<os>/`. On macOS it builds a universal library when the rustup targets `aarch64-apple-darwin` and `x86_64-apple-darwin` are both installed, else only the host architecture. Options: `--locked` passes `--locked` to Cargo; `--with-tools` also copies `matc` and `basisu` from `tools/filament/bin/` (or from `$FILAMENT_BIN`) into `bin/<os>/tools/`, and fails before building when either is missing or not executable; `--with-renderer` also builds the Filament renderer with the Gradle task `:scenekit-godot:stageRenderer` of `scenekit-kotlin/` into `bin/<os>/renderer/`, on macOS only on Apple silicon. It needs what the Kotlin library needs (section 3), CMake with a C++ compiler for the Filament JNI library, and a JDK 25 running Gradle, because `jlink` cuts the Java runtime of the addon out of that JDK. The script installs the library file that `cargo build --message-format=json-render-diagnostics` reports, so Cargo's target directory and target settings (`CARGO_TARGET_DIR`, `CARGO_BUILD_TARGET_DIR`, `CARGO_BUILD_TARGET`, `build.target-dir`, `build.target`) are honoured. The script replaces the library by renaming a new file over it, never by writing into the old one.
 3. Restart the editor after the first build. A stale GDExtension placeholder or class cache needs a restart.
 
 The built files under `bin/macos/`, `bin/linux/` and `bin/windows/` are ignored by git.
@@ -220,13 +221,16 @@ The exporter looks for each tool in this order and uses the first file that exis
 
 When macOS refuses to run a downloaded tool because of its quarantine flag, the export fails with a message naming the command that removes it. The Filament renderer below carries the same flag, and with it the export writes no picture and the preview stays with Godot. The command removes the flag from the tools and the renderer: `xattr -dr com.apple.quarantine <addon>/bin/macos`. The addon never removes the flag itself.
 
-The Filament renderer that draws the first frame of an export and the Filament preview is a library of its own:
+The Filament renderer that draws the first frame of an export and the Filament preview has a folder of its own:
 
 ```text
-res://addons/scenekit/bin/macos/libSceneKitEmbed.dylib
+res://addons/scenekit/bin/<os>/renderer/runtime/    trimmed Java runtime, its licenses in runtime/legal/
+res://addons/scenekit/bin/<os>/renderer/jars/       the renderer of scenekit-kotlin and its libraries
+res://addons/scenekit/bin/<os>/renderer/natives/    Filament JNI, sk-ffi and JNA libraries
+res://addons/scenekit/bin/<os>/renderer/licenses/   licenses of the jars and natives
 ```
 
-It is the renderer of `scenekit-swift` with Filament linked in, behind a small C interface. `sk-godot` loads it on the first export or preview that needs it and keeps it until the editor quits, so restart the editor after replacing it. The library runs only on Apple silicon with macOS 14 or newer. The release zip carries it, with the license of swift-protobuf in `addons/scenekit/licenses/swift-protobuf/LICENSE`. Everything else works without it.
+It is the renderer of `scenekit-kotlin`. `sk-godot` starts the Java runtime inside the Godot process on the first export or preview that needs it, and keeps it until the editor quits, so restart the editor after replacing the folder. Nobody has to install Java. It runs on Apple silicon Macs, Linux x86_64 with glibc 2.38 or newer and Windows x86_64. It draws with Metal on macOS and with Vulkan on Linux and Windows, which need a Vulkan driver, whatever graphics API Godot itself uses. The release zip carries it for the three systems. Everything else works without it.
 
 A scene is a `.tscn` with one `SKScene` node (`extends Node3D`). Its inspector has a Preview group (`preview_enabled`, `preview_mode`, `preview_renderer`, `playing`, `preview_clip`, `preview_time`, `preview_speed`). The preview instantiates `SKCore` (`load_json`, `tick`, `node_worlds`, `module_transforms`, `set_binding`, `fire`, ...) and draws the scene with one of two renderers.
 
@@ -237,13 +241,13 @@ A scene is a `.tscn` with one `SKScene` node (`extends Node3D`). Its inspector h
 | Value | What draws the scene |
 |---|---|
 | `godot` (default) | Godot meshes and materials that imitate the scene. It works on every platform and shows an edit at once, but colours, lights and materials differ from the app. |
-| `filament` | The Filament renderer of `scenekit-swift`, the one that draws the scene on Apple platforms. It draws in the same 3D viewport, through the camera of that viewport, in the editor and in the running project. |
+| `filament` | The Filament renderer of `scenekit-kotlin`, the one that draws the scene on Android and desktop. It draws in the same 3D viewport, through the camera of that viewport, in the editor and in the running project. |
 
 Bindings, triggers, Play, speed, restart and the animation mode work the same with both. Switching to Filament starts the scene from its beginning. The grid, the gizmos and the selection outline stay on top of the Filament picture.
 
 - **Delay after an edit.** Filament needs the exported form of the scene, so every edit is prepared in the background. The panel says so, and until the new version is ready the viewport shows the previous one, or the Godot preview when there is none yet. Only materials whose shader changed are compiled again. The first preparation of a scene compiles all of them and takes seconds.
 - **Cache.** The compiled materials and the converted images are in `.godot/scenekit/filament` of the project, up to 256 MB each; the oldest files go first. The folder can be deleted at any time.
-- **Requirements.** Apple silicon, macOS 14 or newer, `libSceneKitEmbed.dylib` and `matc` in the addon (Addon binary layout). When something is missing or Filament fails, the Godot preview stays and the panel shows the reason. The saved choice does not change. A headless Godot never starts Filament.
+- **Requirements.** A system the renderer runs on, and `renderer/` and `matc` in the addon (Addon binary layout). When something is missing or Filament fails, the Godot preview stays and the panel shows the reason. The saved choice does not change. A headless Godot never starts Filament.
 - **Camera.** The editor's own "Preview" checkbox of a camera does not move the Filament picture. To look through the scene's camera, use Align Camera in the panel.
 - **Background.** Filament shows the background of the scene, black when it has none, and not the preview sky of the editor.
 - **Split viewports.** With several 3D viewports open, only the first one shows Filament.
@@ -329,13 +333,13 @@ godot_<scene>/
 
 ### First frame
 
-Every export that writes `<name>.sks` also writes `<name>.jpg` beside it: the first frame of the scene, for example as the poster that an app shows until the live scene is ready. The renderer is the one of `scenekit-swift`, not the Godot preview, and it reads the exported folder.
+Every export that writes `<name>.sks` also writes `<name>.jpg` beside it: the first frame of the scene, for example as the poster that an app shows until the live scene is ready. The renderer is the one of `scenekit-kotlin`, not the Godot preview, and it reads the exported folder.
 
 - The picture is 1206x2622, opaque, JPEG at quality 95. An existing `<name>.jpg` is replaced.
 - It shows the scene through its own camera before it plays, with the binding values the preview has at that moment: the values set in the inspector, else the defaults. No trigger is fired.
-- It needs Apple silicon and macOS 14 or newer, and `libSceneKitEmbed.dylib` in the addon (Addon binary layout). Without them the export succeeds, writes no picture, and the log says why.
+- It needs a system the renderer runs on, and `renderer/` in the addon (Addon binary layout). Without them the export succeeds, writes no picture, and the log says why.
 - When the renderer runs and fails, the bundle stays and the export reports the failure. In both cases an older `<name>.jpg` stays as it is.
-- A material without Metal shaders, or compiled by the `matc` of another Filament release, is such a failure.
+- A material without shaders for the graphics API of the system (Metal on macOS, Vulkan on Linux and Windows), or compiled by the `matc` of another Filament release, is such a failure.
 - `--no-matgen` writes no bundle and no picture.
 - Cancel stops at the next stage of the drawing. The bundle is already written by then and stays, without a new picture.
 

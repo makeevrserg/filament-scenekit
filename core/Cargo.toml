@@ -94,5 +94,6 @@ png = "0.18"
 jpeg-decoder = { version = "0.3", default-features = false }
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 tempfile = "3"
-libc = "0.2"
+jni = { version = "0.22.5", features = ["invocation"] }
+libloading = "0.8.9"
 zstd = "0.13"

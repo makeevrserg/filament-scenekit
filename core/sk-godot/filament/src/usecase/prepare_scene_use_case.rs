@@ -37,13 +37,18 @@ impl PrepareSceneUseCase {
             }
         };
         let folder = self.store.write_scene(&request.source, &request.cancel)?;
-        let flags = CompilePreset::Desktop.as_flags();
+        let flags = CompilePreset::Desktop
+            .as_flags()
+            .iter()
+            .chain(Self::BACKEND_FLAGS)
+            .map(|flag| (*flag).to_owned())
+            .collect();
         let compile_request = CompileRequest {
             manifest: folder.as_path().join("manifest.json"),
             out_dir: folder.as_path().join("materials"),
             compiler: Some(MatcCompiler {
                 path: compiler,
-                flags: flags.iter().map(|flag| (*flag).to_owned()).collect(),
+                flags,
             }),
         };
         let report = compile_cached_materials(
@@ -65,4 +70,10 @@ impl PrepareSceneUseCase {
             cleanup_warning: cleanup.err().map(|error| error.to_string()),
         })
     }
+
+    const BACKEND_FLAGS: &'static [&'static str] = if cfg!(target_os = "macos") {
+        &[]
+    } else {
+        &["-a", "vulkan"]
+    };
 }

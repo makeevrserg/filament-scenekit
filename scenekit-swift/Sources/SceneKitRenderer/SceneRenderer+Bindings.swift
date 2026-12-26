@@ -2,7 +2,7 @@ import Foundation
 import SwiftProtobuf
 
 extension SceneRenderer {
-    internal func applyBinding(_ name: String, _ value: BindingValue) throws {
+    internal func setBinding(_ name: String, _ value: BindingValue) {
         var command: Sceneapi_V1_Command = .init()
         switch value {
         case let .bool(flag):
@@ -23,41 +23,21 @@ extension SceneRenderer {
                 binding.value = text
             }
         }
-        try execute(command)
-    }
-
-    internal func setBinding(_ name: String, _ value: BindingValue) {
-        do {
-            try applyBinding(name, value)
-        } catch {
-            print("binding \(name) refused: \(error)")
-        }
-    }
-
-    internal func applyTrigger(_ name: String) throws {
-        var command: Sceneapi_V1_Command = .init()
-        command.fire = .with { $0.id = name }
-        try execute(command)
+        send(command, what: "binding \(name)")
     }
 
     internal func fire(_ name: String) {
-        do {
-            try applyTrigger(name)
-        } catch {
-            print("trigger \(name) refused: \(error)")
-        }
+        var command: Sceneapi_V1_Command = .init()
+        command.fire = .with { $0.id = name }
+        send(command, what: "trigger \(name)")
     }
 
     internal func send(_ command: Sceneapi_V1_Command, what: String) {
         do {
-            try execute(command)
+            let bytes: Data = try command.serializedBytes()
+            try core.command(command: bytes)
         } catch {
             print("\(what) refused: \(error)")
         }
-    }
-
-    private func execute(_ command: Sceneapi_V1_Command) throws {
-        let bytes: Data = try command.serializedBytes()
-        try core.command(command: bytes)
     }
 }

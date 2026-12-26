@@ -43,12 +43,8 @@ if [ "$with_tools" = true ]; then
 fi
 
 if [ "$with_renderer" = true ]; then
-  if [ "$os" != macos ] || [ "$arch" != arm64 ]; then
-    echo "--with-renderer: the Filament renderer builds only on macOS on Apple silicon" >&2
-    exit 1
-  fi
-  if ! command -v protoc >/dev/null; then
-    echo "--with-renderer: protoc not found on PATH" >&2
+  if [ "$os" = macos ] && [ "$arch" != arm64 ]; then
+    echo "--with-renderer: on macOS the Filament renderer builds only on Apple silicon" >&2
     exit 1
   fi
 fi
@@ -114,8 +110,15 @@ if [ "$with_tools" = true ]; then
 fi
 
 if [ "$with_renderer" = true ]; then
-  renderer=libSceneKitEmbed.dylib
-  "$root/scenekit-swift/build-embed.sh" "$out/.$renderer.tmp"
-  mv -f "$out/.$renderer.tmp" "$out/$renderer"
-  echo "renderer: $out/$renderer"
+  kotlin="$root/scenekit-kotlin"
+  cd "$kotlin"
+  env -u CARGO_TARGET_DIR -u CARGO_BUILD_TARGET_DIR -u CARGO_BUILD_TARGET \
+    ./gradlew :scenekit-godot:stageRenderer --console=plain
+  rm -rf "$out/.renderer.tmp" "$out/.renderer.old"
+  cp -R "$kotlin/godot/build/renderer" "$out/.renderer.tmp"
+  : > "$out/.renderer.tmp/.gdignore"
+  if [ -d "$out/renderer" ]; then mv "$out/renderer" "$out/.renderer.old"; fi
+  mv "$out/.renderer.tmp" "$out/renderer"
+  rm -rf "$out/.renderer.old"
+  echo "renderer: $out/renderer"
 fi

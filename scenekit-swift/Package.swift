@@ -7,7 +7,6 @@ let package = Package(
     products: [
         .library(name: "SceneKitCore", targets: ["SceneKitCore"]),
         .library(name: "SceneKitRenderer", targets: ["SceneKitRenderer"]),
-        .library(name: "SceneKitEmbed", type: .dynamic, targets: ["SceneKitEmbed"]),
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-protobuf.git", from: "1.43.0"),
@@ -37,7 +36,6 @@ let package = Package(
             name: "SceneKitRenderer",
             dependencies: ["SceneKitCore", "SceneKitFilament", .product(name: "SwiftProtobuf", package: "swift-protobuf")]
         ),
-        .target(name: "SceneKitEmbed", dependencies: ["SceneKitRenderer"]),
         .executableTarget(name: "scenekit-capture", dependencies: ["SceneKitRenderer"]),
         .testTarget(name: "SceneKitCoreTests", dependencies: ["SceneKitCore"]),
         .testTarget(name: "SceneKitRendererTests", dependencies: ["SceneKitRenderer"]),
