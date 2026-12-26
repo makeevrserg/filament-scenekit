@@ -241,6 +241,8 @@ A scene is a `.tscn` with one `SKScene` node (`extends Node3D`). Its inspector h
 
 Bindings, triggers, Play, speed, restart and the animation mode work the same with both. Switching to Filament starts the scene from its beginning. The grid, the gizmos and the selection outline stay on top of the Filament picture.
 
+The window that Run Preview opens starts with the renderer saved in the scene. To switch it there, use Renderer (Godot or Filament) in the bar at the bottom, or press `G`. The current binding values stay, and nothing is written to the `.tscn`, so the next run starts with the saved renderer again. While Filament is chosen, the card in the top left corner says whether it is preparing, drawing, or why it cannot draw.
+
 - **Delay after an edit.** Filament needs the exported form of the scene, so every edit is prepared in the background. The panel says so, and until the new version is ready the viewport shows the previous one, or the Godot preview when there is none yet. Only materials whose shader changed are compiled again. The first preparation of a scene compiles all of them and takes seconds.
 - **Cache.** The compiled materials and the converted images are in `.godot/scenekit/filament` of the project, up to 256 MB each; the oldest files go first. The folder can be deleted at any time.
 - **Requirements.** Apple silicon, macOS 14 or newer, `libSceneKitEmbed.dylib` and `matc` in the addon (Addon binary layout). When something is missing or Filament fails, the Godot preview stays and the panel shows the reason. The saved choice does not change. A headless Godot never starts Filament.
