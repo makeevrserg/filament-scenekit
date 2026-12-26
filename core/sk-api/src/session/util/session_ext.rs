@@ -26,7 +26,7 @@ impl Session {
             .filter_map(|&position| blocks.get(position as usize))
             .map(|block| block.uid.clone())
             .collect();
-        if self.is_pristine {
+        if self.is_pristine && self.slots.is_empty() {
             self.scene.update_motion_datablocks(datablocks);
             self.initial = None;
             self.publisher.mark_scene_replaced();
@@ -34,8 +34,60 @@ impl Session {
             if let Some(initial) = self.initial.as_mut() {
                 initial.update_motion_datablocks(datablocks.clone());
             }
+            for slot in self.slots.values_mut() {
+                slot.update_motion_datablocks(datablocks.clone());
+            }
             self.scene.update_motion_datablocks(datablocks);
         }
+    }
+
+    pub fn select_slot(&mut self, slot_id: impl AsRef<str>) -> bool {
+        let slot_id = slot_id.as_ref();
+        if self.active_slot == slot_id {
+            return false;
+        }
+        match self.slots.remove(slot_id) {
+            Some(next_scene) => {
+                if self.is_pristine {
+                    self.scene = next_scene;
+                } else {
+                    let previous_slot = std::mem::take(&mut self.active_slot);
+                    let previous_scene = std::mem::replace(&mut self.scene, next_scene);
+                    self.slots.insert(previous_slot, previous_scene);
+                }
+                self.is_pristine = false;
+            }
+            None => {
+                if !self.is_pristine {
+                    self.snapshot_initial();
+                    let Some(initial) = self.initial.as_ref() else {
+                        return false;
+                    };
+                    let fresh = initial.clone();
+                    let previous_slot = std::mem::take(&mut self.active_slot);
+                    let previous_scene = std::mem::replace(&mut self.scene, fresh);
+                    self.slots.insert(previous_slot, previous_scene);
+                    self.is_pristine = true;
+                }
+            }
+        }
+        self.active_slot = slot_id.to_string();
+        self.publisher.mark_scene_replaced();
+        true
+    }
+
+    pub fn drop_slot(&mut self, slot_id: impl AsRef<str>) -> bool {
+        let slot_id = slot_id.as_ref();
+        if self.active_slot == slot_id {
+            if let Some(initial) = self.initial.as_ref() {
+                self.scene.clone_from(initial);
+            }
+            self.is_pristine = true;
+            self.publisher.mark_scene_replaced();
+            return true;
+        }
+        self.slots.remove(slot_id);
+        false
     }
 
     pub fn build_description(&self) -> SceneDescription {

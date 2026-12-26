@@ -270,6 +270,7 @@ class SceneSharedTransitionTest {
             alpha = 1f,
             overlayKey = null,
             allowHandoffRetention = true,
+            transitionGroupKey = null,
             activationSeq = 1L,
         )
         val isRetainable: (SceneSharedSlotEntry) -> Boolean = { slot ->
@@ -347,5 +348,110 @@ class SceneSharedTransitionTest {
             previousCrop = restingCrop,
         )
         assertEquals(SceneViewportCrop(width = 864, height = 1040), afterSettled)
+    }
+
+    @Test
+    fun GIVEN_same_scene_with_different_transition_group_keys_WHEN_switching_slots_THEN_snaps_without_animation() {
+        val sharedScene = FakeScene()
+        val tracker = SceneSharedTransitionTracker()
+
+        tracker.commitSlot(
+            slotId = "card-1",
+            scene = sharedScene,
+            transitionGroupKey = "group-1",
+        )
+        tracker.lastDrawnFrame = SceneSharedRenderFrame(
+            rect = Rect(52f, 420f, 1028f, 1740f),
+            cornerRadiusPx = 90f,
+            alpha = 1f,
+        )
+
+        val plan = assertIs<SceneSharedTransitionPlan.Snap>(
+            tracker.buildPlan(
+                slotId = "card-2",
+                scene = sharedScene,
+                transitionGroupKey = "group-2",
+            ),
+        )
+        assertEquals("card-2", plan.slotId)
+    }
+
+    @Test
+    fun GIVEN_same_scene_with_same_transition_group_key_WHEN_switching_slots_THEN_animates_from_last_frame() {
+        val sharedScene = FakeScene()
+        val tracker = SceneSharedTransitionTracker()
+        val cardFrame = SceneSharedRenderFrame(
+            rect = Rect(52f, 420f, 1028f, 1740f),
+            cornerRadiusPx = 90f,
+            alpha = 1f,
+        )
+
+        tracker.commitSlot(
+            slotId = "card-1",
+            scene = sharedScene,
+            transitionGroupKey = "group-1",
+        )
+        tracker.lastDrawnFrame = cardFrame
+
+        val plan = assertIs<SceneSharedTransitionPlan.Animate>(
+            tracker.buildPlan(
+                slotId = "session-1",
+                scene = sharedScene,
+                transitionGroupKey = "group-1",
+            ),
+        )
+        assertEquals("session-1", plan.toSlotId)
+        assertEquals(cardFrame, plan.from)
+    }
+
+    @Test
+    fun GIVEN_ready_scene_WHEN_frame_hidden_or_group_changes_THEN_clears_until_reshown() {
+        val sharedScene = FakeScene()
+        val readyTracker = SceneSharedReadyTracker()
+
+        val initialReady = readyTracker.resolveReadyScene(
+            effectiveScene = sharedScene,
+            attachedScene = sharedScene,
+            isEffectiveFrameShown = true,
+            transitionGroupKey = "group-1",
+        )
+        assertSame(sharedScene, initialReady)
+        readyTracker.commit(initialReady, transitionGroupKey = "group-1")
+
+        val whileHidden = readyTracker.resolveReadyScene(
+            effectiveScene = sharedScene,
+            attachedScene = sharedScene,
+            isEffectiveFrameShown = false,
+            transitionGroupKey = "group-1",
+        )
+        assertNull(whileHidden)
+
+        val onGroupChange = readyTracker.resolveReadyScene(
+            effectiveScene = sharedScene,
+            attachedScene = sharedScene,
+            isEffectiveFrameShown = true,
+            transitionGroupKey = "group-2",
+        )
+        assertNull(onGroupChange)
+        readyTracker.commit(onGroupChange, transitionGroupKey = "group-2")
+        assertNull(readyTracker.confirmedReadyScene)
+
+        val stillHiddenForGroup2 = readyTracker.resolveReadyScene(
+            effectiveScene = sharedScene,
+            attachedScene = sharedScene,
+            isEffectiveFrameShown = false,
+            transitionGroupKey = "group-2",
+        )
+        assertNull(stillHiddenForGroup2)
+
+        val readyForGroup2 = readyTracker.resolveReadyScene(
+            effectiveScene = sharedScene,
+            attachedScene = sharedScene,
+            isEffectiveFrameShown = true,
+            transitionGroupKey = "group-2",
+        )
+        assertSame(sharedScene, readyForGroup2)
+        readyTracker.commit(readyForGroup2, transitionGroupKey = "group-2")
+        assertSame(sharedScene, readyTracker.confirmedReadyScene)
     }
 }

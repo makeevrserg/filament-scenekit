@@ -6,12 +6,14 @@ import ru.astrainteractive.scenekit.compose.scene.shared.model.SceneSharedTransi
 internal class SceneSharedTransitionTracker {
     private var previousSlotId: Any? = null
     private var previousScene: Any? = null
+    private var previousTransitionGroupKey: Any? = null
 
     var lastDrawnFrame: SceneSharedRenderFrame? = null
 
     fun buildPlan(
         slotId: Any?,
         scene: Any?,
+        transitionGroupKey: Any? = null,
     ): SceneSharedTransitionPlan {
         val fromFrame = lastDrawnFrame
         val isSharedTransition = slotId != null &&
@@ -19,6 +21,7 @@ internal class SceneSharedTransitionTracker {
             slotId != previousSlotId &&
             scene != null &&
             scene === previousScene &&
+            transitionGroupKey == previousTransitionGroupKey &&
             fromFrame != null
         return if (isSharedTransition) {
             SceneSharedTransitionPlan.Animate(
@@ -33,9 +36,11 @@ internal class SceneSharedTransitionTracker {
     fun commitSlot(
         slotId: Any?,
         scene: Any?,
+        transitionGroupKey: Any? = null,
     ) {
         previousSlotId = slotId
         previousScene = scene
+        previousTransitionGroupKey = transitionGroupKey
         if (slotId == null || scene == null) lastDrawnFrame = null
     }
 }

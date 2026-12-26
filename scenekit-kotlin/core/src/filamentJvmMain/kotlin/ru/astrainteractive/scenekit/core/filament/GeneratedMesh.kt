@@ -42,6 +42,7 @@ internal class GeneratedMesh(
     private var flowBinding: FlowBinding? = null
     private var pulseBuffer: PulseBuffer? = null
     private var appliedPulses = UNSET_PULSES
+    private var isEmpty = true
     private val uploadPool = ConcurrentHashMap<Int, ConcurrentLinkedQueue<ByteBuffer>>()
     private val runInline = Executor(Runnable::run)
     private val pulseSampler = TextureSampler(
@@ -50,8 +51,15 @@ internal class GeneratedMesh(
         TextureSampler.WrapMode.CLAMP_TO_EDGE,
     )
 
-    var epoch: ULong = 0uL
+    var epoch: ULong? = null
         private set
+
+    private fun hideRenderable() {
+        renderable?.takeIf(MeshRenderable::isInScene)?.let { current ->
+            scene.remove(current.entity)
+            renderable = current.copy(isInScene = false)
+        }
+    }
 
     private fun destroyRenderable() {
         val current = renderable ?: return
@@ -270,12 +278,11 @@ internal class GeneratedMesh(
         }
         val isEmptyGeometry = geometry.lines || count == 0 || indexCount == 0
         if (isEmptyGeometry || normalBytes != positionBytes) {
-            renderable?.takeIf(MeshRenderable::isInScene)?.let { current ->
-                scene.remove(current.entity)
-                renderable = current.copy(isInScene = false)
-            }
+            isEmpty = true
+            hideRenderable()
             return
         }
+        isEmpty = false
         val currentBuffers = buffers
         val fitsVertices = currentBuffers != null && count <= currentBuffers.vertexCapacity
         val fitsIndices = currentBuffers != null && indexCount <= currentBuffers.indexCapacity
@@ -363,7 +370,7 @@ internal class GeneratedMesh(
     }
 
     fun invalidate() {
-        epoch = 0uL
+        epoch = null
         appliedPulses = UNSET_PULSES
     }
 
@@ -374,11 +381,17 @@ internal class GeneratedMesh(
         nodeState: SceneNodeState,
         isVisibilityPass: Boolean,
     ) {
-        val isReshaped = (state?.epoch ?: 0L).toULong() != epoch
+        val targetEpoch = (state?.epoch ?: 0L).toULong()
+        val isReshaped = targetEpoch != epoch
         if (isReshaped) {
-            core.lsystemGeometry(id)?.let { view ->
-                val buffer = Pointer(view.address.toLong()).getByteBuffer(0, view.length.toLong())
-                updateGeometry(view, buffer)
+            val geometry = core.lsystemGeometry(id)
+            if (geometry != null) {
+                val buffer = Pointer(geometry.address.toLong()).getByteBuffer(0, geometry.length.toLong())
+                updateGeometry(geometry, buffer)
+            } else {
+                epoch = targetEpoch
+                isEmpty = true
+                hideRenderable()
             }
         }
         updatePulses(
@@ -391,7 +404,7 @@ internal class GeneratedMesh(
         if (isPlaced && nodeState.readWorld(node)) {
             val transforms = engine.transformManager
             transforms.setTransform(transforms.getInstance(currentRenderable.entity), nodeState.matrix)
-            val isShown = nodeState.isVisible(node)
+            val isShown = nodeState.isVisible(node) && !isEmpty
             if (isShown != currentRenderable.isInScene) {
                 if (isShown) scene.addEntity(currentRenderable.entity) else scene.remove(currentRenderable.entity)
                 renderable = currentRenderable.copy(isInScene = isShown)

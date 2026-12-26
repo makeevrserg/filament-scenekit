@@ -82,4 +82,10 @@ mod test {
             mod frame_encode_test;
         }
     }
+
+    mod session {
+        mod util {
+            mod session_ext_test;
+        }
+    }
 }

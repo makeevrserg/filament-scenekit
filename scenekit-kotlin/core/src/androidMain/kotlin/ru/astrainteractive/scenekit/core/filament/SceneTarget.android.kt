@@ -38,7 +38,10 @@ internal actual class SceneTarget actual constructor(
     private val retiringQueue = sceneEngine.outputRetirer.queue
     private val frameShown = MutableStateFlow(false)
     private val latestViewAttachmentState = MutableStateFlow(0)
+    private val generationLock = Any()
     private val reportedScale = FloatArray(2)
+    private var requestedContentGeneration = 0L
+    private var appliedContentGeneration = 0L
     private var loadedRenderer: SceneRenderer? = null
     private var boundOutput: BoundOutput? = null
     private var firstFrameFence: Fence? = null
@@ -53,6 +56,8 @@ internal actual class SceneTarget actual constructor(
     actual val renderer: SceneRenderer?
         get() = loadedRenderer
     actual val isFrameShown: StateFlow<Boolean> = frameShown.asStateFlow()
+    actual val hasPendingContentChange: Boolean
+        get() = synchronized(generationLock) { appliedContentGeneration != requestedContentGeneration }
     val latestViewAttachment: Int
         get() = latestViewAttachmentState.value
 
@@ -83,6 +88,7 @@ internal actual class SceneTarget actual constructor(
     }
 
     private fun onFirstFrameCommitted(swapChain: SwapChain) {
+        if (hasPendingContentChange) return
         val current = boundOutput ?: return
         if (current.swapChain !== swapChain || current.isFirstFrameCommitted) return
         val committed = current.copy(isFirstFrameCommitted = true)
@@ -235,6 +241,7 @@ internal actual class SceneTarget actual constructor(
         attachment: Int,
         textureTimestampNanos: Long = NO_TIMESTAMP,
     ): Boolean {
+        if (hasPendingContentChange) return true
         val current = boundOutput ?: return true
         if (!current.isPresented || attachment != latestViewAttachmentState.value || frameShown.value) return true
         if (current.output is SceneOutput.Texture && textureTimestampNanos != NO_TIMESTAMP) {
@@ -258,13 +265,51 @@ internal actual class SceneTarget actual constructor(
         }
         clearFirstFrameFence()
         if (current.pendingTextureUpdate != null) boundOutput = current.copy(pendingTextureUpdate = null)
-        frameShown.value = true
+        val isPublished = synchronized(generationLock) {
+            if (appliedContentGeneration != requestedContentGeneration) return@synchronized false
+            frameShown.value = true
+            true
+        }
+        if (!isPublished) return true
         timing.recordMilestone(LoadMilestone.PRESENTED, shownAt)
         loadedRenderer?.onFirstFramePresented()
         return true
     }
 
+    actual fun beginContentChange(): Long = synchronized(generationLock) {
+        val generation = ++requestedContentGeneration
+        frameShown.value = false
+        generation
+    }
+
+    actual fun onContentApplied(generation: Long) {
+        clearFirstFrameFence()
+        val current = boundOutput
+        if (current != null) {
+            if (current.output is SceneOutput.Texture) engine.flushAndWait()
+            val initialTextureTimestamp = if (current.output is SceneOutput.Texture) {
+                current.output.texture.timestamp
+            } else {
+                0L
+            }
+            boundOutput = current.copy(
+                isPresented = false,
+                boundMonoNanos = System.nanoTime(),
+                boundBootNanos = SystemClock.elapsedRealtimeNanos(),
+                initialTextureTimestampNanos = initialTextureTimestamp,
+                isFirstFrameCommitted = current.output !is SceneOutput.Texture,
+                pendingTextureUpdate = null,
+            )
+        }
+        stage.setStale(true)
+        synchronized(generationLock) {
+            appliedContentGeneration = maxOf(appliedContentGeneration, generation)
+            frameShown.value = false
+        }
+    }
+
     actual fun draw(frameTime: Duration): Boolean {
+        if (hasPendingContentChange) return false
         val current = boundOutput ?: return false
         if (!stage.beginFrame(current.swapChain, frameTime)) return false
         stage.renderer.render(stage.view)

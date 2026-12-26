@@ -212,12 +212,7 @@ internal final class SceneRenderer {
         var command: Sceneapi_V1_Command = .init()
         command.reset = Sceneapi_V1_Reset()
         send(command, what: "reset")
-        guard let decoded = try? decode(core.frame()) else {
-            return
-        }
-        frame = decoded
-        generatedMeshes.forEach { $0.invalidate() }
-        applyFrame()
+        reapplyReplacedScene()
     }
 
     internal func step(_ seconds: Float) {

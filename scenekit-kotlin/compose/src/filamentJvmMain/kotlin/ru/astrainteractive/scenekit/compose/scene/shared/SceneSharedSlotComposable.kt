@@ -27,6 +27,7 @@ public fun SceneSharedSlotComposable(
     alpha: Float = 1f,
     overlayKey: Any? = null,
     allowHandoffRetention: Boolean = true,
+    transitionGroupKey: Any? = null,
 ) {
     val hostState = LocalSceneSharedHost.current
     if (hostState == null) {
@@ -59,6 +60,7 @@ public fun SceneSharedSlotComposable(
             alpha = alpha,
             overlayKey = overlayKey,
             allowHandoffRetention = allowHandoffRetention,
+            transitionGroupKey = transitionGroupKey,
         )
     }
     Box(

@@ -72,9 +72,15 @@ impl Publisher {
         self.is_scene_replaced = true;
         for modules in &mut self.modules {
             for track in modules {
+                track.table_revision = 0;
                 track.basis.clear();
                 track.positions_only = false;
             }
+        }
+        for track in &mut self.lsystems {
+            track.revision = 0;
+            track.params = None;
+            track.epoch = 0;
         }
     }
 
@@ -127,7 +133,7 @@ impl Publisher {
             lookup,
             frame.revision,
         );
-        changed |= update_properties(&mut frame.properties, scene);
+        changed |= update_properties(&mut frame.properties, scene, *is_scene_replaced);
         changed |= update_events(&mut frame.events, scene);
         *is_published = true;
         *is_scene_replaced = false;

@@ -11,6 +11,7 @@ pub(crate) struct ModuleTrack {
     pub(crate) table: Range<usize>,
     pub(crate) uniforms: Range<usize>,
     pub(crate) table_revision: u64,
+    pub(crate) published_table_revision: u64,
     pub(crate) basis: Vec<u32>,
     pub(crate) positions_only: bool,
 }

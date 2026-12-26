@@ -25,6 +25,9 @@ internal class OffscreenTarget(
     private val toMain = Executor(SwingUtilities::invokeLater)
     private val latest = MutableStateFlow<SceneFrame?>(null)
     private val frameShown = MutableStateFlow(false)
+    private val generationLock = Any()
+    private var requestedContentGeneration = 0L
+    private var appliedContentGeneration = 0L
     private var surface: OffscreenSurface? = null
     private var surfaceGeneration = 0
     private var drawn = 0L
@@ -32,6 +35,8 @@ internal class OffscreenTarget(
 
     val frames: StateFlow<SceneFrame?> = latest.asStateFlow()
     val isFrameShown: StateFlow<Boolean> = frameShown.asStateFlow()
+    val hasPendingContentChange: Boolean
+        get() = synchronized(generationLock) { appliedContentGeneration != requestedContentGeneration }
 
     private fun publishFrame(
         index: Long,
@@ -77,7 +82,25 @@ internal class OffscreenTarget(
         frameShown.value = false
     }
 
+    fun beginContentChange(): Long = synchronized(generationLock) {
+        val generation = ++requestedContentGeneration
+        frameShown.value = false
+        generation
+    }
+
+    fun onContentApplied(generation: Long) {
+        stage.setStale(true)
+        synchronized(generationLock) {
+            appliedContentGeneration = maxOf(appliedContentGeneration, generation)
+            frameShown.value = false
+        }
+    }
+
     fun renderFrame(isForced: Boolean = false): Long? {
+        val renderedGeneration = synchronized(generationLock) {
+            if (appliedContentGeneration != requestedContentGeneration) return null
+            appliedContentGeneration
+        }
         val active = surface ?: return null
         val slot = busy.indexOfFirst { isBusy -> !isBusy }
         if (slot < 0) {
@@ -105,15 +128,23 @@ internal class OffscreenTarget(
             active.width,
             toMain,
             Runnable {
-                publishFrame(
-                    index = index,
-                    frameWidth = active.width,
-                    frameHeight = active.height,
-                    buffer = buffer,
-                )
+                val isRequested = synchronized(generationLock) { renderedGeneration == requestedContentGeneration }
+                if (isRequested) {
+                    publishFrame(
+                        index = index,
+                        frameWidth = active.width,
+                        frameHeight = active.height,
+                        buffer = buffer,
+                    )
+                }
                 lane.laneScope.launch {
                     busy[slot] = false
-                    if (active.generation == surface?.generation) frameShown.value = true
+                    if (active.generation != surface?.generation) return@launch
+                    synchronized(generationLock) {
+                        val isCurrentContent = renderedGeneration == appliedContentGeneration &&
+                            appliedContentGeneration == requestedContentGeneration
+                        if (isCurrentContent) frameShown.value = true
+                    }
                 }
             },
         )

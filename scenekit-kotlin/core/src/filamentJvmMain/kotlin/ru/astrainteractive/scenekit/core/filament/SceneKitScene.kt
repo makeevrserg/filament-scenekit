@@ -15,6 +15,7 @@ import ru.astrainteractive.scenekit.core.model.SceneCapture
 import ru.astrainteractive.scenekit.core.pacing.memory.LoadTiming
 import ru.astrainteractive.scenekit.core.pacing.model.FrameStats
 import ru.astrainteractive.scenekit.core.pacing.model.FrameTotals
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration
 
 public class SceneKitScene internal constructor(
@@ -23,6 +24,8 @@ public class SceneKitScene internal constructor(
     private val logger: SceneLogger,
 ) : AutoCloseable {
     private val captureLock = Mutex()
+    private val slotLock = Any()
+    private val requestedSlot = AtomicReference("")
     private var capturer: SceneCapturer? = null
 
     internal val target: SceneTarget
@@ -54,6 +57,9 @@ public class SceneKitScene internal constructor(
 
     public val isVisible: StateFlow<Boolean> = driver.isVisible
 
+    public val activeSlotId: String
+        get() = requestedSlot.get()
+
     public fun setRenderSettings(renderSettings: RenderSettings) {
         driver.updateSettings(renderSettings)
     }
@@ -71,6 +77,38 @@ public class SceneKitScene internal constructor(
             driver.target.renderer?.restart()
             driver.resetClock()
             driver.markDirty()
+        }
+    }
+
+    public fun selectSlot(slotId: String) {
+        synchronized(slotLock) {
+            if (requestedSlot.get() == slotId) return
+            requestedSlot.set(slotId)
+            val generation = driver.target.beginContentChange()
+            driver.executor.runOnLaneAfterLoad(driver.loading) {
+                driver.target.renderer?.selectSlot(slotId)
+                driver.target.onContentApplied(generation)
+                driver.resetClock()
+                driver.scheduleRender()
+            }
+        }
+    }
+
+    public fun dropSlot(slotId: String) {
+        synchronized(slotLock) {
+            if (requestedSlot.get() == slotId) {
+                val generation = driver.target.beginContentChange()
+                driver.executor.runOnLaneAfterLoad(driver.loading) {
+                    driver.target.renderer?.dropSlot(slotId)
+                    driver.target.onContentApplied(generation)
+                    driver.resetClock()
+                    driver.scheduleRender()
+                }
+                return
+            }
+            driver.executor.runOnLaneAfterLoad(driver.loading) {
+                driver.target.renderer?.dropSlot(slotId)
+            }
         }
     }
 

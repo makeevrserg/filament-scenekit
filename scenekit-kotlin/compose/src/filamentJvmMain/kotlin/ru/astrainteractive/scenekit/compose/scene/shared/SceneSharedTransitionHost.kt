@@ -225,6 +225,7 @@ private fun SceneSharedSurfaceLayerComposable(
     val isRetaining = activeSlot == null && effectiveSlot != null
     val effectiveScene = effectiveSlot?.scene
     val effectiveSlotId = effectiveSlot?.slotId
+    val effectiveGroupKey = effectiveSlot?.transitionGroupKey
     var attachedScene by remember { mutableStateOf<SceneKitScene?>(null) }
     val readyTracker = remember { SceneSharedReadyTracker() }
     val isEffectiveFrameShown = if (effectiveScene != null) {
@@ -236,19 +237,33 @@ private fun SceneSharedSurfaceLayerComposable(
         effectiveScene = effectiveScene,
         attachedScene = attachedScene,
         isEffectiveFrameShown = isEffectiveFrameShown,
+        transitionGroupKey = effectiveGroupKey,
     ) as? SceneKitScene
+    val readySlotId = effectiveSlotId.takeIf { readyScene != null && readyScene === effectiveScene }
     val tracker = remember { SceneSharedTransitionTracker() }
-    val transitionPlan = remember(effectiveSlotId, effectiveScene) {
-        tracker.buildPlan(slotId = effectiveSlotId, scene = effectiveScene)
+    val transitionPlan = remember(effectiveSlotId, effectiveScene, effectiveGroupKey) {
+        tracker.buildPlan(
+            slotId = effectiveSlotId,
+            scene = effectiveScene,
+            transitionGroupKey = effectiveGroupKey,
+        )
     }
     SideEffect {
         handoffState.commit(
             active = activeSlot,
             isRetainable = { slot -> isSlotRetainable(hostState, slot) },
         )
-        tracker.commitSlot(slotId = effectiveSlotId, scene = effectiveScene)
-        readyTracker.commit(readyScene)
+        tracker.commitSlot(
+            slotId = effectiveSlotId,
+            scene = effectiveScene,
+            transitionGroupKey = effectiveGroupKey,
+        )
+        readyTracker.commit(
+            readyScene = readyScene,
+            transitionGroupKey = effectiveGroupKey,
+        )
         if (hostState.activeReadyScene !== readyScene) hostState.activeReadyScene = readyScene
+        if (hostState.activeReadySlotId != readySlotId) hostState.activeReadySlotId = readySlotId
     }
     SceneSharedHandoffTimeoutEffectComposable(
         retainedSlot = if (isRetaining) effectiveSlot else null,
