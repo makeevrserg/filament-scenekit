@@ -26,6 +26,14 @@ impl HudScene for HudSceneView {
         self.scene.bind().preview_speed
     }
 
+    fn renderer(&self) -> String {
+        self.scene.bind().preview_renderer.to_string()
+    }
+
+    fn renderer_status(&self) -> String {
+        self.scene.bind().renderer_status.to_string()
+    }
+
     fn bindings(&self) -> Vec<BindingInfo> {
         let bindings = self.scene.bind().bindings.clone();
         collect_binding_infos(

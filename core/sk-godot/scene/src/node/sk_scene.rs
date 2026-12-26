@@ -88,7 +88,7 @@ pub struct SkScene {
     #[export]
     #[var(hint = ENUM, hint_string = "godot,filament", set = set_preview_renderer)]
     #[init(val = GString::from(GODOT_RENDERER))]
-    preview_renderer: GString,
+    pub(crate) preview_renderer: GString,
     #[export]
     pub(crate) playing: bool,
     #[export]
@@ -107,7 +107,7 @@ pub struct SkScene {
     #[var]
     force_preview: bool,
     #[var(no_set)]
-    renderer_status: GString,
+    pub(crate) renderer_status: GString,
     filament: Option<FilamentPreview>,
     is_renderer_changed: bool,
     is_viewport_taken: bool,
@@ -602,6 +602,12 @@ impl SkScene {
         hud.signals()
             .speed_changed()
             .connect_other(this, |scene: &mut Self, speed: f64| scene.preview_speed = speed);
+        hud.signals()
+            .renderer_changed()
+            .connect_other(this, Self::set_preview_renderer);
+        this.signals()
+            .renderer_status_changed()
+            .connect_other(hud, SkPreviewHud::on_renderer_status_changed);
     }
 
     fn attach_runtime_hud(this: &mut Gd<Self>) {
