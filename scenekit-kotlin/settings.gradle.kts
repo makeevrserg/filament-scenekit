@@ -52,3 +52,9 @@ listOf("android", "desktop", "shared").forEach { unit ->
     include(path)
     project(path).projectDir = file("../sample/compose/$unit")
 }
+
+include(":tools")
+project(":tools").projectDir = file("../tools")
+
+include(":tools:first-frame")
+project(":tools:first-frame").projectDir = file("../tools/first-frame")
