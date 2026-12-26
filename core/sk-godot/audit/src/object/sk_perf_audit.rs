@@ -21,6 +21,7 @@ use godot::global::godot_error;
 use godot::meta::ToGodot;
 use godot::obj::{Gd, InstanceId};
 use godot::register::{GodotClass, godot_api};
+use sk_core::audit::model::{GradientAxis, TextureFinding};
 use sk_godot_block::model::BlockNode;
 use sk_godot_block::util::classify_block_node;
 use sk_godot_environment::resource::SkRenderSettings;
@@ -42,6 +43,7 @@ pub struct SkPerfAudit {
     seen_materials: HashSet<InstanceId>,
     reported_intrinsic: HashSet<InstanceId>,
     material_cache: HashMap<InstanceId, MaterialAnalysis>,
+    texture_audit_cache: HashMap<InstanceId, Vec<TextureFinding>>,
 }
 
 impl SkPerfAudit {
@@ -58,11 +60,13 @@ impl SkPerfAudit {
                 light_count: 0,
                 texture_count: 0,
                 est_astc_bytes: 0,
+                transparent_meshes: 0,
             },
             seen_textures: HashSet::new(),
             seen_materials: HashSet::new(),
             reported_intrinsic: HashSet::new(),
             material_cache: HashMap::new(),
+            texture_audit_cache: HashMap::new(),
         }
     }
 
@@ -105,7 +109,7 @@ impl SkPerfAudit {
         if let Some(analysis) = self.material_cache.get(&material.instance_id()) {
             return Ok(analysis.clone());
         }
-        let analysis = analyze_material_graph(material)?;
+        let analysis = analyze_material_graph(material, &mut self.texture_audit_cache)?;
         self.material_cache
             .insert(material.instance_id(), analysis.clone());
         Ok(analysis)
@@ -136,6 +140,21 @@ impl SkPerfAudit {
     ) -> Result<Vec<VarDictionary>, ScriptValueError> {
         let has_deformer = has_child_deformer(mesh);
         let segments = sphere.read_property("segments").to_script_int()?;
+        if segments >= Self::EXTREME_SPHERE_MAX_SEGMENTS {
+            let message = format_script_text(
+                "Sphere '%s' has segments=%d (%d tris)",
+                &varray![&mesh.get_name(), segments, mesh_tris],
+            )?;
+            return Ok(vec![build_finding(
+                FindingSeverity::High,
+                mesh,
+                "extreme_dense_sphere",
+                message,
+                GString::from(
+                    "Lower segments to 32-64; dense spheres bottleneck mobile vertex and fragment stages",
+                ),
+            )]);
+        }
         if !has_deformer && segments >= Self::UNDEFORMED_SPHERE_MAX_SEGMENTS {
             let message = format_script_text(
                 "Undeformed sphere '%s' has segments=%d (%d tris)",
@@ -332,6 +351,189 @@ impl SkPerfAudit {
         Ok(())
     }
 
+    fn build_solid_texture_finding(
+        owner: &Gd<Node>,
+        label: &GString,
+        node_id: &Variant,
+        width: u32,
+        height: u32,
+    ) -> Result<VarDictionary, ScriptValueError> {
+        let values = varray![label, node_id, i64::from(width), i64::from(height)];
+        let message = format_script_text(
+            "Material '%s' node '%s' uses a solid-color %dx%d texture",
+            &values,
+        )?;
+        Ok(build_finding(
+            FindingSeverity::Med,
+            owner,
+            "solid_color_texture",
+            message,
+            GString::from("Replace with a uniform color parameter or 4x4 texture"),
+        ))
+    }
+
+    fn build_gradient_finding(
+        owner: &Gd<Node>,
+        label: &GString,
+        node_id: &Variant,
+        finding: TextureFinding,
+    ) -> Result<Option<VarDictionary>, ScriptValueError> {
+        let TextureFinding::Gradient1D {
+            width,
+            height,
+            axis,
+            suggested_width,
+            suggested_height,
+            savings_factor,
+        } = finding
+        else {
+            return Ok(None);
+        };
+        let axis_name = match axis {
+            GradientAxis::Vertical => "vertical",
+            GradientAxis::Horizontal => "horizontal",
+        };
+        let values = varray![
+            label,
+            node_id,
+            i64::from(width),
+            i64::from(height),
+            axis_name
+        ];
+        let message = format_script_text(
+            "Material '%s' node '%s' uses a %dx%d 1D %s gradient texture",
+            &values,
+        )?;
+        let hint = format_script_text(
+            "Resize to %dx%d LUT (~%dx less VRAM and smaller bundle)",
+            &varray![
+                i64::from(suggested_width),
+                i64::from(suggested_height),
+                i64::from(savings_factor)
+            ],
+        )?;
+        Ok(Some(build_finding(
+            FindingSeverity::Med,
+            owner,
+            "gradient_1d_texture",
+            message,
+            hint,
+        )))
+    }
+
+    fn build_low_detail_finding(
+        owner: &Gd<Node>,
+        label: &GString,
+        node_id: &Variant,
+        finding: TextureFinding,
+    ) -> Result<Option<VarDictionary>, ScriptValueError> {
+        let TextureFinding::LowDetailOversized {
+            width,
+            height,
+            unique_colors,
+            suggested_width,
+            suggested_height,
+        } = finding
+        else {
+            return Ok(None);
+        };
+        let values = varray![
+            label,
+            node_id,
+            i64::from(width),
+            i64::from(height),
+            unique_colors as i64
+        ];
+        let message = format_script_text(
+            "Material '%s' node '%s' uses a %dx%d texture with only %d flat colors",
+            &values,
+        )?;
+        let current = u64::from(width) * u64::from(height);
+        let suggested = (u64::from(suggested_width) * u64::from(suggested_height)).max(1);
+        let factor = (current / suggested).max(2) as i64;
+        let hint = format_script_text(
+            "Downscale to %dx%d (%dx less VRAM)",
+            &varray![
+                i64::from(suggested_width),
+                i64::from(suggested_height),
+                factor
+            ],
+        )?;
+        Ok(Some(build_finding(
+            FindingSeverity::Med,
+            owner,
+            "flat_oversized_texture",
+            message,
+            hint,
+        )))
+    }
+
+    fn build_opaque_alpha_finding(
+        owner: &Gd<Node>,
+        label: &GString,
+        node_id: &Variant,
+        width: u32,
+        height: u32,
+    ) -> Result<VarDictionary, ScriptValueError> {
+        let values = varray![label, node_id, i64::from(width), i64::from(height)];
+        let message = format_script_text(
+            "Material '%s' node '%s' (%dx%d) has a 100%% opaque alpha channel",
+            &values,
+        )?;
+        Ok(build_finding(
+            FindingSeverity::Low,
+            owner,
+            "opaque_alpha_texture",
+            message,
+            GString::from("Export as RGB without alpha to shrink source PNG"),
+        ))
+    }
+
+    fn build_texture_finding(
+        owner: &Gd<Node>,
+        label: &GString,
+        node_id: &Variant,
+        is_opacity_slot: bool,
+        finding: TextureFinding,
+    ) -> Result<Option<VarDictionary>, ScriptValueError> {
+        match finding {
+            TextureFinding::SolidColor { width, height } => Ok(Some(
+                Self::build_solid_texture_finding(owner, label, node_id, width, height)?,
+            )),
+            TextureFinding::Gradient1D { .. } => {
+                Self::build_gradient_finding(owner, label, node_id, finding)
+            }
+            TextureFinding::LowDetailOversized { .. } => {
+                Self::build_low_detail_finding(owner, label, node_id, finding)
+            }
+            TextureFinding::OpaqueAlpha { width, height } if !is_opacity_slot => Ok(Some(
+                Self::build_opaque_alpha_finding(owner, label, node_id, width, height)?,
+            )),
+            TextureFinding::OpaqueAlpha { .. } => Ok(None),
+        }
+    }
+
+    fn audit_texture_findings(
+        owner: &Gd<Node>,
+        label: &GString,
+        analysis: &MaterialAnalysis,
+        findings: &mut Vec<VarDictionary>,
+    ) -> Result<(), ScriptValueError> {
+        for entry in &analysis.texture_findings {
+            for &finding in &entry.findings {
+                let built = Self::build_texture_finding(
+                    owner,
+                    label,
+                    &entry.id,
+                    entry.is_opacity_slot,
+                    finding,
+                )?;
+                findings.extend(built);
+            }
+        }
+        Ok(())
+    }
+
     fn audit_material_intrinsics(
         owner: &Gd<Node>,
         material: &Gd<Object>,
@@ -340,6 +542,7 @@ impl SkPerfAudit {
         findings: &mut Vec<VarDictionary>,
     ) -> Result<(), ScriptValueError> {
         Self::audit_oversized_textures(owner, label, analysis, findings)?;
+        Self::audit_texture_findings(owner, label, analysis, findings)?;
         if analysis.requested_vtx_slots > Self::MAX_VERTEX_NOISE_SLOTS {
             let values = varray![
                 label,
@@ -377,11 +580,40 @@ impl SkPerfAudit {
         Self::check_linear_slot_textures(owner, material, label, findings)
     }
 
+    fn audit_double_sided_mesh(
+        owner: &Gd<Node>,
+        label: &GString,
+        is_double_sided: bool,
+        mesh_tris: i64,
+        frag_octaves: i64,
+    ) -> Result<Option<VarDictionary>, ScriptValueError> {
+        let is_heavy = frag_octaves >= Self::DOUBLE_SIDED_HEAVY_OCTAVES
+            || mesh_tris >= Self::DOUBLE_SIDED_HEAVY_TRIS;
+        if !is_double_sided || !is_heavy {
+            return Ok(None);
+        }
+        let values = varray![label, &owner.get_name(), mesh_tris, frag_octaves];
+        let message = format_script_text(
+            "Material '%s' on '%s' is doubleSided (%d tris, %d frag noise octaves)",
+            &values,
+        )?;
+        Ok(Some(build_finding(
+            FindingSeverity::Med,
+            owner,
+            "double_sided_heavy_mesh",
+            message,
+            GString::from(
+                "Disable doubleSided where back-faces are not visible to cut fragment cost up to 2x",
+            ),
+        )))
+    }
+
     fn audit_material_on_node(
         &mut self,
         owner: &Gd<Node>,
         material: &Gd<Object>,
         is_plane: bool,
+        mesh_tris: i64,
         has_no_lights_or_ibl: bool,
         analysis: &MaterialAnalysis,
     ) -> Result<Vec<VarDictionary>, ScriptValueError> {
@@ -413,6 +645,13 @@ impl SkPerfAudit {
                 GString::from("Set inputs/vertexOctaves on noise nodes to offload smooth FBM to vertices (up to 4 nodes in skVtx)"),
             ));
         }
+        findings.extend(Self::audit_double_sided_mesh(
+            owner,
+            &label,
+            is_double_sided,
+            mesh_tris,
+            analysis.frag_octaves,
+        )?);
         let is_vertex_noise_plane = analysis.has_vertex_noise && is_plane;
         let is_plane_mesh = is_vertex_noise_plane && owner.is_sk_class("SKMesh");
         if is_plane_mesh && let Some(finding) = Self::audit_coarse_plane(owner)? {
@@ -456,6 +695,7 @@ impl SkPerfAudit {
                 mesh,
                 &material,
                 is_plane,
+                mesh_tris,
                 has_no_lights_or_ibl,
                 &analysis,
             )?;
@@ -824,6 +1064,27 @@ impl SkPerfAudit {
                 GString::from("Downscale masks/diffuse textures to 512x512 where detail allows"),
             ));
         }
+        let transparent_meshes = summary
+            .resolve_entry("transparent_meshes", 0)
+            .to_script_int()?;
+        if transparent_meshes >= Self::SCENE_MAX_TRANSPARENT_MESHES {
+            let severity = if transparent_meshes >= Self::SCENE_HIGH_TRANSPARENT_MESHES {
+                FindingSeverity::High
+            } else {
+                FindingSeverity::Med
+            };
+            let message = format_script_text(
+                "Scene draws %d separate transparent/additive meshes (high mobile TBDR overdraw)",
+                &varray![transparent_meshes],
+            )?;
+            findings.push(build_finding(
+                severity,
+                scene,
+                "transparent_mesh_overdraw",
+                message,
+                GString::from("Merge overlapping transparent layers or keep count <= 12 on mobile"),
+            ));
+        }
         Ok(())
     }
 
@@ -884,15 +1145,25 @@ impl SkPerfAudit {
     fn audit_scene_meshes(&mut self, context: &AuditSceneContext) -> Result<(), ScriptValueError> {
         for mesh in &context.meshes {
             let mesh_tris = estimate_mesh_tris(mesh)?;
-            if !read_instanced_source_mesh(mesh, context)? {
+            let is_instanced = read_instanced_source_mesh(mesh, context)?;
+            if !is_instanced {
                 self.summary.static_tris += mesh_tris;
             }
             let mesh_findings = self.audit_mesh_with_context(mesh, context, mesh_tris)?;
             self.append_findings(mesh_findings);
+            let is_visible_standalone = !is_instanced && mesh.read_property("visible").to_script_bool()?;
+            let mut has_transparent_material = false;
             for material in collect_mesh_materials(mesh)? {
+                let alpha_mode = material.read_property("alphaMode");
+                if alpha_mode.compare_text("blend")? || alpha_mode.compare_text("add")? {
+                    has_transparent_material = true;
+                }
                 self.seen_materials.insert(material.instance_id());
                 let analysis = self.resolve_material_analysis(&material)?;
                 self.record_material_totals(&analysis);
+            }
+            if is_visible_standalone && has_transparent_material {
+                self.summary.transparent_meshes += 1;
             }
         }
         Ok(())
@@ -914,6 +1185,7 @@ impl SkPerfAudit {
                 &scene.node,
                 &material,
                 false,
+                0,
                 has_no_lights_or_ibl,
                 &analysis,
             )?;
@@ -1017,7 +1289,12 @@ impl SkPerfAudit {
     const SCENE_MAX_STATIC_TRIS: i64 = 20000;
     const MESH_MAX_TRIS: i64 = 5000;
     const UNDEFORMED_SPHERE_MAX_SEGMENTS: i64 = 80;
+    const EXTREME_SPHERE_MAX_SEGMENTS: i64 = 160;
     const DEFORMED_SPHERE_INFO_SEGMENTS: i64 = 120;
+    const DOUBLE_SIDED_HEAVY_OCTAVES: i64 = 2;
+    const DOUBLE_SIDED_HEAVY_TRIS: i64 = 10_000;
+    const SCENE_MAX_TRANSPARENT_MESHES: i64 = 16;
+    const SCENE_HIGH_TRANSPARENT_MESHES: i64 = 32;
     const MICRO_PARTICLE_RADIUS: f64 = 0.05;
     const MICRO_PARTICLE_MIN_CLONES: i64 = 200;
     const LIT_MICRO_PARTICLE_RADIUS: f64 = 0.04;
@@ -1157,4 +1434,5 @@ pub(crate) struct AuditSummary {
     pub(crate) light_count: i64,
     pub(crate) texture_count: i64,
     pub(crate) est_astc_bytes: i64,
+    pub(crate) transparent_meshes: i64,
 }

@@ -1,9 +1,12 @@
-use crate::model::{MaterialAnalysis, OversizedTexture};
+use crate::model::{MaterialAnalysis, OversizedTexture, TextureAuditEntry};
+use godot::builtin::{Variant, varray};
+use godot::classes::image::Format;
+use godot::classes::{Object, Texture2D};
+use godot::obj::{Gd, InstanceId};
+use sk_core::audit::model::TextureFinding;
+use sk_core::audit::util::analyze_rgba8_texture;
 use sk_godot_scriptvalue::model::ScriptValueError;
 use sk_godot_scriptvalue::util::{GdExt, VarDictionaryExt, VariantExt, format_script_text};
-use godot::builtin::{Variant, varray};
-use godot::classes::{Object, Texture2D};
-use godot::obj::Gd;
 use std::collections::{HashMap, HashSet};
 use std::ops::{Add, Sub};
 
@@ -108,8 +111,53 @@ fn record_noise_node(
     Ok(())
 }
 
+fn has_alpha_channel_format(format: Format) -> bool {
+    matches!(
+        format,
+        Format::LA8
+            | Format::RGBA8
+            | Format::RGBA4444
+            | Format::RGBAH
+            | Format::RGBAF
+            | Format::DXT3
+            | Format::DXT5
+            | Format::BPTC_RGBA
+            | Format::ETC2_RGBA8
+            | Format::ETC2_RA_AS_RG
+    )
+}
+
+fn analyze_godot_texture(
+    texture: &Gd<Texture2D>,
+    texture_cache: &mut HashMap<InstanceId, Vec<TextureFinding>>,
+) -> Vec<TextureFinding> {
+    let instance_id = texture.instance_id();
+    if let Some(cached) = texture_cache.get(&instance_id) {
+        return cached.clone();
+    }
+    let Some(mut image) = texture.get_image() else {
+        texture_cache.insert(instance_id, Vec::new());
+        return Vec::new();
+    };
+    let has_source_alpha = has_alpha_channel_format(image.get_format());
+    if image.is_compressed() {
+        image.decompress();
+    }
+    if image.get_format() != Format::RGBA8 {
+        image.convert(Format::RGBA8);
+    }
+    let width = u32::try_from(image.get_width()).unwrap_or(0);
+    let height = u32::try_from(image.get_height()).unwrap_or(0);
+    let data = image.get_data();
+    let findings = analyze_rgba8_texture(width, height, data.as_slice(), has_source_alpha);
+    texture_cache.insert(instance_id, findings.clone());
+    findings
+}
+
 fn record_image_node(
     node: &Gd<Object>,
+    opacity_slot_id: &str,
+    texture_cache: &mut HashMap<InstanceId, Vec<TextureFinding>>,
     analysis: &mut MaterialAnalysis,
 ) -> Result<(), ScriptValueError> {
     let values = node
@@ -121,10 +169,20 @@ fn record_image_node(
     };
     let width = i64::from(texture.get_width());
     let height = i64::from(texture.get_height());
+    let node_id = node.read_property("id");
+    let is_opacity_slot = !opacity_slot_id.is_empty() && node_id.compare_text(opacity_slot_id)?;
+    let findings = analyze_godot_texture(&texture, texture_cache);
+    if !findings.is_empty() {
+        analysis.texture_findings.push(TextureAuditEntry {
+            id: node_id.clone(),
+            is_opacity_slot,
+            findings,
+        });
+    }
     analysis.textures.push(texture);
     if width > MAX_TEXTURE_DIM || height > MAX_TEXTURE_DIM {
         analysis.oversized_textures.push(OversizedTexture {
-            id: node.read_property("id"),
+            id: node_id,
             width,
             height,
         });
@@ -134,6 +192,7 @@ fn record_image_node(
 
 pub(crate) fn analyze_material_graph(
     material: &Gd<Object>,
+    texture_cache: &mut HashMap<InstanceId, Vec<TextureFinding>>,
 ) -> Result<MaterialAnalysis, ScriptValueError> {
     let mut analysis = MaterialAnalysis {
         frag_octaves: 0,
@@ -141,15 +200,17 @@ pub(crate) fn analyze_material_graph(
         noise_names: Vec::new(),
         has_vertex_noise: false,
         oversized_textures: Vec::new(),
+        texture_findings: Vec::new(),
         textures: Vec::new(),
     };
+    let opacity_slot_id = material.read_property("link_opacity").to_script_string()?;
     let mut vertex_slots_used = 0;
     for node in collect_reachable_nodes(material)? {
         let node_type = node.read_property("type");
         if node_type.compare_text("scenekit_noise")? {
             record_noise_node(&node, &mut analysis, &mut vertex_slots_used)?;
         } else if node_type.compare_text("scenekit_image")? {
-            record_image_node(&node, &mut analysis)?;
+            record_image_node(&node, &opacity_slot_id, texture_cache, &mut analysis)?;
         }
     }
     Ok(analysis)

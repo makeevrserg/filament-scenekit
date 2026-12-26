@@ -279,7 +279,13 @@ impl SkInspector {
             format!("Export failed -> {dir}")
         };
         status_label.set_text(&text);
-        let color_name = if is_ok { "success_color" } else { "error_color" };
+        let color_name = if !is_ok {
+            "error_color"
+        } else if !warnings.is_empty() {
+            "warning_color"
+        } else {
+            "success_color"
+        };
         status_label.add_theme_color_override(
             "font_color",
             find_editor_color(color_name).unwrap_or(Color::WHITE),
