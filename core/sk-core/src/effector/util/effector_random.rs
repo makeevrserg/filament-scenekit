@@ -4,7 +4,7 @@ use crate::manifest::model::{Plain, Random, RandomNoise};
 use crate::math::model::Vec3;
 use crate::math::util::{add, mul};
 use crate::noise::api::Noise;
-use crate::noise::util::compute_fbm;
+use crate::noise::util::{compute_fbm, compute_fbm4};
 use crate::scene::model::{Context, Instance};
 use rayon::iter::{IndexedParallelIterator as _, ParallelIterator as _};
 use rayon::slice::{ParallelSlice as _, ParallelSliceMut as _};
@@ -89,22 +89,44 @@ impl<'a> RandomPass<'a> {
             mul(position, self.frame.inverse_scale),
             self.frame.lane_shift,
         );
-        let channel = |channel_index: usize| {
-            if self.mask & (1 << channel_index) == 0 {
-                return 0.0;
+        let mut active = [0usize; 7];
+        let mut active_count = 0usize;
+        for channel_index in 0..7 {
+            if self.mask & (1 << channel_index) != 0 {
+                active[active_count] = channel_index;
+                active_count += 1;
             }
-            compute_fbm(
+        }
+        let mut values = [0.0f32; 7];
+        let mut cursor = 0usize;
+        while cursor + 4 <= active_count {
+            let points = [
+                add(base, self.frame.offsets[active[cursor]]),
+                add(base, self.frame.offsets[active[cursor + 1]]),
+                add(base, self.frame.offsets[active[cursor + 2]]),
+                add(base, self.frame.offsets[active[cursor + 3]]),
+            ];
+            let lanes = compute_fbm4(noise, points, octaves, 2.0, 0.5);
+            for lane in 0..4 {
+                values[active[cursor + lane]] = lanes[lane];
+            }
+            cursor += 4;
+        }
+        while cursor < active_count {
+            let channel_index = active[cursor];
+            values[channel_index] = compute_fbm(
                 noise,
                 add(base, self.frame.offsets[channel_index]),
                 octaves,
                 2.0,
                 0.5,
-            )
-        };
+            );
+            cursor += 1;
+        }
         RandomSample {
-            position: [channel(0), channel(1), channel(2)],
-            rotation: [channel(3), channel(4), channel(5)],
-            scale: channel(6),
+            position: [values[0], values[1], values[2]],
+            rotation: [values[3], values[4], values[5]],
+            scale: values[6],
         }
     }
 

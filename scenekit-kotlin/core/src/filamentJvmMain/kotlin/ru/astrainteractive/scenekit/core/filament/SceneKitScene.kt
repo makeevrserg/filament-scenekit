@@ -12,6 +12,7 @@ import ru.astrainteractive.scenekit.core.model.BindingSpec
 import ru.astrainteractive.scenekit.core.model.BindingValue
 import ru.astrainteractive.scenekit.core.model.RenderSettings
 import ru.astrainteractive.scenekit.core.model.SceneCapture
+import ru.astrainteractive.scenekit.core.pacing.memory.LoadTiming
 import ru.astrainteractive.scenekit.core.pacing.model.FrameStats
 import ru.astrainteractive.scenekit.core.pacing.model.FrameTotals
 import kotlin.time.Duration
@@ -140,7 +141,12 @@ public class SceneKitScene internal constructor(
     }
 
     internal fun interface Factory {
-        operator fun invoke(engine: SceneEngine, folder: SceneFolder): SceneKitScene
+        operator fun invoke(
+            engine: SceneEngine,
+            folder: SceneFolder,
+            timing: LoadTiming,
+            preloadedCore: PreloadedCoreHandle,
+        ): SceneKitScene
     }
 
     private companion object {

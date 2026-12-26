@@ -13,21 +13,45 @@ fn build_value_from_slice(components: &[f64]) -> Value {
 }
 
 fn solve_bezier_x(handle_x1: f64, handle_x2: f64, target_x: f64) -> f64 {
-    let evaluate = |param: f64| {
-        let inv = 1.0 - param;
-        3.0 * inv * inv * param * handle_x1
-            + 3.0 * inv * param * param * handle_x2
-            + param * param * param
-    };
+    if target_x <= 0.0 {
+        return 0.0;
+    }
+    if target_x >= 1.0 {
+        return 1.0;
+    }
+    let coeff_a = 3.0 * handle_x1 - 3.0 * handle_x2 + 1.0;
+    let coeff_b = 3.0 * handle_x2 - 6.0 * handle_x1;
+    let coeff_c = 3.0 * handle_x1;
     let mut low = 0.0_f64;
     let mut high = 1.0_f64;
+    let mut param = target_x;
     for _ in 0..64 {
-        let mid = 0.5 * (low + high);
-        if evaluate(mid) < target_x {
-            low = mid;
-        } else {
-            high = mid;
+        let value = ((coeff_a * param + coeff_b) * param + coeff_c) * param;
+        let error = value - target_x;
+        if error == 0.0 {
+            return param;
         }
+        if error < 0.0 {
+            low = param;
+        } else {
+            high = param;
+        }
+        if high - low <= 1e-12 {
+            return 0.5 * (low + high);
+        }
+        let slope = (3.0 * coeff_a * param + 2.0 * coeff_b) * param + coeff_c;
+        if slope.abs() > 1e-12 {
+            let step = error / slope;
+            let next = param - step;
+            if step.abs() <= 1e-12 && next >= low && next <= high {
+                return next;
+            }
+            if next > low && next < high {
+                param = next;
+                continue;
+            }
+        }
+        param = 0.5 * (low + high);
     }
     0.5 * (low + high)
 }
@@ -98,9 +122,22 @@ fn sample_linear(left: &[f64], right: &[f64], factor: f64) -> Value {
 fn sample_spline(keys: &[Key], index: usize, span: f64, factor: f64) -> Value {
     let left = &keys[index - 1];
     let right = &keys[index];
-    let out_dx = compute_handle_dx(keys, index - 1, true, span);
-    let in_dx = compute_handle_dx(keys, index, false, span);
-    let param = solve_bezier_x(out_dx / span, 1.0 + in_dx / span, factor);
+    let is_uniform_handles = left.tangent_out.is_none() && right.tangent_in.is_none();
+    let out_dx = if is_uniform_handles {
+        span / 3.0
+    } else {
+        compute_handle_dx(keys, index - 1, true, span)
+    };
+    let in_dx = if is_uniform_handles {
+        -span / 3.0
+    } else {
+        compute_handle_dx(keys, index, false, span)
+    };
+    let param = if is_uniform_handles {
+        factor
+    } else {
+        solve_bezier_x(out_dx / span, 1.0 + in_dx / span, factor)
+    };
     let inv = 1.0 - param;
     let weights = [
         inv * inv * inv,

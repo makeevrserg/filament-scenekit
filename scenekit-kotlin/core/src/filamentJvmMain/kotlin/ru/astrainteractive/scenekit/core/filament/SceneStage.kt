@@ -108,16 +108,40 @@ internal class SceneStage(
         isStale = true
     }
 
-    fun setViewport(width: Int, height: Int) {
+    fun setViewport(
+        left: Int,
+        bottom: Int,
+        width: Int,
+        height: Int,
+    ) {
         val current = view.viewport
-        if (current.width == width && current.height == height) return
+        val isSame = current.left == left &&
+            current.bottom == bottom &&
+            current.width == width &&
+            current.height == height
+        if (isSame) return
+        val previousArea = current.width.toLong() * current.height.toLong()
+        val nextArea = width.toLong() * height.toLong()
+        val isViewportShrink = previousArea > 0L &&
+            nextArea > 0L &&
+            nextArea * VIEWPORT_SHRINK_DENOMINATOR <= previousArea * VIEWPORT_SHRINK_NUMERATOR
         view.viewport = Viewport(
-            0,
-            0,
+            left,
+            bottom,
             width,
             height,
         )
+        if (isViewportShrink) view.resetPlatformDynamicResolutionScale()
         updateProjection()
+    }
+
+    fun setViewport(width: Int, height: Int) {
+        setViewport(
+            left = 0,
+            bottom = 0,
+            width = width,
+            height = height,
+        )
     }
 
     fun setLens(
@@ -171,6 +195,7 @@ internal class SceneStage(
     }
 
     override fun close() {
+        sceneEngine.unregisterStage(this)
         engine.destroyRenderer(renderer)
         engine.destroyView(view)
         engine.destroyScene(scene)
@@ -179,6 +204,7 @@ internal class SceneStage(
     }
 
     init {
+        sceneEngine.registerStage(this)
         setClearColor(
             floatArrayOf(
                 0f,
@@ -195,5 +221,7 @@ internal class SceneStage(
         const val DEFAULT_FAR = 1000f
         const val DEFAULT_ASPECT = 9.0 / 16.0
         const val GPU_HISTORY_FRAMES = 8
+        const val VIEWPORT_SHRINK_NUMERATOR = 85L
+        const val VIEWPORT_SHRINK_DENOMINATOR = 100L
     }
 }

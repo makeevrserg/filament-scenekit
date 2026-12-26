@@ -5,7 +5,7 @@ pub mod model {
     pub(crate) use cloner_stats::ClonerStats;
     pub(crate) use finding_severity::FindingSeverity;
     pub(crate) use gpu_motion::GpuMotion;
-    pub(crate) use material_analysis::{MaterialAnalysis, OversizedTexture};
+    pub(crate) use material_analysis::{MaterialAnalysis, OversizedTexture, TextureAuditEntry};
     mod audit_scene_context;
     mod audited_scene;
     mod cloner_sources;

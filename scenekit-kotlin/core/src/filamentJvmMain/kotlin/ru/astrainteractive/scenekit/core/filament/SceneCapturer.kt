@@ -154,8 +154,14 @@ internal class SceneCapturer(
         }
         val deadline = TimeSource.Monotonic.markNow() + READ_TIMEOUT
         while (!read.isCompleted) {
-            if (isClosed || deadline.hasPassedNow()) return null
-            engine.flush()
+            if (isClosed) return null
+            if (deadline.hasPassedNow()) {
+                if (stage.settings.debugLogs) {
+                    logger.warn(LOG_TAG, "capture readback timed out size=${size.width}x${size.height}")
+                }
+                return null
+            }
+            renderer.skipFrame(0L)
             withTimeoutOrNull(KICK_INTERVAL) { read.await() }
         }
         val rgba = try {

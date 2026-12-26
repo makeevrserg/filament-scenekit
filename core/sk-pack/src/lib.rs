@@ -1,9 +1,11 @@
 pub mod astc {
     pub mod model {
+        pub use astc_block_size::AstcBlockSize;
         pub use astc_error::AstcError;
         pub(crate) use astc_texture::AstcTexture;
         pub use basisu::Basisu;
         pub(crate) use psnr_score::PsnrScore;
+        mod astc_block_size;
         mod astc_error;
         mod astc_texture;
         mod basisu;
@@ -12,6 +14,7 @@ pub mod astc {
 
     pub(crate) mod util {
         pub(crate) use astc_check::{compute_psnr, verify_astc_layout};
+        mod astc_block_size_ext;
         mod astc_check;
         mod basisu_ext;
     }
@@ -82,24 +85,30 @@ pub mod pack {
         pub(crate) use bake_tools::BakeTools;
         pub(crate) use color_space::ColorSpace;
         pub use pack_error::PackError;
+        pub(crate) use prepared_image::PreparedImage;
         pub(crate) use texture_report::TextureReport;
+        pub(crate) use used_images::UsedImages;
         mod bake_tools;
         mod color_space;
         mod pack_error;
+        mod prepared_image;
         mod texture_report;
+        mod used_images;
     }
 
     pub mod util {
+        pub(crate) use pack_audit::collect_optimization_warnings;
         pub(crate) use pack_bake::{bake_meshes, bake_textures};
         pub(crate) use pack_curl::{bake_curl_paths, enable_all_motion};
         pub(crate) use pack_fs::{
-            ASTC_DIR, MANIFEST_FILE, MATERIALS_DIR, MESHES_DIR, PACKED_DIR, STAGING_DIR,
-            TEXTURES_DIR, WORK_DIR, create_dir, list_params, read_json, remove_dir, set_json_field,
-            write_bytes,
+            ASTC_DIR, CURLS_DIR, MANIFEST_FILE, MATERIALS_DIR, MESHES_DIR, PACKED_DIR, STAGING_DIR,
+            TEXTURES_DIR, TIMELINES_FILE, WORK_DIR, create_dir, list_params, read_json, remove_dir,
+            set_json_field, write_bytes,
         };
         pub(crate) use pack_params::{collect_used_images, pack_material_params};
         pub(crate) use pack_report::format_texture_report;
         pub use pack_scene::pack_scene;
+        mod pack_audit;
         mod pack_bake;
         mod pack_curl;
         mod pack_fs;
@@ -133,5 +142,22 @@ pub mod verify {
     pub(crate) mod util {
         pub(crate) use scene_verify::verify_same_scene;
         mod scene_verify;
+    }
+}
+
+#[cfg(test)]
+#[path = "../test"]
+mod test {
+    mod astc {
+        mod util {
+            mod astc_check_test;
+        }
+    }
+
+    mod pack {
+        mod util {
+            mod pack_audit_test;
+            mod pack_params_test;
+        }
     }
 }

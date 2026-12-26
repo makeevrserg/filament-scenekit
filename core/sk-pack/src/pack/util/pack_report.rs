@@ -11,11 +11,12 @@ fn format_texture_line(texture: &TextureReport) -> String {
     let is_below_target = is_srgb && texture.rgb_psnr < COLOR_PSNR_TARGET;
     let flag = if is_below_target { " BELOW TARGET" } else { "" };
     format!(
-        "  texture {} {}x{} {space}: rgba8 {} -> astc4x4 {} bytes, psnr {:.1} dB{alpha}{flag}",
+        "  texture {} {}x{} {space}: rgba8 {} -> astc{} {} bytes, psnr {:.1} dB{alpha}{flag}",
         texture.index,
         texture.width,
         texture.height,
         texture.rgba8_bytes,
+        texture.block_size.label(),
         texture.astc_bytes,
         texture.rgb_psnr
     )

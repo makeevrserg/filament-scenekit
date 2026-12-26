@@ -155,6 +155,7 @@ internal class MaterialLibrary(
     }
 
     override fun close() {
+        compileTracker.close()
         everyInstance.forEach(engine::destroyMaterialInstance)
         everyInstance.clear()
         parameterPresence.clear()

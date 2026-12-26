@@ -41,7 +41,7 @@ pub mod frame {
     pub mod util {
         pub(crate) use frame_encode::{
             COLOR_ROW_BYTES, NODE_ROW_BYTES, measure_layout, scale_columns, select_motion_uniforms,
-            store_floats, store_rows,
+            store_floats, store_rows, update_module_basis,
         };
         pub(crate) use frame_state::{update_deformers, update_properties, update_visibility};
         pub(crate) use span_ext::build_span;
@@ -56,17 +56,30 @@ pub mod frame {
 
 pub mod session {
     pub mod model {
+        pub use prepared_session::PreparedSession;
         pub use session::Session;
         pub use session_error::SessionError;
+        mod prepared_session;
         mod session;
         mod session_error;
     }
 
     pub(crate) mod util {
+        mod prepared_session_ext;
         mod session_ext;
     }
 }
 
 pub mod v1 {
     include!(concat!(env!("OUT_DIR"), "/sceneapi.v1.rs"));
+}
+
+#[cfg(test)]
+#[path = "../test"]
+mod test {
+    mod frame {
+        mod util {
+            mod frame_encode_test;
+        }
+    }
 }

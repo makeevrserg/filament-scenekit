@@ -11,6 +11,12 @@ pub(crate) fn format_variant_filter(variants: SceneVariants, lit: bool) -> Strin
     if !lit || !variants.has_ssr {
         filtered.push("ssr");
     }
+    if !variants.has_fog {
+        filtered.push("fog");
+    }
+    if !variants.has_motion_vectors {
+        filtered.push("motionVectors");
+    }
     format!("[ {} ]", filtered.join(", "))
 }
 
@@ -22,11 +28,15 @@ mod tests {
         has_shadows: true,
         has_vsm: true,
         has_ssr: true,
+        has_fog: true,
+        has_motion_vectors: true,
     };
     const NONE: SceneVariants = SceneVariants {
         has_shadows: false,
         has_vsm: false,
         has_ssr: false,
+        has_fog: false,
+        has_motion_vectors: false,
     };
 
     #[test]
@@ -38,7 +48,7 @@ mod tests {
     fn lit_filters_disabled_variants() {
         assert_eq!(
             format_variant_filter(NONE, true),
-            "[ skinning, stereo, shadowReceiver, vsm, ssr ]"
+            "[ skinning, stereo, shadowReceiver, vsm, ssr, fog, motionVectors ]"
         );
     }
 
@@ -47,6 +57,14 @@ mod tests {
         assert_eq!(
             format_variant_filter(ALL, false),
             "[ skinning, stereo, shadowReceiver, vsm, ssr ]"
+        );
+    }
+
+    #[test]
+    fn unlit_filters_fog_and_motion_vectors_when_disabled() {
+        assert_eq!(
+            format_variant_filter(NONE, false),
+            "[ skinning, stereo, shadowReceiver, vsm, ssr, fog, motionVectors ]"
         );
     }
 }

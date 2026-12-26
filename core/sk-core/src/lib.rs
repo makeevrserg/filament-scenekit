@@ -1,3 +1,15 @@
+pub mod audit {
+    pub mod model {
+        pub use texture_finding::{GradientAxis, TextureFinding};
+        mod texture_finding;
+    }
+
+    pub mod util {
+        pub use texture_analyze::analyze_rgba8_texture;
+        mod texture_analyze;
+    }
+}
+
 pub mod binding {
     pub mod model {
         pub(crate) use binding_entry::BindingEntry;
@@ -56,13 +68,15 @@ pub(crate) mod cloner {
     }
 }
 
-pub(crate) mod curl {
-    pub(crate) mod model {
+pub mod curl {
+    pub mod model {
+        pub use curl_binary_error::CurlBinaryError;
         pub(crate) use curl_cache::CurlCache;
         pub(crate) use curl_frame::CurlFrame;
         pub(crate) use curl_motion::CurlMotion;
         pub(crate) use curl_paths::CurlPaths;
         pub(crate) use damping_point::DampingPoint;
+        pub(crate) use decoded_curl_paths::DecodedCurlPaths;
         pub(crate) use drive_timing::DriveTiming;
         pub(crate) use motion_paths::MotionPaths;
         pub(crate) use motion_row::MotionRow;
@@ -71,11 +85,13 @@ pub(crate) mod curl {
         pub(crate) use segment_split::SegmentSplit;
         pub(crate) use trace_segment::TraceSegment;
         pub(crate) use wobble_fields::{WobbleFields, WobbleKey, WobbleStation};
+        mod curl_binary_error;
         mod curl_cache;
         mod curl_frame;
         mod curl_motion;
         mod curl_paths;
         mod damping_point;
+        mod decoded_curl_paths;
         mod drive_timing;
         mod motion_paths;
         mod motion_row;
@@ -91,6 +107,7 @@ pub(crate) mod curl {
         pub(crate) use curl_bake::{
             build_seeded_curl_cache, decode_baked_curl_paths, encode_baked_curl_paths,
         };
+        pub(crate) use curl_binary::{decode_curl_binary, encode_curl_binary};
         pub(crate) use curl_math::{
             LIFE_CYCLE_MAX_CLONES, STEP, compute_damping, compute_flow, compute_intro,
             compute_laps, compute_ramp, compute_velocity, resolve_align_axis, resolve_drive_timing,
@@ -103,6 +120,7 @@ pub(crate) mod curl {
         pub(crate) use curl_wobble::apply_wobble;
         mod curl_apply;
         mod curl_bake;
+        mod curl_binary;
         mod curl_math;
         mod curl_motion;
         mod curl_paths_ext;
@@ -511,7 +529,9 @@ pub mod motion {
     }
 
     pub mod util {
-        pub(crate) use motion_output::{build_empty_motion_state, update_motion_output};
+        pub(crate) use motion_output::{
+            build_empty_motion_state, try_update_motion_uniforms, update_motion_output,
+        };
         pub(crate) use motion_program_build::find_motion_program;
         pub(crate) use motion_uniforms::build_motion_uniforms;
         pub use motion_uniforms::{
@@ -644,7 +664,7 @@ pub mod scene {
     }
 
     pub(crate) mod util {
-        pub(crate) use scene_cloner::update_cloner_output;
+        pub(crate) use scene_cloner::{try_update_cloner_motion_fast, update_cloner_output};
         pub(crate) use scene_eval::{evaluate_scene, evaluate_scene_generators, step_scene};
         pub(crate) use scene_output::{
             build_dirty, build_empty_cloner_scratch, build_empty_generator_output,
@@ -711,8 +731,8 @@ pub mod statemachine {
     }
 }
 
-pub(crate) mod timeline {
-    pub(crate) mod model {
+pub mod timeline {
+    pub mod model {
         pub(crate) use channel_key::ChannelKey;
         pub(crate) use channels::Channels;
         pub(crate) use clip::Clip;
@@ -720,6 +740,7 @@ pub(crate) mod timeline {
         pub(crate) use key::{Key, TangentHandle};
         pub(crate) use loop_mode::LoopMode;
         pub(crate) use raw_sections::RawSections;
+        pub use timeline_binary_error::TimelineBinaryError;
         pub(crate) use timeline_curve::TimelineCurve;
         pub(crate) use track::Track;
         mod channel_key;
@@ -729,11 +750,12 @@ pub(crate) mod timeline {
         mod key;
         mod loop_mode;
         mod raw_sections;
+        mod timeline_binary_error;
         mod timeline_curve;
         mod track;
     }
 
-    pub(crate) mod util {
+    pub mod util {
         pub(crate) use channel_apply::{
             apply_channel_value, apply_euler_rotations, find_base_value,
         };
@@ -741,12 +763,14 @@ pub(crate) mod timeline {
         pub(crate) use clip_build::build_clip;
         pub(crate) use loop_mode_ext::resolve_loop_mode;
         pub(crate) use raw_sections_build::create_raw_sections;
+        pub use timeline_binary::{decode_timelines, encode_timelines};
         pub(crate) use timeline_curve_ext::find_timeline_curve;
         mod channel_apply;
         mod channels_ext;
         mod clip_build;
         mod loop_mode_ext;
         mod raw_sections_build;
+        mod timeline_binary;
         mod timeline_curve_ext;
     }
 }
@@ -763,5 +787,34 @@ pub mod value {
         mod value_compare;
         mod value_ext;
         mod value_json;
+    }
+}
+
+#[cfg(test)]
+#[path = "../test"]
+mod test {
+    mod audit {
+        mod util {
+            mod texture_analyze_test;
+        }
+    }
+
+    mod curl {
+        mod util {
+            mod curl_binary_test;
+        }
+    }
+
+    mod curve {
+        mod util {
+            mod curve_sampling_test;
+        }
+    }
+
+    mod timeline {
+        mod util {
+            mod timeline_binary_test;
+            mod timeline_curve_ext_test;
+        }
     }
 }

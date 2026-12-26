@@ -9,6 +9,10 @@ plugins {
 }
 
 val rustDirectory = layout.projectDirectory.dir("../" + property("scenekit.rust.dir").toString())
+val isAndroidOnly = providers
+    .gradleProperty("scenekit.androidOnly")
+    .map(String::toBoolean)
+    .getOrElse(false)
 
 uniffi {
     bindgenFromGitTag("https://github.com/UbiqueInnovation/oxikt.git", "v" + libs.versions.oxikt.runtime.get())
@@ -39,7 +43,7 @@ kotlin {
         }
     }
 
-    if (RustHost.Platform.MacOS.isCurrent) {
+    if (RustHost.Platform.MacOS.isCurrent && !isAndroidOnly) {
         iosArm64()
         iosSimulatorArm64()
         macosArm64()

@@ -43,7 +43,7 @@ private suspend fun runFrameLoop(scene: SceneKitScene, mode: SceneDrawMode) {
 }
 
 @Composable
-private fun SceneFrameLoopComposable(scene: SceneKitScene) {
+internal fun SceneFrameLoopComposable(scene: SceneKitScene) {
     val frameContext = rememberSceneFrameContext(scene)
     val refreshRates = rememberDisplayRefreshRates()
     LaunchedEffect(

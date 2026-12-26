@@ -4,6 +4,7 @@ use crate::pixel::model::PixelError;
 use crate::verify::model::VerifyError;
 use sk_api::session::model::SessionError;
 use sk_core::bundle::model::BundleError;
+use sk_core::timeline::model::TimelineBinaryError;
 use std::error::Error;
 use std::path::PathBuf;
 use thiserror::Error;
@@ -14,6 +15,8 @@ pub enum PackError {
     Bundle(#[from] BundleError),
     #[error(transparent)]
     Mesh(#[from] MeshError),
+    #[error(transparent)]
+    Timeline(#[from] TimelineBinaryError),
     #[error(transparent)]
     Verify(#[from] VerifyError),
     #[error("zstd compress failed: {source}")]

@@ -15,7 +15,8 @@ fn take_flag_value(arguments: &mut impl Iterator<Item = String>) -> Result<Strin
 
 fn parse_profile(value: &str) -> Result<BundleProfile, CliError> {
     match value {
-        "mobile" => Ok(BundleProfile::Mobile),
+        "android" | "mobile" => Ok(BundleProfile::Android),
+        "ios" => Ok(BundleProfile::Ios),
         "desktop" => Ok(BundleProfile::Desktop),
         "universal" => Ok(BundleProfile::Universal),
         _ => Err(CliError::InvalidProfile {
@@ -42,7 +43,7 @@ pub(crate) fn parse_cli_args(
     let mut basisu = PathBuf::from(DEFAULT_BASISU);
     let mut bundle_output = None;
     let mut bundle_only = false;
-    let mut profile = BundleProfile::Mobile;
+    let mut profile = BundleProfile::Android;
     let mut mobile_materials = None;
     let mut desktop_materials = None;
     let mut compression_level = BundleOptions::DEFAULT_COMPRESSION_LEVEL;

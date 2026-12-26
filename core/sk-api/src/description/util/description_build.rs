@@ -222,6 +222,7 @@ pub(crate) fn build_description(prepared: &Prepared) -> SceneDescription {
         texture_uris: resolve_texture_uris(manifest, |image| image.uri.clone()),
         baked_texture_uris: resolve_texture_uris(manifest, |image| image.baked.clone()),
         baked_astc_texture_uris: resolve_texture_uris(manifest, |image| image.baked_astc.clone()),
+        baked_curl_path_uris: manifest.baked_curl_path_uris.clone(),
         lsystems: describe_lsystems(manifest),
         property_pointers: prepared
             .select_property_pointers()

@@ -8,6 +8,8 @@ pub enum SessionError {
     Scene(#[from] SceneError),
     #[error("empty command")]
     EmptyCommand,
+    #[error("session already started")]
+    AlreadyStarted,
     #[error("invalid command payload: {source}")]
     DecodeCommand {
         #[source]

@@ -227,10 +227,18 @@ impl SkExportDialog {
         if self.plan.read_flag("is_bundle_target", false) {
             SkExporter::cleanup_dir(self.work_dir());
         }
-        let warnings = match &self.exporter {
-            Some(exporter) => exporter.bind().read_warnings(),
-            None => self.warnings.to_variant(),
+        let mut warnings = match &self.exporter {
+            Some(exporter) => exporter
+                .bind()
+                .read_warnings()
+                .try_to::<PackedStringArray>()
+                .unwrap_or_else(|_| self.warnings.clone()),
+            None => self.warnings.clone(),
         };
+        let pack_output = self.report.read_section("pack").read_text("output");
+        for warning in SkExporter::collect_pack_warnings(&pack_output, !self.audit.is_empty()) {
+            warnings.push(&warning);
+        }
         let bundle = if is_ok && self.run_matgen {
             self.plan.read_text("bundle_path")
         } else {
@@ -241,7 +249,7 @@ impl SkExportDialog {
         self.report.set("cancelled", is_cancelled);
         self.report.set("dir", self.plan.read_text("dir"));
         self.report.set("bundle", bundle);
-        self.report.set("warnings", &warnings);
+        self.report.set("warnings", &warnings.to_variant());
         self.report.set("audit", &self.audit);
         self.report.set("elapsed_sec", elapsed.as_secs_f64());
     }

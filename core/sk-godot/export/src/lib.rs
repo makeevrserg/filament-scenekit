@@ -68,6 +68,7 @@ pub(crate) mod util {
     pub(crate) use material_node_property_resolve::resolve_material_node_property;
     pub(crate) use nested_section_read::read_nested_section;
     pub(crate) use node_kind_classify::classify_node_kind;
+    pub(crate) use pack_warning_extract::extract_pack_optimize_warnings;
     pub(crate) use quarantine_hint_format::{format_failed_output, format_quarantine_hint};
     pub(crate) use quaternion_components_build::build_quaternion_components;
     pub(crate) use remap_build::build_remap;
@@ -95,6 +96,7 @@ pub(crate) mod util {
     mod material_node_property_resolve;
     mod nested_section_read;
     mod node_kind_classify;
+    mod pack_warning_extract;
     mod quarantine_hint_format;
     mod quaternion_components_build;
     mod remap_build;

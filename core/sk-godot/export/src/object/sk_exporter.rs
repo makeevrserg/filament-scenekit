@@ -13,8 +13,9 @@ use crate::usecase::{
 use crate::util::{
     build_audited_scene, build_cloner_generator, build_failed_plan, build_quaternion_components,
     build_remap, build_surface_primitive, call_sk_util, classify_node_kind,
-    collect_manifests, collect_rotated_targets, find_animation_player, pick_free_material_id,
-    read_nested_section, read_scene_content, resolve_root_path,
+    collect_manifests, collect_rotated_targets, extract_pack_optimize_warnings,
+    find_animation_player, pick_free_material_id, read_nested_section, read_scene_content,
+    resolve_root_path,
 };
 use godot::builtin::{
     AnyDictionary, Callable, GString, NodePath, PackedByteArray, VarArray,
@@ -316,6 +317,13 @@ impl SkExporter {
 }
 
 impl SkExporter {
+    pub fn collect_pack_warnings(pack_output: &str, has_audit: bool) -> Vec<GString> {
+        extract_pack_optimize_warnings(pack_output, !has_audit)
+            .into_iter()
+            .map(|line| GString::from(line.as_str()))
+            .collect()
+    }
+
     pub(crate) fn share_state(&self) -> Rc<RefCell<ExporterState>> {
         Rc::clone(&self.state)
     }
@@ -1686,7 +1694,16 @@ impl SkExporter {
         let cancel = AtomicBool::new(false);
         RunExportStepsUseCase::new(&SystemToolRunner).invoke(&request, &cancel, &progress);
         let progress = progress.into_inner();
+        let has_audit = !built.resolve_entry("audit", VarDictionary::new()).is_nil();
         for (key, step_report) in progress.to_step_reports().iter_shared() {
+            if key.stringify() == "pack"
+                && let Ok(section) = step_report.to_script_dictionary()
+            {
+                let output = section.resolve_entry("output", "").stringify().to_string();
+                for warning in Self::collect_pack_warnings(&output, has_audit) {
+                    Self::push_warning(state, &warning);
+                }
+            }
             report.set(&key, &step_report);
         }
         report.set("ok", progress.is_ok);

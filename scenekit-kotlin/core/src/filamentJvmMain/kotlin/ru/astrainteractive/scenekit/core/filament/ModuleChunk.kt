@@ -14,17 +14,28 @@ internal class ModuleChunk(
         private set
     var isInScene: Boolean = false
         private set
+    var hasUploadedFullBasis: Boolean = false
+        private set
     var basisCache: BasisCache = BasisCache.Uncaptured
         private set
 
     fun updateRows(value: Int) {
         if (rows == value) return
         rows = value
+        hasUploadedFullBasis = false
         basisCache = BasisCache.Uncaptured
     }
 
     fun updateInScene(shown: Boolean) {
         isInScene = shown
+    }
+
+    fun markFullBasisUploaded() {
+        hasUploadedFullBasis = true
+    }
+
+    fun invalidateFullBasis() {
+        hasUploadedFullBasis = false
     }
 
     fun captureBasis(values: LongArray) {

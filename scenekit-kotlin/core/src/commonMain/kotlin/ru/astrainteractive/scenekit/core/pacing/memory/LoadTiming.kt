@@ -15,6 +15,7 @@ internal class LoadTiming(
     val sceneName: String,
     private val started: ComparableTimeMark,
     private val logger: SceneLogger,
+    private val cacheStatsProvider: () -> String = { "" },
 ) {
     private val allProgramsCompiled = MutableStateFlow(false)
     private val stageDurations = Array(LoadStage.entries.size) { Duration.ZERO }
@@ -37,6 +38,8 @@ internal class LoadTiming(
         val isPresented = milestones[LoadMilestone.PRESENTED.ordinal] != null
         if (!isBuilt || !isDrawnCompiled || !isAllCompiled || !isPresented) return
         isReported = true
+        val cacheStats = cacheStatsProvider.invoke()
+        val cacheSuffix = if (cacheStats.isEmpty()) "" else " $cacheStats"
         val message = "scene=$sceneName opened=${formatOffset(LoadMilestone.OPENED)} " +
             "build=${formatOffset(LoadMilestone.BUILT)} " +
             "surfaceAvailable=${formatOffset(LoadMilestone.SURFACE_AVAILABLE)} " +
@@ -44,7 +47,7 @@ internal class LoadTiming(
             "firstDrawIssued=${formatOffset(LoadMilestone.FIRST_DRAW)} " +
             "firstFrameProgramsCompiled=${formatOffset(LoadMilestone.DRAWN_COMPILED)} " +
             "allProgramsCompiled=${formatOffset(LoadMilestone.ALL_COMPILED)} " +
-            "firstPresentedFrame=${formatOffset(LoadMilestone.PRESENTED)}"
+            "firstPresentedFrame=${formatOffset(LoadMilestone.PRESENTED)}$cacheSuffix"
         logger.info(TIMING_TAG, message)
     }
 

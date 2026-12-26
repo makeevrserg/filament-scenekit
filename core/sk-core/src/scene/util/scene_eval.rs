@@ -10,7 +10,7 @@ use crate::scene::model::{
 };
 use crate::scene::util::{
     build_empty_generator_output, compute_node_visibility, compute_node_worlds,
-    update_cloner_output, update_procedural_scale,
+    try_update_cloner_motion_fast, update_cloner_output, update_procedural_scale,
 };
 use crate::statemachine::util::{apply_machine_pose, step_machine, take_machine_resets};
 use crate::timeline::util::{apply_channel_value, apply_euler_rotations};
@@ -163,6 +163,18 @@ fn prepare_cloner_layout(
     }
 }
 
+fn resolve_cloner_motion<'a>(
+    scene: &Scene,
+    generator: &'a GeneratorPlan,
+) -> Option<&'a crate::motion::model::MotionProgram> {
+    generator.motion.as_ref().filter(|program| {
+        program
+            .datablocks
+            .iter()
+            .all(|datablock| scene.motion_datablocks.contains(datablock))
+    })
+}
+
 fn evaluate_cloner_generator(
     scene: &mut Scene,
     prepared: &Prepared,
@@ -173,21 +185,11 @@ fn evaluate_cloner_generator(
     let Some(cloner) = def.cloner.as_ref() else {
         return false;
     };
-    prepare_cloner_layout(
-        &scene.manifest,
-        &scene.worlds,
-        &scene.lsystems,
-        &mut scene.cloner_scratch.layout,
-        generator.node,
-        cloner,
-    );
-    let motion = generator.motion.as_ref().filter(|program| {
-        program
-            .datablocks
-            .iter()
-            .all(|datablock| scene.motion_datablocks.contains(datablock))
-    });
-    let ctx = Context {
+    let target = ClonerTarget {
+        node: generator.node,
+        motion: resolve_cloner_motion(scene, generator),
+    };
+    let fast_ctx = Context {
         manifest: &scene.manifest,
         index: &prepared.index,
         worlds: &scene.worlds,
@@ -196,9 +198,33 @@ fn evaluate_cloner_generator(
         time: scene.time,
         baked_curls: &prepared.baked_curls,
     };
-    let target = ClonerTarget {
-        node: generator.node,
-        motion,
+    if try_update_cloner_motion_fast(
+        &fast_ctx,
+        &target,
+        &def.id,
+        cloner,
+        &scene.cloner_scratch,
+        &scene.curl_paths,
+        &mut scene.generators[slot],
+    ) {
+        return true;
+    }
+    prepare_cloner_layout(
+        &scene.manifest,
+        &scene.worlds,
+        &scene.lsystems,
+        &mut scene.cloner_scratch.layout,
+        generator.node,
+        cloner,
+    );
+    let ctx = Context {
+        manifest: &scene.manifest,
+        index: &prepared.index,
+        worlds: &scene.worlds,
+        noise: &scene.noise,
+        workers: &prepared.workers,
+        time: scene.time,
+        baked_curls: &prepared.baked_curls,
     };
     update_cloner_output(
         &ctx,

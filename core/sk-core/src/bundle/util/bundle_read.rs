@@ -1,8 +1,7 @@
 use crate::bundle::model::{
     BundleCompression, BundleEntry, BundleError, BundleIndex, BundleStream,
 };
-use ruzstd::decoding::StreamingDecoder;
-use std::io::Read as _;
+use zstd::bulk::Decompressor;
 
 pub const BUNDLE_MAGIC: [u8; 4] = *b"SKB1";
 pub const BUNDLE_VERSION: u16 = 1;
@@ -184,14 +183,12 @@ pub fn decompress_zstd(compressed: &[u8], expected_len: usize) -> Result<Vec<u8>
             limit: MAX_STREAM_BYTES as u64,
         });
     }
-    let decoder = StreamingDecoder::new(compressed).map_err(|error| BundleError::Decompress {
+    let mut decompressor = Decompressor::new().map_err(|error| BundleError::Decompress {
         reason: error.to_string(),
     })?;
-    let max_read = (expected_len as u64).saturating_add(1);
     let mut output = Vec::with_capacity(expected_len);
-    decoder
-        .take(max_read)
-        .read_to_end(&mut output)
+    decompressor
+        .decompress_to_buffer(compressed, &mut output)
         .map_err(|error| BundleError::Decompress {
             reason: error.to_string(),
         })?;

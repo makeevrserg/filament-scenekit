@@ -4,7 +4,7 @@ use crate::frame::model::{
 };
 use crate::frame::util::{
     COLOR_ROW_BYTES, NODE_ROW_BYTES, build_span, scale_columns, select_motion_uniforms,
-    store_floats, store_rows,
+    store_floats, store_rows, update_module_basis,
 };
 use crate::v1::{Frame, GeneratorFrame, LSystemFrame, ModuleFrame, MotionFrame, Pulses};
 use sk_core::lsystem::model::LSystem;
@@ -36,6 +36,8 @@ fn build_empty_module_track() -> ModuleTrack {
         table: 0..0,
         uniforms: 0..0,
         table_revision: 0,
+        basis: Vec::new(),
+        positions_only: false,
     }
 }
 
@@ -182,6 +184,27 @@ impl FrameWriter<'_> {
         table_changed || uniforms_changed
     }
 
+    fn resolve_positions_only(
+        &self,
+        track: &mut ModuleTrack,
+        transforms: &Range<usize>,
+        has_motion: bool,
+        datablock_changed: bool,
+        changed: bool,
+    ) -> bool {
+        if has_motion {
+            track.basis.clear();
+            return false;
+        }
+        if !changed {
+            return track.positions_only;
+        }
+        if datablock_changed {
+            track.basis.clear();
+        }
+        update_module_basis(&mut track.basis, &self.data[transforms.clone()])
+    }
+
     fn write_module(
         &mut self,
         module_frame: &mut ModuleFrame,
@@ -198,7 +221,8 @@ impl FrameWriter<'_> {
         let is_unevaluated = context.skips_unevaluated
             && track.generator_revision == generator_revision
             && track.scale == scale;
-        let mut differs = datablock != track.datablock;
+        let datablock_changed = datablock != track.datablock;
+        let mut differs = datablock_changed;
         if !is_unevaluated {
             differs |=
                 self.write_module_geometry(module, track, scale, &regions, context.module_colors);
@@ -216,6 +240,13 @@ impl FrameWriter<'_> {
         if changed {
             track.revision = self.revision;
         }
+        let positions_only = self.resolve_positions_only(
+            track,
+            &regions.transforms,
+            motion.is_some(),
+            datablock_changed,
+            changed,
+        );
         fill_module_frame(
             module_frame,
             &regions,
@@ -225,18 +256,16 @@ impl FrameWriter<'_> {
             context.module_colors,
             motion,
         );
-        let table_revision = motion.map_or(0, |motion| motion.table_revision);
-        *track = ModuleTrack {
-            transforms: regions.transforms,
-            colors: regions.colors,
-            datablock,
-            generator_revision,
-            scale,
-            revision: track.revision,
-            table: regions.table,
-            uniforms: regions.uniforms,
-            table_revision,
-        };
+        module_frame.positions_only = positions_only;
+        track.transforms = regions.transforms;
+        track.colors = regions.colors;
+        track.datablock = datablock;
+        track.generator_revision = generator_revision;
+        track.scale = scale;
+        track.table = regions.table;
+        track.uniforms = regions.uniforms;
+        track.table_revision = motion.map_or(0, |motion| motion.table_revision);
+        track.positions_only = positions_only;
         changed
     }
 

@@ -1,8 +1,8 @@
 package ru.astrainteractive.scenekit.core.folder.okio
 
 import okio.FileSystem
-import okio.IOException
 import okio.Path
+import ru.astrainteractive.scenekit.core.folder.api.BundleByteSource
 import ru.astrainteractive.scenekit.core.folder.model.BundleCompression
 import ru.astrainteractive.scenekit.core.folder.model.BundleEntry
 import ru.astrainteractive.scenekit.core.folder.model.BundleIndex
@@ -12,23 +12,30 @@ import ru.astrainteractive.scenekit.core.folder.util.readBundleIndex
 import ru.astrainteractive.scenekit.core.folder.util.withBundleLock
 
 internal class SceneBundleArchive(
-    private val fileSystem: FileSystem,
-    private val path: Path,
+    private val source: BundleByteSource,
     private val materialProfile: MaterialProfile,
 ) {
-    private val rawLock = Any()
-    private var rawBytes: ByteArray? = null
+    private val indexLock = Any()
     private var index: BundleIndex? = null
     private var streamLocks: Array<Any> = emptyArray()
     private var streams: Array<ByteArray?> = emptyArray()
 
+    constructor(
+        fileSystem: FileSystem,
+        path: Path,
+        materialProfile: MaterialProfile,
+    ) : this(
+        source = FileHandleBundleSource(
+            fileSystem = fileSystem,
+            path = path,
+        ),
+        materialProfile = materialProfile,
+    )
+
     private fun ensureIndex(): BundleIndex {
-        return withBundleLock(rawLock) {
+        return withBundleLock(indexLock) {
             index?.let { existing -> return@withBundleLock existing }
-            val loaded = rawBytes ?: fileSystem.read(path) { readByteArray() }.also { bytes ->
-                rawBytes = bytes
-            }
-            val parsed = readBundleIndex(loaded)
+            val parsed = readBundleIndex(source)
             streamLocks = Array(parsed.streams.size) { Any() }
             streams = arrayOfNulls(parsed.streams.size)
             index = parsed
@@ -60,15 +67,7 @@ internal class SceneBundleArchive(
         val stream = withBundleLock(streamLocks[streamIndex]) {
             streams[streamIndex]?.let { cached -> return@withBundleLock cached }
             val meta = bundleIndex.streams[streamIndex]
-            val raw = withBundleLock(rawLock) {
-                rawBytes ?: fileSystem.read(path) { readByteArray() }.also { loaded ->
-                    rawBytes = loaded
-                }
-            }
-            val endOffset = meta.dataOffset + meta.compressedLength.toLong()
-            val isOutOfBounds = meta.dataOffset < 0L || endOffset < meta.dataOffset || endOffset > raw.size.toLong()
-            if (isOutOfBounds) throw IOException("Scene bundle stream $streamIndex out of bounds")
-            val payload = raw.copyOfRange(meta.dataOffset.toInt(), endOffset.toInt())
+            val payload = source.readAt(meta.dataOffset, meta.compressedLength)
             val decoded = when (meta.compression) {
                 BundleCompression.RAW -> payload
                 BundleCompression.ZSTD -> decompressBundleZstd(payload, meta.uncompressedLength)
@@ -84,15 +83,13 @@ internal class SceneBundleArchive(
     }
 
     fun releaseCache() {
-        val locks = withBundleLock(rawLock) { streamLocks }
+        val locks = withBundleLock(indexLock) { streamLocks }
         locks.forEachIndexed { streamIndex, streamLock ->
             withBundleLock(streamLock) {
                 streams[streamIndex] = null
             }
         }
-        withBundleLock(rawLock) {
-            rawBytes = null
-        }
+        source.close()
     }
 
     private companion object {

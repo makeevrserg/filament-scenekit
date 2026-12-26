@@ -7,5 +7,6 @@ public fun buildDefaultSceneRuntimeConfig(): SceneRuntimeConfig {
         concurrentLoads = SceneRuntimeConfig.DEFAULT_CONCURRENT_LOADS,
         filamentWorkerThreads = selectDefaultFilamentWorkers(),
         backend = selectPlatformBackend(),
+        shaderCacheDir = null,
     )
 }

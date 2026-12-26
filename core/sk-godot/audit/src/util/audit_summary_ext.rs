@@ -13,6 +13,7 @@ impl AuditSummary {
         insert_entry(&mut summary, "light_count", self.light_count);
         insert_entry(&mut summary, "texture_count", self.texture_count);
         insert_entry(&mut summary, "est_astc_bytes", self.est_astc_bytes);
+        insert_entry(&mut summary, "transparent_meshes", self.transparent_meshes);
         summary
     }
 }

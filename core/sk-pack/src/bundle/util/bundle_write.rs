@@ -1,8 +1,8 @@
 use crate::bundle::model::{BundleOptions, BundleProfile, BundleReport, StagedFile, StreamGroup};
 use crate::pack::model::PackError;
 use crate::pack::util::{
-    ASTC_DIR, MANIFEST_FILE, MATERIALS_DIR, MESHES_DIR, PACKED_DIR, TEXTURES_DIR, create_dir,
-    write_bytes,
+    ASTC_DIR, CURLS_DIR, MANIFEST_FILE, MATERIALS_DIR, MESHES_DIR, PACKED_DIR, TEXTURES_DIR,
+    TIMELINES_FILE, create_dir, write_bytes,
 };
 use sk_core::bundle::model::{BundleCompression, BundleEntry, BundleError, EncodedStream};
 use sk_core::bundle::util::{MAX_STREAM_BYTES, encode_bundle, parse_bundle_index};
@@ -14,11 +14,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 const ASSETS_DIR: &str = "assets";
 const IBL_DIR: &str = "ibl";
+const ANDROID_MATERIALS_DIR: &str = "materials-android";
+const IOS_MATERIALS_DIR: &str = "materials-ios";
 const MOBILE_MATERIALS_DIR: &str = "materials-mobile";
 const DESKTOP_MATERIALS_DIR: &str = "materials-desktop";
 const FILAMAT_SUFFIX: &str = ".filamat";
 const PARAMS_SUFFIX: &str = ".params.json";
 const SKMESH_SUFFIX: &str = ".skmesh";
+const SKCURL_SUFFIX: &str = ".skcurl";
 const KTX2_SUFFIX: &str = ".ktx2";
 
 fn build_io_error(path: &Path, error: std::io::Error) -> PackError {
@@ -68,24 +71,24 @@ fn collect_files_recursive(
     Ok(())
 }
 
-fn collect_core_group(folder: &Path) -> Result<StreamGroup, PackError> {
+fn collect_manifest_group(folder: &Path, has_packed: bool) -> Result<StreamGroup, PackError> {
     let mut files = Vec::new();
-    let packed_manifest = folder.join(PACKED_DIR).join(MANIFEST_FILE);
-    if packed_manifest.is_file() {
+    if has_packed {
         files.push(StagedFile {
             archive_path: format!("{PACKED_DIR}/{MANIFEST_FILE}"),
-            disk_path: packed_manifest,
+            disk_path: folder.join(PACKED_DIR).join(MANIFEST_FILE),
         });
+        let packed_timelines = folder.join(PACKED_DIR).join(TIMELINES_FILE);
+        if packed_timelines.is_file() {
+            files.push(StagedFile {
+                archive_path: format!("{PACKED_DIR}/{TIMELINES_FILE}"),
+                disk_path: packed_timelines,
+            });
+        }
         collect_files_recursive(
             &folder.join(PACKED_DIR).join(MATERIALS_DIR),
             &format!("{PACKED_DIR}/{MATERIALS_DIR}"),
             Some(PARAMS_SUFFIX),
-            &mut files,
-        )?;
-        collect_files_recursive(
-            &folder.join(PACKED_DIR).join(MESHES_DIR),
-            &format!("{PACKED_DIR}/{MESHES_DIR}"),
-            Some(SKMESH_SUFFIX),
             &mut files,
         )?;
     } else {
@@ -102,6 +105,20 @@ fn collect_core_group(folder: &Path) -> Result<StreamGroup, PackError> {
             Some(PARAMS_SUFFIX),
             &mut files,
         )?;
+    }
+    Ok(StreamGroup { files })
+}
+
+fn collect_geometry_group(folder: &Path, has_packed: bool) -> Result<StreamGroup, PackError> {
+    let mut files = Vec::new();
+    if has_packed {
+        collect_files_recursive(
+            &folder.join(PACKED_DIR).join(MESHES_DIR),
+            &format!("{PACKED_DIR}/{MESHES_DIR}"),
+            Some(SKMESH_SUFFIX),
+            &mut files,
+        )?;
+    } else {
         collect_files_recursive(
             &folder.join(ASSETS_DIR).join(MESHES_DIR),
             &format!("{ASSETS_DIR}/{MESHES_DIR}"),
@@ -113,6 +130,17 @@ fn collect_core_group(folder: &Path) -> Result<StreamGroup, PackError> {
         &folder.join(ASSETS_DIR).join(IBL_DIR),
         &format!("{ASSETS_DIR}/{IBL_DIR}"),
         None,
+        &mut files,
+    )?;
+    Ok(StreamGroup { files })
+}
+
+fn collect_curls_group(folder: &Path) -> Result<StreamGroup, PackError> {
+    let mut files = Vec::new();
+    collect_files_recursive(
+        &folder.join(PACKED_DIR).join(CURLS_DIR),
+        &format!("{PACKED_DIR}/{CURLS_DIR}"),
+        Some(SKCURL_SUFFIX),
         &mut files,
     )?;
     Ok(StreamGroup { files })
@@ -137,6 +165,14 @@ fn resolve_mobile_materials_dir(folder: &Path, options: &BundleOptions) -> PathB
     if let Some(custom) = &options.mobile_materials {
         return custom.clone();
     }
+    let profile_dir = match options.profile {
+        BundleProfile::Android => Some(folder.join(ANDROID_MATERIALS_DIR)),
+        BundleProfile::Ios => Some(folder.join(IOS_MATERIALS_DIR)),
+        BundleProfile::Desktop | BundleProfile::Universal => None,
+    };
+    if let Some(candidate) = profile_dir.filter(|path| path.is_dir()) {
+        return candidate;
+    }
     let default_dir = folder.join(MATERIALS_DIR);
     if default_dir.is_dir() {
         return default_dir;
@@ -159,14 +195,13 @@ fn resolve_desktop_materials_dir(folder: &Path, options: &BundleOptions) -> Path
     dedicated
 }
 
-fn collect_stream_groups(
+fn append_material_groups(
     folder: &Path,
     options: &BundleOptions,
-) -> Result<Vec<StreamGroup>, PackError> {
-    let mut groups = Vec::new();
-    groups.push(collect_core_group(folder)?);
+    groups: &mut Vec<StreamGroup>,
+) -> Result<(), PackError> {
     match options.profile {
-        BundleProfile::Mobile => {
+        BundleProfile::Android | BundleProfile::Ios => {
             let dir = resolve_mobile_materials_dir(folder, options);
             groups.push(collect_materials_group(&dir, MATERIALS_DIR, true)?);
         }
@@ -185,6 +220,14 @@ fn collect_stream_groups(
             )?);
         }
     }
+    Ok(())
+}
+
+fn append_texture_groups(
+    folder: &Path,
+    profile: BundleProfile,
+    groups: &mut Vec<StreamGroup>,
+) -> Result<(), PackError> {
     let mut astc_files = Vec::new();
     collect_files_recursive(
         &folder.join(PACKED_DIR).join(ASTC_DIR),
@@ -193,8 +236,11 @@ fn collect_stream_groups(
         &mut astc_files,
     )?;
     let has_astc = !astc_files.is_empty();
-    groups.push(StreamGroup { files: astc_files });
-    let include_source_textures = options.profile != BundleProfile::Mobile || !has_astc;
+    for file in astc_files {
+        groups.push(StreamGroup { files: vec![file] });
+    }
+    let is_mobile = matches!(profile, BundleProfile::Android | BundleProfile::Ios);
+    let include_source_textures = !is_mobile || !has_astc;
     if include_source_textures {
         let mut texture_files = Vec::new();
         collect_files_recursive(
@@ -203,10 +249,25 @@ fn collect_stream_groups(
             None,
             &mut texture_files,
         )?;
-        groups.push(StreamGroup {
-            files: texture_files,
-        });
+        for file in texture_files {
+            groups.push(StreamGroup { files: vec![file] });
+        }
     }
+    Ok(())
+}
+
+fn collect_stream_groups(
+    folder: &Path,
+    options: &BundleOptions,
+) -> Result<Vec<StreamGroup>, PackError> {
+    let has_packed = folder.join(PACKED_DIR).join(MANIFEST_FILE).is_file();
+    let mut groups = vec![
+        collect_manifest_group(folder, has_packed)?,
+        collect_geometry_group(folder, has_packed)?,
+        collect_curls_group(folder)?,
+    ];
+    append_material_groups(folder, options, &mut groups)?;
+    append_texture_groups(folder, options.profile, &mut groups)?;
     groups.retain(|group| !group.files.is_empty());
     Ok(groups)
 }

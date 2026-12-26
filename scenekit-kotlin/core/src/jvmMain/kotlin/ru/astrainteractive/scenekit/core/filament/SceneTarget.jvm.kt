@@ -33,13 +33,18 @@ internal actual class SceneTarget actual constructor(
     actual val isFrameShown: StateFlow<Boolean>
         get() = offscreen.isFrameShown
 
-    actual suspend fun load(folder: SceneFolder, loadJob: Job): SceneRenderer {
+    actual suspend fun load(
+        folder: SceneFolder,
+        loadJob: Job,
+        preloadedCore: PreloadedCoreHandle,
+    ): SceneRenderer {
         return try {
             val loaded = rendererFactory.invoke(
                 stage = stage,
                 folder = folder,
                 loadJob = loadJob,
                 timing = timing,
+                preloadedCore = preloadedCore,
             )
             loaded.build()
             loadedRenderer = loaded
@@ -53,7 +58,10 @@ internal actual class SceneTarget actual constructor(
 
     actual fun draw(frameTime: Duration): Boolean {
         val isPresented = offscreen.renderFrame() != null
-        if (isPresented) timing.recordMilestone(LoadMilestone.PRESENTED, TimeSource.Monotonic.markNow())
+        if (isPresented) {
+            timing.recordMilestone(LoadMilestone.PRESENTED, TimeSource.Monotonic.markNow())
+            loadedRenderer?.onFirstFramePresented()
+        }
         return isPresented
     }
 

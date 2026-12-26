@@ -163,6 +163,22 @@ impl<'a> TraceSegment<'a> {
 }
 
 impl CurlPaths {
+    pub(crate) fn is_ready_for_motion(&self, params: &Curl, count: usize, points: usize) -> bool {
+        if self.key != build_paths_key(params, count) {
+            return false;
+        }
+        let is_scale_valid = self.scales.iter().all(|&traced| {
+            params.scale.sub(traced).abs() <= SCALE_TOLERANCE * traced.abs().max(1e-6)
+        });
+        if !is_scale_valid {
+            return false;
+        }
+        self.paths
+            .iter()
+            .zip(&self.ended)
+            .all(|(path, &ended)| ended || path.len() >= points)
+    }
+
     pub(crate) fn refresh(&mut self, scale: f32, instances: &[Instance]) -> bool {
         let count = self.paths.len();
         let mut budget = REFRESH_BUDGET;

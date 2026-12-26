@@ -28,6 +28,7 @@ internal class SceneFrameDriver(
     val target: SceneTarget,
     val executor: SceneLaneExecutor,
     folder: SceneFolder,
+    preloadedCore: PreloadedCoreHandle,
     private val pacer: FramePacer,
     private val logger: SceneLogger,
 ) {
@@ -64,7 +65,11 @@ internal class SceneFrameDriver(
         get() = bindingSpecs.value
     val loading: Job = executor.lane.laneScope.launch {
         try {
-            val renderer = target.load(folder, coroutineContext.job)
+            val renderer = target.load(
+                folder = folder,
+                loadJob = coroutineContext.job,
+                preloadedCore = preloadedCore,
+            )
             bindingSpecs.value = renderer.bindingSpecs
             loaded.value = true
             executor.lane.laneScope.launch {

@@ -126,7 +126,20 @@ internal class SceneModuleRenderer(
         }
     }
 
-    private fun uploadChunk(chunk: ModuleChunk, rows: ByteBuffer) {
+    private fun uploadChunk(
+        chunk: ModuleChunk,
+        rows: ByteBuffer,
+        positionsOnly: Boolean,
+    ) {
+        if (positionsOnly && chunk.hasUploadedFullBasis) {
+            val uploaded = materials.instanceUploader.uploadInstancePositions(
+                texture = chunk.texture,
+                rows = rows,
+                count = chunk.rows,
+            )
+            bench.recordUpload(uploaded)
+            return
+        }
         val values = rows.duplicate().order(ByteOrder.nativeOrder()).asLongBuffer()
         val basis = (chunk.basisCache as? ModuleChunk.BasisCache.Captured)?.values
         val isStaticBasis = basis != null && isBasisUnchanged(
@@ -152,6 +165,7 @@ internal class SceneModuleRenderer(
                 rowCount = chunk.rows,
             )
         }
+        chunk.markFullBasisUploaded()
         bench.recordUpload(rows.remaining())
         when (chunk.basisCache) {
             is ModuleChunk.BasisCache.Captured -> chunk.invalidateBasis(BASIS_RETRY_FRAMES)
@@ -188,7 +202,11 @@ internal class SceneModuleRenderer(
         target.chunks.orEmpty().forEach { chunk ->
             val length = chunk.rows * SceneNodeState.MATRIX_SIZE * Float.SIZE_BYTES
             if (offset + length > end) return@forEach
-            uploadChunk(chunk, data.sliceRegion(offset, length))
+            uploadChunk(
+                chunk = chunk,
+                rows = data.sliceRegion(offset, length),
+                positionsOnly = module.positions_only,
+            )
             offset += length
         }
     }
@@ -247,13 +265,17 @@ internal class SceneModuleRenderer(
         val shouldShow = nodeState.isVisible(node) && !target.isCollapsed
         val isBuilt = target.chunks != null
         val chunks = target.chunks ?: if (shouldShow || !isDeferring) buildModuleChunks(target, node) else emptyList()
-        if (shouldShow && target.revision != module.revision) {
-            uploadTransforms(
-                target = target,
-                module = module,
-                data = data,
-            )
-            target.updateRevision(module.revision)
+        if (target.revision != module.revision) {
+            if (shouldShow) {
+                uploadTransforms(
+                    target = target,
+                    module = module,
+                    data = data,
+                )
+                target.updateRevision(module.revision)
+            } else {
+                chunks.forEach(ModuleChunk::invalidateFullBasis)
+            }
         }
         chunks.forEach { chunk ->
             if (isMoved && isBuilt) nodeState.setWorld(chunk.entity, node)

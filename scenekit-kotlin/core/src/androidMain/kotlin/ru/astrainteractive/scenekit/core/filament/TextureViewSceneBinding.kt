@@ -9,10 +9,14 @@ internal class TextureViewSceneBinding(
     scene: SceneKitScene,
     private val view: TextureView,
     frameHeight: Int,
+    viewportCropWidth: Int,
+    viewportCropHeight: Int,
     isVisible: Boolean,
 ) : SceneViewBinding(
     scene = scene,
     frameHeight = frameHeight,
+    viewportCropWidth = viewportCropWidth,
+    viewportCropHeight = viewportCropHeight,
     isVisible = isVisible,
 ), TextureView.SurfaceTextureListener {
     private fun bind(
@@ -22,6 +26,8 @@ internal class TextureViewSceneBinding(
     ) {
         if (!isBinding || width <= 0 || height <= 0) return
         val boundFrameHeight = selectFrameHeight(height)
+        val cropWidth = currentViewportCropWidth
+        val cropHeight = currentViewportCropHeight
         scene.driver.executor.runOnLane {
             scene.target.bindOutput(
                 next = SceneOutput.Texture(texture),
@@ -29,6 +35,8 @@ internal class TextureViewSceneBinding(
                 height = height,
                 frameHeight = boundFrameHeight,
                 attachment = attachment,
+                viewportCropWidth = cropWidth,
+                viewportCropHeight = cropHeight,
             )
         }
         scene.driver.drawWhenLoaded()
@@ -96,6 +104,14 @@ internal class TextureViewSceneBinding(
     override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {
         if (!isBinding || scene.target.isFrameShown.value) return
         val shownAt = TimeSource.Monotonic.markNow()
-        scene.driver.executor.runOnLane { scene.target.markFrameShown(shownAt, attachment) }
+        val textureTimestampNanos = texture.timestamp
+        scene.driver.executor.runOnLane {
+            val isAccepted = scene.target.markFrameShown(
+                shownAt = shownAt,
+                attachment = attachment,
+                textureTimestampNanos = textureTimestampNanos,
+            )
+            if (!isAccepted) scene.driver.markDirty()
+        }
     }
 }

@@ -6,10 +6,12 @@ use std::path::{Path, PathBuf};
 pub(crate) const PACKED_DIR: &str = "packed";
 pub(crate) const STAGING_DIR: &str = "packed.tmp";
 pub(crate) const MANIFEST_FILE: &str = "manifest.json";
+pub(crate) const TIMELINES_FILE: &str = "timelines.skanim";
 pub(crate) const TEXTURES_DIR: &str = "textures";
 pub(crate) const ASTC_DIR: &str = "astc";
 pub(crate) const WORK_DIR: &str = "astc-work";
 pub(crate) const MESHES_DIR: &str = "meshes";
+pub(crate) const CURLS_DIR: &str = "curls";
 pub(crate) const MATERIALS_DIR: &str = "materials";
 const PARAMS_SUFFIX: &str = ".params.json";
 

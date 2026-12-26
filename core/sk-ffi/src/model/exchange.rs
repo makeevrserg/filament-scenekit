@@ -1,4 +1,4 @@
-use sk_api::session::model::Session;
+use sk_api::session::model::{PreparedSession, Session};
 use std::collections::HashMap;
 
 pub(crate) struct DeformRestPart {
@@ -9,7 +9,8 @@ pub(crate) struct DeformRestPart {
 }
 
 pub(crate) struct Exchange {
-    pub(crate) session: Session,
+    pub(crate) prepared: PreparedSession,
+    pub(crate) session: Option<Session>,
     pub(crate) message: Vec<u8>,
     pub(crate) geometry: Vec<u8>,
     pub(crate) deform_rest: HashMap<String, HashMap<u32, DeformRestPart>>,

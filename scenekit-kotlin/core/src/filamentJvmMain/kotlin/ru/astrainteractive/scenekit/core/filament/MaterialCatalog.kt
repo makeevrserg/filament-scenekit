@@ -88,7 +88,6 @@ internal class MaterialCatalog(
                 if (created != null) {
                     compileTracker.compileMaterial(
                         material = created,
-                        kind = kind,
                         priority = priority,
                     )
                 }
@@ -127,7 +126,6 @@ internal class MaterialCatalog(
                 sceneEngine.resolveMaterial(entry.key) { null }?.also { resolved ->
                     compileTracker.compileMaterial(
                         material = resolved,
-                        kind = entry.kind,
                         priority = priority,
                     )
                 }
@@ -157,7 +155,6 @@ internal class MaterialCatalog(
             if (created != null) {
                 compileTracker.compileMaterial(
                     material = created,
-                    kind = entry.kind,
                     priority = priority,
                 )
             }

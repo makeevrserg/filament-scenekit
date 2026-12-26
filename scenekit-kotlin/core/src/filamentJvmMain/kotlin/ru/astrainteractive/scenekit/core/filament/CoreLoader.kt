@@ -2,6 +2,8 @@ package ru.astrainteractive.scenekit.core.filament
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okio.ByteString.Companion.toByteString
@@ -9,7 +11,6 @@ import ru.astrainteractive.scenekit.core.folder.okio.SceneFolder
 import ru.astrainteractive.scenekit.core.log.api.SceneLogger
 import ru.astrainteractive.scenekit.core.manifest.model.MotionMode
 import ru.astrainteractive.scenekit.core.manifest.model.RenderOptions
-import ru.astrainteractive.scenekit.core.manifest.util.buildMotionCommand
 import ru.astrainteractive.scenekit.core.manifest.util.isIndirectLightDisabled
 import ru.astrainteractive.scenekit.core.manifest.util.motionMode
 import ru.astrainteractive.scenekit.core.manifest.util.skippedMaterials
@@ -23,6 +24,7 @@ import sceneapi.v1.SceneDescription
 import uniffi.sk_ffi.SkCore
 
 private const val PACKED_MANIFEST = "packed/manifest.json"
+private const val PACKED_TIMELINES = "packed/timelines.skanim"
 private const val SOURCE_MANIFEST = "manifest.json"
 private const val PACKED_PARAMS_ROOT = "packed/materials"
 private const val PARAMS_ROOT = "materials"
@@ -30,6 +32,20 @@ private const val MOTION_SHADER = "motion"
 private const val MOTION_PASS_SHADER = "motionPass"
 private const val INSTANCED_SHADER = "instanced"
 private const val LOG_TAG = "SceneKitCoreLoader"
+
+private class PreloadedCoreAssets(
+    val materials: Map<String, MaterialState?>,
+    val environment: Map<String, PreloadedCubemap>,
+    val curlBlobs: List<ByteArray>,
+)
+
+internal fun interface SceneCoreLoader {
+    suspend operator fun invoke(
+        folder: SceneFolder,
+        loadJob: Job,
+        timing: LoadTiming,
+    ): LoadedCore
+}
 
 private fun collectBlockMaterialIds(block: DatablockDesc, skipped: Set<String>): List<String> {
     val procedural = block.procedural
@@ -99,6 +115,19 @@ private fun preloadMaterialStates(
     return preloaded
 }
 
+private fun preloadCurlBlobs(
+    folder: SceneFolder,
+    uris: List<String>,
+    logger: SceneLogger,
+): List<ByteArray> {
+    if (uris.isEmpty()) return emptyList()
+    return uris.mapNotNull { uri ->
+        val bytes = folder.readOrNull(uri) { readByteArray() }
+        if (bytes == null) logger.warn(LOG_TAG, "baked curl file missing: $uri")
+        bytes
+    }
+}
+
 internal suspend fun loadSceneCore(
     folder: SceneFolder,
     loadJob: Job,
@@ -110,8 +139,22 @@ internal suspend fun loadSceneCore(
     loadJob.ensureActive()
     val packed = timing.measure(LoadStage.MANIFEST_READ) { folder.readOrNull(PACKED_MANIFEST) { readByteArray() } }
     val manifest = packed ?: timing.measure(LoadStage.MANIFEST_READ) { folder.readBytes(SOURCE_MANIFEST) }
+    val timelines = if (packed != null) {
+        timing.measure(LoadStage.MANIFEST_READ) {
+            folder.readOrNull(PACKED_TIMELINES) { readByteArray() }
+        } ?: ByteArray(0)
+    } else {
+        ByteArray(0)
+    }
     loadJob.ensureActive()
-    val loaded = timing.measure(LoadStage.RUST_LOAD) { SkCore.loadBytes(manifest, false) }
+    val loaded = timing.measure(LoadStage.RUST_LOAD) {
+        SkCore.loadPrepared(
+            manifestJson = manifest,
+            timelinesBlob = timelines,
+            curlBlobs = emptyList(),
+            moduleColors = false,
+        )
+    }
     try {
         loadJob.ensureActive()
         val description = timing.measure(LoadStage.DESCRIPTION) {
@@ -122,18 +165,35 @@ internal suspend fun loadSceneCore(
         val paramsRoot = if (isPacked) PACKED_PARAMS_ROOT else PARAMS_ROOT
         val skipped = options.skippedMaterials
         val materialIds = collectAllMaterialIds(description, skipped)
-        val preloadedMaterials = preloadMaterialStates(
-            folder = folder,
-            paramsRoot = paramsRoot,
-            materialIds = materialIds,
-            logger = logger,
-        )
-        loadJob.ensureActive()
-        val preloadedEnvironment = preloadEnvironment(
-            folder = folder,
-            description = description,
-            options = options,
-        )
+        val preloaded = coroutineScope {
+            val materialsDeferred = async {
+                preloadMaterialStates(
+                    folder = folder,
+                    paramsRoot = paramsRoot,
+                    materialIds = materialIds,
+                    logger = logger,
+                )
+            }
+            val environmentDeferred = async {
+                preloadEnvironment(
+                    folder = folder,
+                    description = description,
+                    options = options,
+                )
+            }
+            val curlsDeferred = async {
+                preloadCurlBlobs(
+                    folder = folder,
+                    uris = description.baked_curl_path_uris,
+                    logger = logger,
+                )
+            }
+            PreloadedCoreAssets(
+                materials = materialsDeferred.await(),
+                environment = environmentDeferred.await(),
+                curlBlobs = curlsDeferred.await(),
+            )
+        }
         loadJob.ensureActive()
         val requiredShaders = when (options.motionMode) {
             MotionMode.CPU -> null
@@ -143,19 +203,22 @@ internal suspend fun loadSceneCore(
         val motionDatablocks = description.datablocks.indices.filter { index ->
             val ids = collectBlockMaterialIds(description.datablocks[index], skipped)
             requiredShaders != null && ids.isNotEmpty() && ids.all { id ->
-                val shaders = preloadedMaterials[id]?.params?.shaders.orEmpty()
+                val shaders = preloaded.materials[id]?.params?.shaders.orEmpty()
                 requiredShaders.all(shaders::containsKey)
             }
         }
-        if (motionDatablocks.isNotEmpty()) {
-            loaded.command(buildMotionCommand(motionDatablocks).encode())
+        timing.measure(LoadStage.RUST_LOAD) {
+            loaded.start(
+                motionDatablocks = motionDatablocks.map(Int::toUInt),
+                curlBlobs = preloaded.curlBlobs,
+            )
         }
         LoadedCore(
             core = loaded,
             isPacked = isPacked,
             description = description,
-            preloadedEnvironment = preloadedEnvironment,
-            preloadedMaterials = preloadedMaterials,
+            preloadedEnvironment = preloaded.environment,
+            preloadedMaterials = preloaded.materials,
         )
     } catch (t: Throwable) {
         loaded.close()

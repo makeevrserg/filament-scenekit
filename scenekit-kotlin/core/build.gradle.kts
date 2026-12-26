@@ -6,7 +6,9 @@ plugins {
 
 kotlin {
     explicitApi()
-    android {}
+    android {
+        withHostTest {}
+    }
 
     compilerOptions {
         freeCompilerArgs.add("-Xexpect-actual-classes")
@@ -18,6 +20,10 @@ kotlin {
             api(libs.okio.core)
             implementation(libs.kotlin.serialization.json)
             implementation(projects.scenekitFfi)
+        }
+
+        commonTest.dependencies {
+            implementation(libs.kotlin.test)
         }
 
         androidMain.dependencies {

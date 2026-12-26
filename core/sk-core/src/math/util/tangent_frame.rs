@@ -99,7 +99,8 @@ fn read_vec3(slice: &[f32], vertex: usize) -> Vec3 {
 
 fn compute_vertex_normals(positions: &[f32], indices: &[u32], count: usize) -> Vec<Vec3> {
     let mut accum = vec![[0.0_f32; 3]; count];
-    for tri in indices.chunks_exact(3) {
+    let (triangles, _) = indices.as_chunks::<3>();
+    for tri in triangles {
         let i0 = tri[0] as usize;
         let i1 = tri[1] as usize;
         let i2 = tri[2] as usize;
@@ -128,7 +129,8 @@ fn accumulate_uv_tangents(
     bitan: &mut [Vec3],
 ) {
     let count = tan.len();
-    for tri in indices.chunks_exact(3) {
+    let (triangles, _) = indices.as_chunks::<3>();
+    for tri in triangles {
         let i0 = tri[0] as usize;
         let i1 = tri[1] as usize;
         let i2 = tri[2] as usize;
@@ -235,7 +237,8 @@ mod tests {
         ];
         let quats = compute_mesh_quats(&positions, None, None, None, &indices);
         assert_eq!(quats.len(), 8 * 4);
-        for quat in quats.chunks_exact(4) {
+        let (quat_chunks, _) = quats.as_chunks::<4>();
+        for quat in quat_chunks {
             let len = quat
                 .iter()
                 .map(|&value| (value as f32 / 32767.0).powi(2))

@@ -83,19 +83,17 @@ internal class SceneRenderer(
         bench = bench,
         nodeCount = description.nodes.size,
     )
-    private val look = timing.measure(LoadStage.LOOK) {
-        SceneLook(
-            stage = stage,
-            viewDesc = description.view,
-            environment = description.environment,
-            castsShadows = castsShadows,
-            hasRefraction = hasRefraction,
-            folder = folder,
-            preloadedEnvironment = loadedCore.preloadedEnvironment,
-            options = options,
-            logger = logger,
-        )
-    }
+    private val look = SceneLook(
+        stage = stage,
+        viewDesc = description.view,
+        environment = description.environment,
+        castsShadows = castsShadows,
+        hasRefraction = hasRefraction,
+        folder = folder,
+        preloadedEnvironment = loadedCore.preloadedEnvironment,
+        options = options,
+        logger = logger,
+    )
     private val materials: MaterialLibrary = MaterialLibrary(
         engine = engine,
         catalog = MaterialCatalog(
@@ -113,6 +111,8 @@ internal class SceneRenderer(
                 logger = logger,
             ),
             compileTracker = MaterialCompileTracker(
+                engine = engine,
+                view = stage.view,
                 compileVariants = buildCompileVariants(
                     view = stage.view,
                     description = description,
@@ -300,6 +300,9 @@ internal class SceneRenderer(
                     timing.measure(LoadStage.MATERIALS) {
                         deferredBuilder.prewarmFirstFrameMaterials(frame, loadDispatcher)
                     }
+                    timing.measure(LoadStage.LOOK) {
+                        look.loadEnvironment()
+                    }
                     timing.measure(LoadStage.IMAGE_ARRAYS) {
                         materials.catalog.preloadImageArrays(loadDispatcher)
                     }
@@ -432,6 +435,10 @@ internal class SceneRenderer(
         )
     }
 
+    fun onFirstFramePresented() {
+        materials.compileTracker.onFirstFramePresented()
+    }
+
     fun buildDeferred(budget: Duration) {
         deferredBuilder.buildDeferred(
             budget = budget,
@@ -465,6 +472,7 @@ internal class SceneRenderer(
             folder: SceneFolder,
             loadJob: Job,
             timing: LoadTiming,
+            preloadedCore: PreloadedCoreHandle,
         ): SceneRenderer
     }
 

@@ -5,20 +5,25 @@ import okio.BufferedSource
 import okio.FileNotFoundException
 import okio.FileSystem
 import okio.Path
+import ru.astrainteractive.scenekit.core.folder.api.BundleByteSource
 import ru.astrainteractive.scenekit.core.folder.util.resolveDefaultMaterialProfile
 
-public class SceneFolder(
+public class SceneFolder internal constructor(
     private val fileSystem: FileSystem,
     private val root: Path,
+    bundleSource: BundleByteSource?,
 ) {
-    internal val bundleArchive: SceneBundleArchive? = if (isBundlePath(fileSystem, root)) {
-        SceneBundleArchive(
+    internal val bundleArchive: SceneBundleArchive? = when {
+        bundleSource != null -> SceneBundleArchive(
+            source = bundleSource,
+            materialProfile = resolveDefaultMaterialProfile(),
+        )
+        isBundlePath(fileSystem, root) -> SceneBundleArchive(
             fileSystem = fileSystem,
             path = root,
             materialProfile = resolveDefaultMaterialProfile(),
         )
-    } else {
-        null
+        else -> null
     }
 
     public val name: String
@@ -27,6 +32,15 @@ public class SceneFolder(
         } else {
             root.name
         }
+
+    public constructor(
+        fileSystem: FileSystem,
+        root: Path,
+    ) : this(
+        fileSystem = fileSystem,
+        root = root,
+        bundleSource = null,
+    )
 
     internal fun exists(relative: String): Boolean {
         val archive = bundleArchive
