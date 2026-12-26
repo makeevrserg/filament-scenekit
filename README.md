@@ -80,6 +80,7 @@ Tracked in git:
 | `scenekit-tride-converter/` | Standalone Rust CLI that converts Tride manifests (`tride_*` material nodes and `trideRuntimeVersion`) into SceneKit manifests for the iOS comparison benchmark. |
 | `tools/build_godot_extension.sh` | Builds `sk-godot` for the host into `scenekit-godot/addons/scenekit/bin/<os>/` (section 4). |
 | `tools/build_scene.sh` | Legacy path: builds a scene folder from a reference SceneKit manifest under `.ignore/reference/` with sk-matgen. It does not run sk-pack. Not used for Godot exports. |
+| `tools/first-frame` | Gradle unit `:tools:first-frame` of the `scenekit-kotlin/` build: command-line tool that exports the first frame of a `.sks` bundle to a PNG or JPEG image (section 4, First frame). Not published. |
 
 Not tracked (see `.gitignore`):
 
@@ -297,6 +298,29 @@ godot_<scene>/
   packed/astc/<n>.ktx2          ASTC 4x4 with a full mip chain
   packed/meshes/*.skmesh        baked vertex/index buffers (only for imported meshes)
 ```
+
+### First frame
+
+`tools/first-frame` exports the first frame of a `.sks` bundle to an image, for example as the poster that an app shows until the live scene is ready. It renders with `scenekit-core`, the runtime the app uses, not with the Godot preview. Run it from `scenekit-kotlin/`:
+
+```sh
+./gradlew :tools:first-frame:run --args="<scene.sks> <output.png|output.jpg> [--size <width>x<height>] [--binding <name>=<value>]..."
+```
+
+- The image shows the loaded scene before it plays: render settings as authored, bindings at their defaults, no trigger fired.
+- `--size` defaults to `1206x2622`.
+- The output extension selects the format: `.png`, or `.jpg` and `.jpeg` at quality 0.95. The image is opaque RGB.
+- `--binding` sets one binding of the scene and can be repeated. Triggers cannot be set. An unknown name or a wrong value lists the bindings of the scene.
+- Relative paths resolve against the directory you run `gradlew` from.
+- Exit code 0 on success, 1 when the scene or the image fails, 2 on a usage error. `gradlew` itself exits with 1 on any failure of the tool.
+
+The posters of the Busy app are the scene with its card preview bindings, in the default size:
+
+```sh
+./gradlew :tools:first-frame:run --args="flipper_swim.sks tride_flipper_poster.jpg --binding timer_mode=interval --binding cycles=1 --binding work_elapsed=0"
+```
+
+It runs only on macOS on Apple silicon, because the desktop backend is Metal only. Export the bundle with the `matc` of the runtime's Filament release (section 2): on a material compiled by another release Filament aborts the process, with exit code 134 and no message from the tool.
 
 ### sk-matgen
 
