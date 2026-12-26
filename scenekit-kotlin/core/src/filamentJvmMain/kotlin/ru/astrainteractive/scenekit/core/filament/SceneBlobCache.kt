@@ -10,6 +10,7 @@ import okio.IOException
 import okio.Path
 import ru.astrainteractive.scenekit.core.log.api.SceneLogger
 import java.nio.ByteBuffer
+import java.util.UUID
 
 internal class SceneBlobCache(
     private val fileSystem: FileSystem,
@@ -130,14 +131,18 @@ internal class SceneBlobCache(
             .write(keyBytes)
             .write(valueBytes)
             .readByteString()
-        val temporary = directory / "${path.name}$TEMP_SUFFIX"
+        val temporary = directory / "${path.name}.${UUID.randomUUID()}$TEMP_SUFFIX"
         fileSystem.createDirectories(directory)
-        fileSystem.write(temporary) {
-            write(MAGIC)
-            write(body.sha256())
-            write(body)
+        try {
+            fileSystem.write(temporary) {
+                write(MAGIC)
+                write(body.sha256())
+                write(body)
+            }
+            fileSystem.atomicMove(temporary, path)
+        } finally {
+            fileSystem.delete(temporary)
         }
-        fileSystem.atomicMove(temporary, path)
         val writtenSize = HASH_END.toLong() + body.size.toLong()
         val previousSize = sizes.put(path.name, writtenSize) ?: 0L
         trackedTotalBytes += writtenSize - previousSize
