@@ -9,13 +9,18 @@ import ru.astrainteractive.scenekit.core.model.SceneCaptureError
 import java.nio.ByteBuffer
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 internal class SceneFrameReader(private val stage: SceneStage) : AutoCloseable {
+    private val sceneEngine = stage.sceneEngine
     private val engine: Engine = stage.engine
     private val renderer = stage.renderer
     private val runInline = Executor(Runnable::run)
     private val largestSide: Int = Texture.getMaxTextureSize(engine, Texture.Sampler.SAMPLER_2D)
     private var surface: ReadSurface? = null
+    private var freeBuffer: ByteBuffer? = null
+    private var failure: SceneCaptureError? = null
 
     private fun destroySurface() {
         surface?.let { current -> engine.destroySwapChain(current.swapChain) }
@@ -37,9 +42,25 @@ internal class SceneFrameReader(private val stage: SceneStage) : AutoCloseable {
     private fun beginFrame(swapChain: SwapChain) {
         repeat(BEGIN_ATTEMPTS) {
             if (renderer.beginFrame(swapChain, 0L)) return
-            engine.flushAndWait()
+            awaitBackend()
         }
         throw SceneCaptureError("Filament did not draw the frame", null)
+    }
+
+    private fun awaitBackend() {
+        if (sceneEngine.awaitBackend()) return
+        throw SceneCaptureError("the graphics driver failed or does not answer", null).also { t -> failure = t }
+    }
+
+    private fun awaitPixels(isRead: AtomicBoolean) {
+        awaitBackend()
+        val drawn = TimeSource.Monotonic.markNow()
+        while (!isRead.get()) {
+            if (drawn.elapsedNow() >= PIXELS_TIMEOUT) {
+                throw SceneCaptureError("Filament did not return the frame", null).also { t -> failure = t }
+            }
+            awaitBackend()
+        }
     }
 
     private fun drawFrame(swapChain: SwapChain, readAction: () -> Unit) {
@@ -51,6 +72,7 @@ internal class SceneFrameReader(private val stage: SceneStage) : AutoCloseable {
     }
 
     fun readFrame(size: CaptureSize, pixels: ByteBuffer) {
+        failure?.let { t -> throw t }
         if (size.width !in 1..largestSide || size.height !in 1..largestSide) {
             val message = "a ${size.width}x${size.height} frame is not possible: each side is 1 to $largestSide pixels"
             throw SceneCaptureError(message, null)
@@ -63,8 +85,11 @@ internal class SceneFrameReader(private val stage: SceneStage) : AutoCloseable {
         stage.setViewport(size.width, size.height)
         drawFrame(swapChain) {}
         val isRead = AtomicBoolean(false)
+        val buffer = freeBuffer?.takeIf { free -> free.capacity() == pixels.capacity() }
+            ?: ByteBuffer.allocateDirect(pixels.capacity())
+        freeBuffer = null
         val descriptor = Texture.PixelBufferDescriptor(
-            pixels,
+            buffer,
             Texture.Format.RGBA,
             Texture.Type.UBYTE,
             1,
@@ -84,11 +109,15 @@ internal class SceneFrameReader(private val stage: SceneStage) : AutoCloseable {
                 descriptor,
             )
         }
-        while (!isRead.get()) engine.flushAndWait()
+        awaitPixels(isRead)
+        val target = pixels.duplicate()
+        target.clear()
+        target.put(buffer)
+        buffer.clear()
+        freeBuffer = buffer
     }
 
     override fun close() {
-        engine.flushAndWait()
         destroySurface()
     }
 
@@ -100,5 +129,6 @@ internal class SceneFrameReader(private val stage: SceneStage) : AutoCloseable {
     private companion object {
         const val BEGIN_ATTEMPTS = 10
         const val BYTES_PER_PIXEL = 4
+        val PIXELS_TIMEOUT = 5.seconds
     }
 }

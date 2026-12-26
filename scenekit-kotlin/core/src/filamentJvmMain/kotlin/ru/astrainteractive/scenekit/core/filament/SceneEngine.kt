@@ -12,10 +12,12 @@ import ru.astrainteractive.scenekit.core.model.SceneRuntimeConfig
 import ru.astrainteractive.scenekit.core.util.toDirectByteBuffer
 import ru.astrainteractive.scenekit.core.util.toFilamentBackend
 import java.nio.ByteBuffer
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 internal class SceneEngine(
     config: SceneRuntimeConfig,
-    logger: SceneLogger,
+    private val logger: SceneLogger,
 ) : AutoCloseable {
     private val materials = HashMap<String, Material>()
     private val cubemaps = HashMap<ByteString, Texture>()
@@ -35,6 +37,9 @@ internal class SceneEngine(
         .feature("backend.vulkan.enable_pipeline_cache_persistence", pipelineCacheFile != null)
         .blobCache(pipelineCacheFile)
         .build()
+
+    var isStalled: Boolean = false
+        private set
 
     val isAstcSupported: Boolean by lazy {
         listOf(
@@ -67,7 +72,20 @@ internal class SceneEngine(
 
     fun formatPipelineCacheStats(): String = pipelineCacheFile?.formatStats() ?: "pipelineCache=-"
 
+    fun awaitBackend(): Boolean {
+        if (isStalled) return false
+        val started = TimeSource.Monotonic.markNow()
+        val isDone = engine.flushAndWait(BACKEND_TIMEOUT.inWholeNanoseconds)
+        isStalled = !isDone && started.elapsedNow() >= BACKEND_TIMEOUT
+        return isDone
+    }
+
     override fun close() {
+        awaitBackend()
+        if (isStalled) {
+            logger.warn(LOG_TAG, "the graphics driver does not answer, so the engine stays in memory")
+            return
+        }
         materials.values.forEach(engine::destroyMaterial)
         materials.clear()
         cubemaps.values.forEach(engine::destroyTexture)
@@ -77,5 +95,10 @@ internal class SceneEngine(
 
     fun interface Factory {
         operator fun invoke(): SceneEngine
+    }
+
+    private companion object {
+        const val LOG_TAG = "SceneKitEngine"
+        val BACKEND_TIMEOUT = 60.seconds
     }
 }
