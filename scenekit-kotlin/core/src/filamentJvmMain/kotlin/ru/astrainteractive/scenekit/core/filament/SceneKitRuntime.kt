@@ -2,6 +2,8 @@ package ru.astrainteractive.scenekit.core.filament
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -9,6 +11,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -34,11 +37,20 @@ public class SceneKitRuntime internal constructor(
     private val loadPermits = Semaphore(config.concurrentLoads.coerceAtLeast(1))
     private val preloadScope = CoroutineScope(SupervisorJob() + loadDispatcher)
     private val engineState = MutableStateFlow<EngineState>(EngineState.Loading)
+    private val steppedOpenings = HashSet<Job>()
+    private val steppedScenes = HashSet<SteppedScene>()
+    private val closing = lane.laneScope.async(start = CoroutineStart.LAZY) { closeOnLane() }
     private var createdEngine: SceneEngine? = null
 
-    private fun closeEngine() {
-        createdEngine?.close()
-        createdEngine = null
+    private suspend fun closeOnLane() {
+        try {
+            steppedOpenings.toList().joinAll()
+            steppedScenes.forEach(SteppedScene::closeOnLane)
+            steppedScenes.clear()
+        } finally {
+            createdEngine?.close()
+            createdEngine = null
+        }
     }
 
     private suspend fun awaitEngine(): SceneEngine {
@@ -142,8 +154,19 @@ public class SceneKitRuntime internal constructor(
         val sceneEngine = awaitEngine()
         return loadPermits.withPermit {
             withContext(lane.dispatcher) {
-                if (createdEngine == null) throw SceneRenderError("SceneKitRuntime is closed", null)
-                steppedSceneFactory.invoke(sceneEngine, folder)
+                if (engineState.value is EngineState.Closed) {
+                    throw SceneRenderError("SceneKitRuntime is closed", null)
+                }
+                val opening = coroutineContext.job
+                steppedOpenings.add(opening)
+                try {
+                    val scene = steppedSceneFactory.invoke(sceneEngine, folder)
+                    steppedScenes.removeAll(SteppedScene::isClosed)
+                    steppedScenes.add(scene)
+                    scene
+                } finally {
+                    steppedOpenings.remove(opening)
+                }
             }
         }
     }
@@ -151,20 +174,20 @@ public class SceneKitRuntime internal constructor(
     public suspend fun shutDown() {
         engineState.value = EngineState.Closed
         preloadScope.cancel()
-        withContext(NonCancellable + lane.dispatcher) { closeEngine() }
-        lane.close()
+        withContext(NonCancellable) { closing.await() }
     }
 
     override fun close() {
         engineState.value = EngineState.Closed
         preloadScope.cancel()
-        lane.post {
-            closeEngine()
-            lane.close()
-        }
+        closing.start()
     }
 
     init {
+        closing.invokeOnCompletion { error ->
+            if (error != null) logger.warn(LOG_TAG, "the runtime did not close cleanly", error)
+            lane.close()
+        }
         lane.post {
             if (engineState.value is EngineState.Closed) return@post
             val started = TimeSource.Monotonic.markNow()
