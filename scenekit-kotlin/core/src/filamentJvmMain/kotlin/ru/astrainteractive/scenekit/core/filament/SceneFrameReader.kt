@@ -19,7 +19,7 @@ internal class SceneFrameReader(private val stage: SceneStage) : AutoCloseable {
     private val runInline = Executor(Runnable::run)
     private val largestSide: Int = Texture.getMaxTextureSize(engine, Texture.Sampler.SAMPLER_2D)
     private var surface: ReadSurface? = null
-    private var freeBuffer: ByteBuffer? = null
+    private var freeStorage: ByteBuffer? = null
     private var failure: SceneCaptureError? = null
 
     private fun destroySurface() {
@@ -71,6 +71,11 @@ internal class SceneFrameReader(private val stage: SceneStage) : AutoCloseable {
         renderer.endFrame()
     }
 
+    private fun allocateStorage(byteCount: Long): ByteBuffer {
+        val steps = (byteCount + STORAGE_STEP - 1) / STORAGE_STEP
+        return ByteBuffer.allocateDirect((steps * STORAGE_STEP).toInt())
+    }
+
     fun readFrame(size: CaptureSize, pixels: ByteBuffer) {
         failure?.let { t -> throw t }
         if (size.width !in 1..largestSide || size.height !in 1..largestSide) {
@@ -85,9 +90,10 @@ internal class SceneFrameReader(private val stage: SceneStage) : AutoCloseable {
         stage.setViewport(size.width, size.height)
         drawFrame(swapChain) {}
         val isRead = AtomicBoolean(false)
-        val buffer = freeBuffer?.takeIf { free -> free.capacity() == pixels.capacity() }
-            ?: ByteBuffer.allocateDirect(pixels.capacity())
-        freeBuffer = null
+        val storage = freeStorage?.takeIf { free -> free.capacity() >= byteCount } ?: allocateStorage(byteCount)
+        freeStorage = null
+        val buffer = storage.duplicate()
+        buffer.limit(pixels.capacity())
         val descriptor = Texture.PixelBufferDescriptor(
             buffer,
             Texture.Format.RGBA,
@@ -113,8 +119,7 @@ internal class SceneFrameReader(private val stage: SceneStage) : AutoCloseable {
         val target = pixels.duplicate()
         target.clear()
         target.put(buffer)
-        buffer.clear()
-        freeBuffer = buffer
+        freeStorage = storage
     }
 
     override fun close() {
@@ -129,6 +134,7 @@ internal class SceneFrameReader(private val stage: SceneStage) : AutoCloseable {
     private companion object {
         const val BEGIN_ATTEMPTS = 10
         const val BYTES_PER_PIXEL = 4
+        const val STORAGE_STEP = 16 * 1024 * 1024
         val PIXELS_TIMEOUT = 5.seconds
     }
 }
