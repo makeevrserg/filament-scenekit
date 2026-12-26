@@ -12,7 +12,7 @@ jna = "5.19.1" # https://github.com/java-native-access/jna/releases
 androidx-annotation = "1.9.1"
 commons-compress = "1.27.1"
 klibs-gradleplugin = "2.12.0"
-filament = "1.81.0" # the Filament build TrideKit resolves on Android
+filament = "1.83.0-fork2.3" # https://github.com/busy-app/filament/releases
 decompose = "3.5.0" # https://github.com/arkivanov/Decompose/releases
 essenty = "2.5.0" # the version Decompose 3.5.0 requires
 filekit = "0.16.0" # https://github.com/vinceglb/FileKit/releases
@@ -33,8 +33,8 @@ commons-compress = { module = "org.apache.commons:commons-compress", version.ref
 klibs-gradleplugin-convention = { module = "ru.astrainteractive.gradleplugin:convention", version.ref = "klibs-gradleplugin" }
 gradle-kotlin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
 gradle-android = { module = "com.android.tools.build:gradle", version.ref = "agp" }
-filament-android = { module = "ws.tride.filament:filament-android", version.ref = "filament" }
-filament-utils-android = { module = "ws.tride.filament:filament-utils-android", version.ref = "filament" }
+filament-android = { module = "ru.astrainteractive.filament:filament-android", version.ref = "filament" }
+filament-utils-android = { module = "ru.astrainteractive.filament:filament-utils-android", version.ref = "filament" }
 compose-runtime = { module = "org.jetbrains.compose.runtime:runtime", version.ref = "compose-multiplatform" }
 compose-foundation = { module = "org.jetbrains.compose.foundation:foundation", version.ref = "compose-multiplatform" }
 compose-ui = { module = "org.jetbrains.compose.ui:ui", version.ref = "compose-multiplatform" }

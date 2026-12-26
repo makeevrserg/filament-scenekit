@@ -1,24 +1,27 @@
 #!/bin/bash
 set -euo pipefail
 
-version=1.81.0
+version=1.83.0-fork2.3
 here="$(cd "$(dirname "$0")" && pwd)"
 work="$here/build/filament"
 mac="$work/mac/filament"
 ios="$work/ios/filament"
+stamp="$work/version"
 common=(filament backend utils filabridge filaflat geometry ibl-lite ktxreader image basis_transcoder zstd abseil perfetto smol-v)
 
 fetch() {
   local platform=$1
   if [[ ! -d "$work/$platform/filament" || ( "$platform" == mac && ! -x "$mac/bin/matc" ) ]]; then
     mkdir -p "$work/$platform"
-    curl -fL "https://github.com/google/filament/releases/download/v$version/filament-v$version-$platform.tgz" -o "$work/$platform.tgz"
+    curl -fL "https://github.com/busy-app/filament/releases/download/v$version/filament-v$version-$platform.tgz" -o "$work/$platform.tgz"
     tar xzf "$work/$platform.tgz" -C "$work/$platform"
   fi
 }
 
+if [[ "$(cat "$stamp" 2>/dev/null)" != "$version" ]]; then rm -rf "$work"; fi
 fetch mac
 fetch ios
+echo "$version" > "$stamp"
 
 mac_inputs=()
 for lib in "${common[@]}" bluegl bluevk; do mac_inputs+=("$mac/lib/arm64/lib$lib.a"); done

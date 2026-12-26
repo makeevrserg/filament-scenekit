@@ -6,7 +6,7 @@ permissions:
   contents: read
 
 env:
-  FILAMENT_VERSION: 1.81.0
+  FILAMENT_VERSION: 1.83.0-fork2.3
 
 jobs:
   assemble_godot_library:
@@ -82,7 +82,7 @@ jobs:
             local extracted="$download/$platform"
             mkdir -p "$extracted" "$tools/$os"
             curl --fail --silent --show-error --location --retry 3 \
-              "https://github.com/google/filament/releases/download/v$FILAMENT_VERSION/filament-v$FILAMENT_VERSION-$platform.tgz" \
+              "https://github.com/busy-app/filament/releases/download/v$FILAMENT_VERSION/filament-v$FILAMENT_VERSION-$platform.tgz" \
               --output "$archive"
             echo "$sha  $archive" | sha256sum --check
             tar xzf "$archive" -C "$extracted" "${root}bin/matc$exe" "${root}bin/basisu$exe" "${root}LICENSE"
@@ -90,9 +90,9 @@ jobs:
             mv "$extracted/${root}LICENSE" "$tools/LICENSE-$os"
             rm -rf "$archive" "$extracted"
           }
-          fetch macos mac dd4dd2db2a27b188e22aac7feb39e1dd06091c5131a42cc581cf8e6d8755cc1c filament/ ""
-          fetch linux linux ce4ee046c9ed7254448bca2a08fd25afce5481ec48d8c457391d19bfddda3a1f filament/ ""
-          fetch windows windows c0181617a3056501fe9c987d1de99c9f112a5b27db3f8a155821eb613b25010e "" .exe
+          fetch macos mac d6af96e67b8d6d900c797d78353a529a6db3bcca74effaad16b2d9841d177363 filament/ ""
+          fetch linux linux 197105791cbfee5f30f38b96415db3f310189b6571cb63cdf61100e0624f152e filament/ ""
+          fetch windows windows a56d743b91470a25eb3f43c733bc1a1c1adca54ed2389c57148e23ac28f1f5ca "" .exe
           cmp "$tools/LICENSE-macos" "$tools/LICENSE-linux"
           mv "$tools/LICENSE-linux" "$tools/LICENSE"
           rm "$tools/LICENSE-macos" "$tools/LICENSE-windows"

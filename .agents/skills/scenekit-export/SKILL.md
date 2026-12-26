@@ -35,6 +35,6 @@ Export chain: `Godot headless → manifest.json + assets → sk-matgen → sk-pa
 ## Rules
 
 - `$PROJECT/addons/scenekit` must be a symlink to this checkout's `scenekit-godot/addons/scenekit`, or set `SCENEKIT_ROOT=$(git rev-parse --show-toplevel)`; otherwise the export reports "no output dir" or "not found". The exporter passes no `--matc`/`--basisu`: when `tools/filament/bin` is missing, run the sk-matgen and sk-pack steps by hand with `--matc` / `--basisu`.
-- Use a `matc` from the same Filament line as the runtime (1.81).
+- Use a `matc` from the same Filament release as the runtime (`busy-app/filament` 1.83.0-fork2.3).
 - Do not rebuild `libsk_godot.dylib` while an editor has it loaded.
 - Scene edits go through the editor where possible; a text-edited `.tscn` needs a reload there.

@@ -28,6 +28,7 @@ set(FILAMENT_JNI_SOURCES
     "${UPSTREAM_CPP_DIR}/ACESLegacyToneMapper.cpp"
     "${UPSTREAM_CPP_DIR}/ACESToneMapper.cpp"
     "${UPSTREAM_CPP_DIR}/AgxToneMapper.cpp"
+    "${UPSTREAM_CPP_DIR}/BlobCache.cpp"
     "${UPSTREAM_CPP_DIR}/Box.cpp"
     "${UPSTREAM_CPP_DIR}/BufferObject.cpp"
     "${UPSTREAM_CPP_DIR}/Camera.cpp"

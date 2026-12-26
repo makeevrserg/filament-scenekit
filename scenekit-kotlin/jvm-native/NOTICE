@@ -4,7 +4,7 @@ Third-Party Notices for scenekit-jvm-native
 This module includes and adapts components licensed under the Apache License, Version 2.0
 (see LICENSE-APACHE-2.0):
 
-1. Google Filament (https://github.com/google/filament)
+1. Google Filament (https://github.com/google/filament), built from the fork https://github.com/busy-app/filament
    Copyright The Android Open Source Project
    Licensed under the Apache License, Version 2.0.
    Used for:

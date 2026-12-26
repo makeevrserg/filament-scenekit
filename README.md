@@ -85,7 +85,7 @@ Not tracked (see `.gitignore`):
 
 | Path | What it is |
 |---|---|
-| `tools/filament/` | Filament host tools: `bin/matc`, `bin/basisu` (Basis Universal 2.10.0) and others. A fresh clone does not have them. Supply them yourself; sk-matgen and sk-pack look for them in `tools/filament/bin/` of the checkout they were built from unless you pass `--matc` or `--basisu`. Use a `matc` from the same Filament release line as the runtime (1.81). |
+| `tools/filament/` | Filament host tools: `bin/matc`, `bin/basisu` (Basis Universal 2.10.0) and others. A fresh clone does not have them. Supply them yourself; sk-matgen and sk-pack look for them in `tools/filament/bin/` of the checkout they were built from unless you pass `--matc` or `--basisu`. Use a `matc` from the same Filament release as the runtime (`1.83.0-fork2.3` of `busy-app/filament`): a `.filamat` compiled by another release does not load. |
 | `build/scenes/` | Exported scene folders (`godot_<scene>` from Godot, `<scene>` from the legacy script). Consumers read from here. |
 | `core/target/` | Cargo output. |
 | `scenekit-godot/addons/scenekit/bin/<os>/` | The built GDExtension library loaded by the Godot editor, and optionally the Filament tools copied by `--with-tools` (section 4). |
@@ -95,7 +95,7 @@ Not tracked (see `.gitignore`):
 Outside this repository:
 
 - **The Godot project with the other scenes** (`sample-animation-busy`) is not a git repository and its location differs per machine. It links the addon from `scenekit-godot/` (section 4). (`.ignore/addon/` is an old, unrelated Python addon.)
-- **Filament for Kotlin** comes from Maven: `ws.tride.filament:filament-android` and `filament-utils-android` 1.81.0 on Android, and the Filament Java classes inside `ws.tride:tridekit-multiplatform` 0.23.0 on desktop. This is a fork of Filament with extra API (`Engine.Builder.pipelineCacheFile`, `Engine.getPipelineCacheFileStats`, `Engine.destroySwapChainKeepingWindow`). Do not assume upstream Filament has these calls.
+- **Filament** is the fork `busy-app/filament`, version `1.83.0-fork2.3`. Android takes `ru.astrainteractive.filament:filament-android` and `filament-utils-android` from the Maven repository `https://reposilite.astrainteractive.ru/releases`, not from Maven Central. The desktop JNI library, the XCFramework and the bundled `matc` and `basisu` are made from the archives of its GitHub releases. The fork adds `Engine.Builder.blobCache`, `Engine.destroySwapChainKeepingWindow` with `NativeWindowReference`, and the feature flag `backend.vulkan.enable_pipeline_cache_persistence`. Do not assume upstream Filament has them. An Android app cannot also use TrideKit: its `ws.tride.filament` artifacts hold the same classes.
 
 ## 3. Prerequisites and builds
 
@@ -142,7 +142,7 @@ What the ffi unit does (`scenekit-kotlin/ffi/build.gradle.kts`):
 - On a macOS host the unit also has the Kotlin/Native targets `iosArm64`, `iosSimulatorArm64` and `macosArm64`, which link `libsk_ffi.a` through cinterop.
 - Wire generates the protobuf classes from `core/proto` into `commonMain`.
 
-Published coordinates (group `ru.astrainteractive.scenekit` from `klibs.publish.groupId`, version `0.6.1` from `klibs.project.version.string` in `scenekit-kotlin/gradle.properties`), in `~/.m2/repository/ru/astrainteractive/scenekit/` after `publishToMavenLocal`, and on Maven Central after a release (see Releases below):
+Published coordinates (group `ru.astrainteractive.scenekit` from `klibs.publish.groupId`, version `0.7.0` from `klibs.project.version.string` in `scenekit-kotlin/gradle.properties`), in `~/.m2/repository/ru/astrainteractive/scenekit/` after `publishToMavenLocal`, and on Maven Central after a release (see Releases below):
 
 - `scenekit-ffi`, `scenekit-core`, `scenekit-compose` (KMP root) and their `-android` and `-jvm` variants.
 - `scenekit-ffi-iosarm64`, `scenekit-ffi-iossimulatorarm64` and `scenekit-ffi-macosarm64`, published only from a macOS host.
@@ -207,7 +207,7 @@ res://addons/scenekit/bin/<os>/tools/matc[.exe]
 res://addons/scenekit/bin/<os>/tools/basisu[.exe]
 ```
 
-The release zip carries them from the official `google/filament` v1.81.0 archives (`matc` reports material version 81, `basisu` is Basis Universal 2.10.0), with Filament's Apache-2.0 license in `addons/scenekit/licenses/filament/LICENSE`. Limits of those upstream binaries:
+The release zip carries them from the `busy-app/filament` v1.83.0-fork2.3 archives (`matc` reports material version 83, `basisu` is Basis Universal 2.10.0), with Filament's Apache-2.0 license in `addons/scenekit/licenses/filament/LICENSE`. Limits of those binaries:
 
 - macOS: `matc` and `basisu` are arm64 only, so scene export on macOS supports Apple silicon only. An Intel Mac loads the library and runs the preview, but cannot export.
 - Linux: `matc` needs glibc 2.38 or newer (Ubuntu 24.04 or newer).
@@ -338,14 +338,14 @@ Example output size (from the handoffs): zen manifest 654 to 376 KB; all scene t
 ### Dependencies
 
 ```kotlin
-// settings.gradle.kts: repositories { mavenLocal(); google(); mavenCentral() }
+// settings.gradle.kts: repositories { mavenLocal(); google(); mavenCentral(); maven("https://reposilite.astrainteractive.ru/releases") }
 // commonMain / jvmShared source set of your KMP module:
 implementation("com.flipperdevices.scenekit:scenekit-core:0.1.0")
 implementation("com.flipperdevices.scenekit:scenekit-compose:0.1.0")
 ```
 
 - `scenekit-core` exposes coroutines and okio as `api`; on Android also `okio-assetfilesystem`.
-- Desktop needs the Filament natives at runtime. `.ignore/kbench` uses `runtimeOnly("ws.tride:tridekit-jvm-runtime-macos-arm64:0.23.0")`. Only macOS on Apple silicon is exercised: the desktop backend is always Metal (`selectPlatformBackend`), the exporter compiles Metal materials only, and the desktop jar carries only the build host's `libsk_ffi`.
+- Desktop needs the Filament natives at runtime: `scenekit-jvm-native-runtime-<target>` of the same version. The natives of TrideKit 0.23.0 are Filament 1.81 and do not fit. Only macOS on Apple silicon is exercised: the desktop backend is always Metal (`selectPlatformBackend`), the exporter compiles Metal materials only, and the desktop jar carries only the build host's `libsk_ffi`.
 - The ffi unit publishes consumer R8 rules (`scenekit-kotlin/ffi/consumer-rules.pro`): keep JNA and `uniffi.sk_ffi.**`. The OxiKT runtime (`dev.oxikt:runtime`) ships its own JNA rules as well.
 
 ### Minimal Compose example
@@ -463,7 +463,7 @@ Most lines are `println` (logcat tag `System.out`). `SceneKit` is a separate `Lo
 
 | Line | When | What it tells you |
 |---|---|---|
-| `SceneKitEngine natives= engine= backend= pipelineCacheLoadedBytes= pipelineCacheWritten= pipelineCacheRefused= pipelineCacheUnsaved=` | once per runtime | Native load and Engine build time. `pipelineCacheLoadedBytes > 0` means the Vulkan pipeline cache of the last run was used. Filament writes the cache only on Engine destroy or after about 120 driver GCs without a new pipeline, so a kill right after the first frame leaves none. |
+| `SceneKitEngine natives= engine= backend= pipelineCacheLoadedBytes= pipelineCacheRefused=` | once per runtime | Native load and Engine build time. `pipelineCacheLoadedBytes > 0` means the Vulkan pipeline cache of the last run was read and handed to Filament, which still drops it when it is from another GPU or driver. `pipelineCacheRefused=true` means the file was damaged or had another format. Each write logs `SceneKitEngine pipelineCacheWrittenBytes=`; past 8 MB the file is deleted instead. Filament writes the cache only on Engine destroy or after about 120 driver GCs without a new pipeline, so a kill right after the first frame leaves none. |
 | `SceneKitLoad scene= engineWait permitWait manifestRead rustLoad description firstFrame look materials imageArrays geometry nodes firstApply finish build` | once per scene, when built | Lane wall-clock per load stage. GPU uploads and pipeline creation are not here; they show in `firstDrawIssued` to `firstPresentedFrame`. |
 | `SceneKitTiming scene= opened build surfaceAvailable swapChainBound firstDrawIssued firstFrameProgramsCompiled allProgramsCompiled firstPresentedFrame` | once per scene | Milliseconds from scene start to each first-frame milestone. |
 | `SceneKitDeferred scene= steps= calls= total= maxStep=` | once, when deferred work is done | Work moved after the first frame. `maxStep` is the longest lane stall it caused. |
@@ -480,7 +480,7 @@ Error lines worth grepping for: `material file missing`, `material params missin
 
 ## 6. Swift renderer on iOS and macOS
 
-The Swift package targets arm64 iOS 17+, iOS Simulator and macOS 14+. Swift uses the same Rust core through UniFFI; an Objective-C++ bridge calls upstream Filament 1.81 on Metal.
+The Swift package targets arm64 iOS 17+, iOS Simulator and macOS 14+. Swift uses the same Rust core through UniFFI; an Objective-C++ bridge calls Filament (`busy-app/filament` 1.83.0-fork2.3) on Metal.
 
 From an Apple silicon Mac with Xcode, Rust, `protoc` and XcodeGen:
 
@@ -611,7 +611,7 @@ Known remaining drops: GPU back-pressure during a full-screen blended effect at 
 
 `scenekit-swift/Benchmarks/` holds two apps with one shared harness: `SceneKitBench` (this renderer) and `TrideBench` (TrideKit 0.25.0 from `github.com/trideapp/tride-ios`). They cannot share one Xcode project, because both packages declare a target named `Filament`. Both apps draw full screen at the screen's native scale (the default of both libraries), at 60 fps unless `FPS` is set. TrideKit draws with `renderPolicy: .continuous`.
 
-Scenes: both apps play the same `.trd` files from `reference/trd/<scene>.trd` (gitignored; `TRD_DIR` overrides it). The current set is busy, hardwork and zen of Tride 0.80.0. TrideKit bundles the `.trd` as is; its `TrideMaterials` plugin precompiles the shaders at build time. For this renderer the script unzips the same `.trd`, converts its manifest with `scenekit-tride-converter`, runs `sk-matgen --compile desktop` into `materials/` and `--compile ios` into `materials-ios/`, runs `sk-pack`, and bundles the folder without the top-level `manifest.json`, `assets/textures`, `assets/datablocks` and the material sources. The phone compiles our Metal source on the first run and caches it. It caches the folder in `/tmp/scenekit-bench/scenes/` until the `.trd` changes; it needs `matc` and `basisu` from `scenekit-swift/build-xcframework.sh`. The Godot exports in `Examples/SceneKitPlayer/Scenes` are remakes of these scenes (their exporter writes `scenekitRuntimeVersion` 0.78.0 as a constant), not the same files, so the benchmark does not use them.
+Scenes: both apps play the same `.trd` files from `reference/trd/<scene>.trd` (gitignored; `TRD_DIR` overrides it). The current set is busy, hardwork and zen of Tride 0.80.0. TrideKit bundles the `.trd` as is; its `TrideMaterials` plugin precompiles the shaders at build time. For this renderer the script unzips the same `.trd`, converts its manifest with `scenekit-tride-converter`, runs `sk-matgen --compile desktop` into `materials/` and `--compile ios` into `materials-ios/`, runs `sk-pack`, and bundles the folder without the top-level `manifest.json`, `assets/textures`, `assets/datablocks` and the material sources. The phone compiles our Metal source on the first run and caches it. It caches the folder in `/tmp/scenekit-bench/scenes/` until the `.trd` or the Filament version changes; it needs `matc` and `basisu` from `scenekit-swift/build-xcframework.sh`. The Godot exports in `Examples/SceneKitPlayer/Scenes` are remakes of these scenes (their exporter writes `scenekitRuntimeVersion` 0.78.0 as a constant), not the same files, so the benchmark does not use them.
 
 ```sh
 cd scenekit-swift/Benchmarks
