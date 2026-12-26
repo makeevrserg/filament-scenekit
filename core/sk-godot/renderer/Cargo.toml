@@ -9,6 +9,7 @@ godot.workspace = true
 jni.workspace = true
 libc.workspace = true
 libloading.workspace = true
+parking_lot.workspace = true
 thiserror.workspace = true
 
 [lints]

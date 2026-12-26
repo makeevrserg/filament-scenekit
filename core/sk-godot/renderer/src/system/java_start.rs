@@ -109,7 +109,8 @@ impl JavaStart {
         IS_REFUSED.load(Ordering::Acquire)
     }
 
-    pub(crate) const REFUSAL: &str = "the Java runtime refused to start, and its message is in the \
-         output of Godot. When JAVA_TOOL_OPTIONS or _JAVA_OPTIONS is set, start Godot without it";
+    pub(crate) const REFUSAL: &str = "the Java runtime refused to start or crashed while starting, \
+         and its message is in the output of Godot. When JAVA_TOOL_OPTIONS or _JAVA_OPTIONS is set, \
+         start Godot without it";
     const STACK_SIZE: usize = 8 * 1024 * 1024;
 }
