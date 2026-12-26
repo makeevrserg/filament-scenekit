@@ -2,7 +2,7 @@ import Foundation
 import SwiftProtobuf
 
 extension SceneRenderer {
-    internal func setBinding(_ name: String, _ value: BindingValue) {
+    internal func applyBinding(_ name: String, _ value: BindingValue) throws {
         var command: Sceneapi_V1_Command = .init()
         switch value {
         case let .bool(flag):
@@ -23,7 +23,15 @@ extension SceneRenderer {
                 binding.value = text
             }
         }
-        send(command, what: "binding \(name)")
+        try execute(command)
+    }
+
+    internal func setBinding(_ name: String, _ value: BindingValue) {
+        do {
+            try applyBinding(name, value)
+        } catch {
+            print("binding \(name) refused: \(error)")
+        }
     }
 
     internal func fire(_ name: String) {
@@ -34,10 +42,14 @@ extension SceneRenderer {
 
     internal func send(_ command: Sceneapi_V1_Command, what: String) {
         do {
-            let bytes: Data = try command.serializedBytes()
-            try core.command(command: bytes)
+            try execute(command)
         } catch {
             print("\(what) refused: \(error)")
         }
+    }
+
+    private func execute(_ command: Sceneapi_V1_Command) throws {
+        let bytes: Data = try command.serializedBytes()
+        try core.command(command: bytes)
     }
 }

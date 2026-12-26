@@ -39,6 +39,13 @@ typedef enum {
 } SKFSamplerKind;
 
 typedef enum {
+    SKFMaterialUsable = 0,
+    SKFMaterialDamaged = 1,
+    SKFMaterialOtherVersion = 2,
+    SKFMaterialWithoutMetal = 3,
+} SKFMaterialFault;
+
+typedef enum {
     SKFCompileHigh = 0,
     SKFCompileLow = 1,
 } SKFCompilePriority;
@@ -188,7 +195,7 @@ void skf_stage_add(SKFStage *stage, uint32_t entity);
 void skf_stage_remove(SKFStage *stage, uint32_t entity);
 size_t skf_stage_renderable_count(SKFStage *stage);
 bool skf_stage_render(SKFStage *stage, SKFSwapChain *swapChain, uint64_t vsyncNanos);
-/* Renders one frame offscreen and writes width*height RGBA8 pixels, bottom row first. */
+/* Draws the view twice offscreen and writes the second frame: width*height RGBA8 pixels, top row first. */
 bool skf_stage_capture(SKFStage *stage, uint32_t width, uint32_t height, uint8_t *out);
 void skf_stage_apply_view(SKFStage *stage, const SKFViewDesc *desc);
 void skf_stage_set_shadowing(SKFStage *stage, bool enabled);
@@ -221,6 +228,8 @@ void skf_index_buffer_destroy(SKFEngine *engine, SKFIndexBuffer *buffer);
 void skf_orientation(uint32_t vertexCount, const float *positions, const float *normals, const float *uvs, const float *tangents,
                      const uint32_t *indices, size_t triangleCount, int16_t *out);
 
+/* Filament ends the process on a package with one of these faults, so check a package before skf_material_create. */
+SKFMaterialFault skf_material_find_fault(const void *bytes, size_t length);
 SKFMaterial *skf_material_create(SKFEngine *engine, const void *bytes, size_t length);
 void skf_material_destroy(SKFEngine *engine, SKFMaterial *material);
 bool skf_material_has_parameter(SKFMaterial *material, const char *name);

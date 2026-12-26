@@ -11,6 +11,8 @@
 #include <filament/IndirectLight.h>
 #include <filament/LightManager.h>
 #include <filament/Material.h>
+#include <filament/MaterialChunkType.h>
+#include <filament/MaterialEnums.h>
 #include <filament/MaterialInstance.h>
 #include <filament/RenderTarget.h>
 #include <filament/RenderableManager.h>
@@ -246,26 +248,30 @@ bool skf_stage_render(SKFStage *stage, SKFSwapChain *swapChain, uint64_t vsyncNa
     return true;
 }
 
+static constexpr int captureFrames = 2;
+
 bool skf_stage_capture(SKFStage *stage, uint32_t width, uint32_t height, uint8_t *out) {
     Engine *e = stage->engine;
     SwapChain *chain = e->createSwapChain(width, height, SwapChain::CONFIG_READABLE);
-    bool done = false;
-    for (int attempt = 0; attempt < 10 && !done; attempt++) {
+    int drawn = 0;
+    for (int attempt = 0; attempt < 10 && drawn < captureFrames; attempt++) {
         if (!stage->renderer->beginFrame(chain)) {
             e->flushAndWait();
             continue;
         }
         renderMotionPasses(stage);
         stage->renderer->render(stage->view);
-        stage->renderer->readPixels(0, 0, width, height,
-            Texture::PixelBufferDescriptor(out, size_t(width) * height * 4, Texture::Format::RGBA, Texture::Type::UBYTE));
+        drawn++;
+        if (drawn == captureFrames) {
+            stage->renderer->readPixels(0, 0, width, height,
+                Texture::PixelBufferDescriptor(out, size_t(width) * height * 4, Texture::Format::RGBA, Texture::Type::UBYTE));
+        }
         stage->renderer->endFrame();
-        done = true;
     }
     e->flushAndWait();
     e->destroy(chain);
     e->flushAndWait();
-    return done;
+    return drawn == captureFrames;
 }
 
 void skf_stage_apply_view(SKFStage *stage, const SKFViewDesc *d) {
@@ -579,6 +585,33 @@ void skf_orientation(uint32_t vertexCount, const float *positions, const float *
     }
     orientation->getQuats(reinterpret_cast<short4 *>(out), vertexCount);
     delete orientation;
+}
+
+SKFMaterialFault skf_material_find_fault(const void *bytes, size_t length) {
+    auto *cursor = static_cast<const uint8_t *>(bytes);
+    size_t left = length;
+    uint32_t version = 0;
+    bool hasMetalCode = false, hasMetalText = false, hasMetalLibrary = false, hasMetalLibraryData = false;
+    do {
+        uint64_t type;
+        uint32_t size;
+        if (left < sizeof(type) + sizeof(size)) return SKFMaterialDamaged;
+        std::memcpy(&type, cursor, sizeof(type));
+        std::memcpy(&size, cursor + sizeof(type), sizeof(size));
+        cursor += sizeof(type) + sizeof(size);
+        left -= sizeof(type) + sizeof(size);
+        if (size > left) return SKFMaterialDamaged;
+        if (type == filamat::MaterialVersion && size >= sizeof(version)) std::memcpy(&version, cursor, sizeof(version));
+        hasMetalCode |= type == filamat::MaterialMetal;
+        hasMetalText |= type == filamat::DictionaryText;
+        hasMetalLibrary |= type == filamat::MaterialMetalLibrary;
+        hasMetalLibraryData |= type == filamat::DictionaryMetalLibrary;
+        cursor += size;
+        left -= size;
+    } while (left > 0);
+    if (version != MATERIAL_VERSION) return SKFMaterialOtherVersion;
+    bool hasMetal = (hasMetalCode && hasMetalText) || (hasMetalLibrary && hasMetalLibraryData);
+    return hasMetal ? SKFMaterialUsable : SKFMaterialWithoutMetal;
 }
 
 SKFMaterial *skf_material_create(SKFEngine *engine, const void *bytes, size_t length) {

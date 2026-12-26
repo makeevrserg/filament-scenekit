@@ -33,7 +33,8 @@ internal final class GeneratedMesh {
     private var pulseCapacity: Int = 0
     private var appliedPulses: UInt64?
     internal var hasContent: Bool = false
-    private var generation: UInt64 = 0
+    internal var generation: UInt64 = 0
+    internal var unfinished: Captured?
 
     internal init(
         engine: OpaquePointer,
@@ -56,6 +57,8 @@ internal final class GeneratedMesh {
     internal func update(_ geometry: GeometryView) {
         epoch = geometry.epoch
         isEmpty = true
+        generation &+= 1
+        unfinished = nil
         guard let base = UnsafeRawPointer(bitPattern: UInt(geometry.address)) else {
             hide()
             return
@@ -88,12 +91,12 @@ internal final class GeneratedMesh {
             return
         }
         isEmpty = false
-        generation &+= 1
         let captured: Captured = .init(geometry: geometry, base: base, wanted: wanted)
         if needsSync {
             finish(captured, captured.streams.orientation())
             return
         }
+        unfinished = captured
         let ticket: UInt64 = generation
         DispatchQueue.global(qos: .userInteractive).async { [self] in
             let quats: Data = captured.streams.orientation()
@@ -158,6 +161,7 @@ internal final class GeneratedMesh {
 
     internal func close() {
         generation &+= 1
+        unfinished = nil
         destroyRenderable()
         if let flowInstance {
             materials.release(flowMaterial ?? "", instance: flowInstance)
