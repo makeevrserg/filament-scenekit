@@ -1,12 +1,16 @@
 package ru.astrainteractive.scenekit.core.filament
 
 import android.graphics.SurfaceTexture
+import android.os.SystemClock
+import com.google.android.filament.Fence
 import com.google.android.filament.SwapChain
 import com.google.android.filament.Viewport
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import ru.astrainteractive.scenekit.core.folder.okio.SceneFolder
 import ru.astrainteractive.scenekit.core.log.api.SceneLogger
 import ru.astrainteractive.scenekit.core.model.RenderSettings
@@ -23,7 +27,7 @@ import kotlin.time.TimeSource
 
 internal actual class SceneTarget actual constructor(
     sceneEngine: SceneEngine,
-    lane: RenderLane,
+    private val lane: RenderLane,
     actual val timing: LoadTiming,
     frameStats: FrameStatsCollector,
     settingsApplierFactory: RenderSettingsApplier.Factory,
@@ -37,6 +41,8 @@ internal actual class SceneTarget actual constructor(
     private val reportedScale = FloatArray(2)
     private var loadedRenderer: SceneRenderer? = null
     private var boundOutput: BoundOutput? = null
+    private var firstFrameFence: Fence? = null
+    private var firstFrameFenceJob: Job? = null
 
     actual val stage: SceneStage = SceneStage(
         sceneEngine = sceneEngine,
@@ -50,7 +56,64 @@ internal actual class SceneTarget actual constructor(
     val latestViewAttachment: Int
         get() = latestViewAttachmentState.value
 
+    private fun clearFirstFrameFence() {
+        firstFrameFenceJob?.cancel()
+        firstFrameFenceJob = null
+        val fence = firstFrameFence
+        firstFrameFence = null
+        if (fence != null) engine.destroyFence(fence)
+    }
+
+    private fun trackFirstFrameCommit(swapChain: SwapChain) {
+        clearFirstFrameFence()
+        val fence = engine.createFence()
+        engine.flush()
+        firstFrameFence = fence
+        firstFrameFenceJob = lane.laneScope.launch {
+            while (boundOutput?.swapChain === swapChain) {
+                if (fence.wait(Fence.Mode.FLUSH, 0L) != Fence.FenceStatus.TIMEOUT_EXPIRED) {
+                    clearFirstFrameFence()
+                    onFirstFrameCommitted(swapChain)
+                    return@launch
+                }
+                delay(FIRST_FRAME_FENCE_POLL)
+            }
+            clearFirstFrameFence()
+        }
+    }
+
+    private fun onFirstFrameCommitted(swapChain: SwapChain) {
+        val current = boundOutput ?: return
+        if (current.swapChain !== swapChain || current.isFirstFrameCommitted) return
+        val committed = current.copy(isFirstFrameCommitted = true)
+        boundOutput = committed
+        val pending = committed.pendingTextureUpdate ?: return
+        markFrameShown(
+            shownAt = pending.shownAt,
+            attachment = pending.attachment,
+            textureTimestampNanos = pending.timestampNanos,
+        )
+    }
+
+    private fun isFreshTextureTimestamp(
+        bound: BoundOutput,
+        timestampNanos: Long,
+        nowMonoNanos: Long,
+        nowBootNanos: Long,
+    ): Boolean {
+        val isMonoDomain = timestampNanos > 0L &&
+            timestampNanos <= nowMonoNanos &&
+            nowMonoNanos - timestampNanos <= CLOCK_MATCH_WINDOW_NANOS
+        if (isMonoDomain) return timestampNanos >= bound.boundMonoNanos
+        val isBootDomain = timestampNanos > 0L &&
+            timestampNanos <= nowBootNanos &&
+            nowBootNanos - timestampNanos <= CLOCK_MATCH_WINDOW_NANOS
+        if (isBootDomain) return timestampNanos >= bound.boundBootNanos
+        return bound.initialTextureTimestampNanos == 0L || timestampNanos != bound.initialTextureTimestampNanos
+    }
+
     private fun unbindCurrentOutput() {
+        clearFirstFrameFence()
         val previous = boundOutput
         boundOutput = null
         frameShown.value = false
@@ -109,6 +172,9 @@ internal actual class SceneTarget actual constructor(
             unbindCurrentOutput()
             val unbound = TimeSource.Monotonic.markNow()
             if (next is SceneOutput.Texture) retiringQueue.finishBlocking(next.texture)
+            val initialTextureTimestamp = if (next is SceneOutput.Texture) next.texture.timestamp else 0L
+            val boundMonoNanos = System.nanoTime()
+            val boundBootNanos = SystemClock.elapsedRealtimeNanos()
             val swapChain = try {
                 engine.createSwapChain(next.acquireSurface())
             } catch (t: Throwable) {
@@ -120,6 +186,11 @@ internal actual class SceneTarget actual constructor(
                 swapChain = swapChain,
                 attachment = attachment,
                 isPresented = false,
+                boundMonoNanos = boundMonoNanos,
+                boundBootNanos = boundBootNanos,
+                initialTextureTimestampNanos = initialTextureTimestamp,
+                isFirstFrameCommitted = next !is SceneOutput.Texture || initialTextureTimestamp == 0L,
+                pendingTextureUpdate = null,
                 reportedViewport = null,
                 reportedSettings = null,
             )
@@ -159,12 +230,38 @@ internal actual class SceneTarget actual constructor(
         retiringQueue.releaseTexture(texture)
     }
 
-    fun markFrameShown(shownAt: ComparableTimeMark, attachment: Int) {
-        val current = boundOutput ?: return
-        if (!current.isPresented || attachment != latestViewAttachmentState.value) return
+    fun markFrameShown(
+        shownAt: ComparableTimeMark,
+        attachment: Int,
+        textureTimestampNanos: Long = NO_TIMESTAMP,
+    ): Boolean {
+        val current = boundOutput ?: return true
+        if (!current.isPresented || attachment != latestViewAttachmentState.value || frameShown.value) return true
+        if (current.output is SceneOutput.Texture && textureTimestampNanos != NO_TIMESTAMP) {
+            val isFresh = isFreshTextureTimestamp(
+                bound = current,
+                timestampNanos = textureTimestampNanos,
+                nowMonoNanos = System.nanoTime(),
+                nowBootNanos = SystemClock.elapsedRealtimeNanos(),
+            )
+            if (!isFresh) return false
+            if (!current.isFirstFrameCommitted) {
+                boundOutput = current.copy(
+                    pendingTextureUpdate = PendingTextureUpdate(
+                        shownAt = shownAt,
+                        attachment = attachment,
+                        timestampNanos = textureTimestampNanos,
+                    ),
+                )
+                return true
+            }
+        }
+        clearFirstFrameFence()
+        if (current.pendingTextureUpdate != null) boundOutput = current.copy(pendingTextureUpdate = null)
         frameShown.value = true
         timing.recordMilestone(LoadMilestone.PRESENTED, shownAt)
         loadedRenderer?.onFirstFramePresented()
+        return true
     }
 
     actual fun draw(frameTime: Duration): Boolean {
@@ -174,8 +271,12 @@ internal actual class SceneTarget actual constructor(
         stage.renderer.endFrame()
         val drawnAt = TimeSource.Monotonic.markNow()
         timing.recordMilestone(LoadMilestone.FIRST_DRAW, drawnAt)
-        val presented = if (current.isPresented) current else current.copy(isPresented = true)
+        val isFirstDraw = !current.isPresented
+        val presented = if (isFirstDraw) current.copy(isPresented = true) else current
         boundOutput = presented
+        if (isFirstDraw && presented.output is SceneOutput.Texture && !presented.isFirstFrameCommitted) {
+            trackFirstFrameCommit(presented.swapChain)
+        }
         if (presented.output is SceneOutput.Holder && !frameShown.value) markFrameShown(drawnAt, presented.attachment)
         val viewport = stage.view.viewport
         val settings = stage.settings
@@ -205,11 +306,22 @@ internal actual class SceneTarget actual constructor(
         stage.close()
     }
 
+    private data class PendingTextureUpdate(
+        val shownAt: ComparableTimeMark,
+        val attachment: Int,
+        val timestampNanos: Long,
+    )
+
     private data class BoundOutput(
         val output: SceneOutput,
         val swapChain: SwapChain,
         val attachment: Int,
         val isPresented: Boolean,
+        val boundMonoNanos: Long,
+        val boundBootNanos: Long,
+        val initialTextureTimestampNanos: Long,
+        val isFirstFrameCommitted: Boolean,
+        val pendingTextureUpdate: PendingTextureUpdate?,
         val reportedViewport: Viewport?,
         val reportedSettings: RenderSettings?,
     )
@@ -217,6 +329,9 @@ internal actual class SceneTarget actual constructor(
     private companion object {
         const val LOG_TAG = "SceneKit"
         const val STALL_TAG = "SceneKitLaneStall"
+        const val NO_TIMESTAMP = Long.MIN_VALUE
+        const val CLOCK_MATCH_WINDOW_NANOS = 10_000_000_000L
+        val FIRST_FRAME_FENCE_POLL = 4.milliseconds
         val BIND_STALL_THRESHOLD = 20.milliseconds
     }
 }

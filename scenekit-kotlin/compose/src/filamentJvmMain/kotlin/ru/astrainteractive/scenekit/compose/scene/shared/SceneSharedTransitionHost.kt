@@ -105,7 +105,7 @@ private fun SceneSharedClippedSurfaceComposable(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .then(surfaceModifier(effectiveSlot?.overlayKey))
+            .then(surfaceModifier(effectiveSlot?.overlayKey.takeIf { isSceneReady }))
             .graphicsLayer {
                 val frame = resolveRenderFrame(
                     hostState = hostState,

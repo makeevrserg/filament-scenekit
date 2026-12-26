@@ -104,6 +104,14 @@ internal class TextureViewSceneBinding(
     override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {
         if (!isBinding || scene.target.isFrameShown.value) return
         val shownAt = TimeSource.Monotonic.markNow()
-        scene.driver.executor.runOnLane { scene.target.markFrameShown(shownAt, attachment) }
+        val textureTimestampNanos = texture.timestamp
+        scene.driver.executor.runOnLane {
+            val isAccepted = scene.target.markFrameShown(
+                shownAt = shownAt,
+                attachment = attachment,
+                textureTimestampNanos = textureTimestampNanos,
+            )
+            if (!isAccepted) scene.driver.markDirty()
+        }
     }
 }
