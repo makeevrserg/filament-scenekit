@@ -12,7 +12,7 @@ import ru.astrainteractive.scenekit.core.model.SceneRuntimeConfig
 import ru.astrainteractive.scenekit.core.util.toDirectByteBuffer
 import ru.astrainteractive.scenekit.core.util.toFilamentBackend
 import java.nio.ByteBuffer
-import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TimeSource
 
 internal class SceneEngine(
@@ -99,6 +99,6 @@ internal class SceneEngine(
 
     private companion object {
         const val LOG_TAG = "SceneKitEngine"
-        val BACKEND_TIMEOUT = 60.seconds
+        val BACKEND_TIMEOUT = 3.minutes
     }
 }
