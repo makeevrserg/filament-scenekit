@@ -247,7 +247,7 @@ internal class SceneRenderer(
         }
         val hasCamera = cameraNode >= 0
         val hasCameraMoved = hasCamera && nodeState.nodeChanged.getOrElse(cameraNode) { false }
-        if (hasCameraMoved && nodeState.readWorld(cameraNode)) camera.setModelMatrix(nodeState.matrix)
+        if (hasCameraMoved && nodeState.readWorld(cameraNode)) stage.setCameraModel(nodeState.matrix)
         moduleRenderer.applyGenerators(
             generators = frame.generators,
             data = data,
@@ -356,11 +356,21 @@ internal class SceneRenderer(
         }
     }
 
+    private fun sendCommand(encoded: ByteArray, what: String) {
+        try {
+            core.command(encoded)
+        } catch (t: Throwable) {
+            throw SceneCommandError("$what refused: ${t.message}", t)
+        }
+    }
+
+    fun applyBinding(name: String, value: BindingValue) {
+        sendCommand(buildBindingCommand(name, value).encode(), "binding $name")
+    }
+
     fun setBinding(name: String, value: BindingValue) {
-        val encoded = buildBindingCommand(name, value).encode()
-        runCatching { core.command(encoded) }.onFailure { t ->
-            val error = SceneCommandError("binding $name refused", t)
-            logger.warn(LOG_TAG, error.message.orEmpty(), error)
+        runCatching { applyBinding(name, value) }.onFailure { t ->
+            logger.warn(LOG_TAG, t.message.orEmpty(), t)
         }
     }
 
@@ -375,11 +385,13 @@ internal class SceneRenderer(
         }
     }
 
+    fun applyTrigger(name: String) {
+        sendCommand(buildFireCommand(name).encode(), "trigger $name")
+    }
+
     fun fire(name: String) {
-        val encoded = buildFireCommand(name).encode()
-        runCatching { core.command(encoded) }.onFailure { t ->
-            val error = SceneCommandError("trigger $name refused", t)
-            logger.warn(LOG_TAG, error.message.orEmpty(), error)
+        runCatching { applyTrigger(name) }.onFailure { t ->
+            logger.warn(LOG_TAG, t.message.orEmpty(), t)
         }
     }
 
