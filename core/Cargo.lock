@@ -1450,6 +1450,7 @@ dependencies = [
  "jni",
  "libc",
  "libloading",
+ "parking_lot",
  "thiserror",
 ]
 

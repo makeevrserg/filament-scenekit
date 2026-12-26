@@ -2,12 +2,15 @@ use crate::model::RendererError;
 use crate::system::{JavaLibrary, JavaStart, ProcessLocale};
 use jni::errors::Error;
 use jni::{Env, InitArgsBuilder, JavaVM, JvmError};
+use parking_lot::Mutex;
 use std::ffi::CString;
 use std::fs;
 use std::io;
 use std::path::Path;
 use std::thread;
 use std::time::Duration;
+
+static START: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone)]
 pub(crate) struct JavaHost {
@@ -20,6 +23,7 @@ impl JavaHost {
         library: &JavaLibrary,
         cache: &Path,
     ) -> Result<Self, RendererError> {
+        let _start = START.lock();
         if let Some(vm) = JavaLibrary::find_running_vm() {
             return Ok(Self { vm });
         }
@@ -90,9 +94,6 @@ impl JavaHost {
         for _ in 0..Self::WAIT_ATTEMPTS {
             if let Some(vm) = JavaLibrary::find_running_vm() {
                 return Ok(vm);
-            }
-            if JavaStart::is_refused() {
-                break;
             }
             thread::sleep(Self::WAIT_PAUSE);
         }
