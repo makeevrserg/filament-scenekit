@@ -5,14 +5,14 @@ use crate::memory::PreviewChannels;
 use crate::model::FilamentStartError;
 use crate::object::FilamentPreview;
 use crate::usecase::PrepareSceneUseCase;
-use crate::util::resolve_cache_root;
 use crate::worker::{PrepareWorker, RenderWorker};
 use godot::classes::{Engine, Node3D, Os, ProjectSettings};
 use godot::obj::{Gd, Singleton};
 use sk_core::process::system::SystemToolRunner;
 use sk_godot_export::scope::TaskScope;
 use sk_godot_export::usecase::ResolveExportToolUseCase;
-use sk_godot_renderer::system::SystemRendererLoader;
+use sk_godot_renderer::system::{ProcessLocale, SystemRendererLoader};
+use sk_godot_renderer::util::resolve_cache_root;
 use std::sync::Arc;
 
 pub struct FilamentModule {
@@ -28,11 +28,13 @@ impl FilamentModule {
         };
         let resolve_tool =
             ResolveExportToolUseCase::new(ProjectSettings::singleton(), Os::singleton());
+        let cache_root = resolve_cache_root();
         let prepare_scene = PrepareSceneUseCase::new(
-            Arc::new(SystemRendererLoader),
-            Arc::new(FileSceneStore::new(resolve_cache_root())),
+            Arc::new(SystemRendererLoader::new(cache_root.clone())),
+            Arc::new(FileSceneStore::new(cache_root)),
             Arc::new(SystemToolRunner),
         );
+        ProcessLocale::keep_on_thread();
         let channels = PreviewChannels::new();
         let prepare_worker = PrepareWorker::new(
             prepare_scene,

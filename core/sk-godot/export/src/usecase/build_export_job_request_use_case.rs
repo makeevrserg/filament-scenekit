@@ -3,7 +3,7 @@ use crate::util::read_current_bindings;
 use godot::builtin::{GString, VarDictionary};
 use godot::classes::ProjectSettings;
 use godot::obj::{Gd, Singleton};
-use sk_godot_renderer::util::resolve_renderer_library;
+use sk_godot_renderer::util::{resolve_cache_root, resolve_renderer_library};
 use std::path::PathBuf;
 
 pub(crate) struct BuildExportJobRequestUseCase {
@@ -41,6 +41,7 @@ impl BuildExportJobRequestUseCase {
             matc,
             basisu,
             renderer_library: resolve_renderer_library(),
+            cache_root: resolve_cache_root(),
             bindings: read_current_bindings(binding_values),
         }
     }

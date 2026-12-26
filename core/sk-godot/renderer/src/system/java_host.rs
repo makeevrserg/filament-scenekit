@@ -1,8 +1,8 @@
 use crate::model::RendererError;
-use crate::system::JavaLibrary;
-use jni::errors::{Error, JniError, StartJvmError};
-use jni::{Env, InitArgsBuilder, JNIVersion, JavaVM};
-use std::fmt::Display;
+use crate::system::{JavaLibrary, JavaStart, ProcessLocale};
+use jni::errors::Error;
+use jni::{Env, InitArgsBuilder, JavaVM, JvmError};
+use std::ffi::CString;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -15,22 +15,24 @@ pub(crate) struct JavaHost {
 }
 
 impl JavaHost {
-    pub(crate) fn start(renderer: &Path, library: &JavaLibrary) -> Result<Self, RendererError> {
+    pub(crate) fn start(
+        renderer: &Path,
+        library: &JavaLibrary,
+        cache: &Path,
+    ) -> Result<Self, RendererError> {
         if let Some(vm) = JavaLibrary::find_running_vm() {
             return Ok(Self { vm });
         }
-        library.load()?;
-        let options = Self::build_options(renderer)
-            .map_err(|error| Self::build_rejection(library, &error))?;
-        let vm = Self::create_vm(library, options)?;
-        Ok(Self { vm })
-    }
-
-    fn build_rejection(library: &JavaLibrary, error: &dyn Display) -> RendererError {
-        RendererError::LibraryRejected {
-            path: library.path.clone(),
-            message: error.to_string(),
+        if JavaStart::is_refused() {
+            return Err(library.build_rejection(&JavaStart::REFUSAL));
         }
+        let options = Self::build_options(renderer, cache)
+            .map_err(|error| library.build_rejection(&error))?;
+        let options = Self::encode_options(renderer, library, options)?;
+        let started = JavaStart::start_vm(library.load()?, options)
+            .map_err(|message| library.build_rejection(&message))?;
+        let vm = started.map_or_else(|| Self::wait_for_vm(library), Ok)?;
+        Ok(Self { vm })
     }
 
     fn build_class_path(folder: &Path) -> io::Result<String> {
@@ -45,13 +47,14 @@ impl JavaHost {
             .map_err(|_| io::Error::other("the path of the addon is not Unicode"))
     }
 
-    fn build_options(renderer: &Path) -> io::Result<Vec<String>> {
+    fn build_options(renderer: &Path, cache: &Path) -> io::Result<Vec<String>> {
         let class_path = Self::build_class_path(&renderer.join("jars"))?;
         let natives = renderer.join("natives");
         let natives = natives.display();
         let mut options = vec![
             format!("-Djava.class.path={class_path}"),
             format!("-Dscenekit.filament.library.path={natives}"),
+            format!("-Dscenekit.filament.data.path={}", cache.display()),
             format!("-Djna.library.path={natives}"),
             format!("-Djna.boot.library.path={natives}"),
         ];
@@ -59,47 +62,41 @@ impl JavaHost {
         Ok(options)
     }
 
+    fn encode_options(
+        renderer: &Path,
+        library: &JavaLibrary,
+        options: Vec<String>,
+    ) -> Result<Vec<CString>, RendererError> {
+        let build_unreadable = || RendererError::PathUnreadable {
+            path: renderer.to_path_buf(),
+        };
+        if !ProcessLocale::is_path_readable(renderer) {
+            return Err(build_unreadable());
+        }
+        let builder = options
+            .into_iter()
+            .fold(InitArgsBuilder::new(), InitArgsBuilder::option);
+        match builder.options() {
+            Ok(options) => Ok(options
+                .iter()
+                .map(|option| option.clone().into_owned())
+                .collect()),
+            Err(JvmError::OptStringNotRepresentable { .. }) => Err(build_unreadable()),
+            Err(error) => Err(library.build_rejection(error)),
+        }
+    }
+
     fn wait_for_vm(library: &JavaLibrary) -> Result<JavaVM, RendererError> {
         for _ in 0..Self::WAIT_ATTEMPTS {
             if let Some(vm) = JavaLibrary::find_running_vm() {
                 return Ok(vm);
             }
+            if JavaStart::is_refused() {
+                break;
+            }
             thread::sleep(Self::WAIT_PAUSE);
         }
-        Err(Self::build_rejection(
-            library,
-            &"the Java runtime does not start",
-        ))
-    }
-
-    fn create_vm(library: &JavaLibrary, options: Vec<String>) -> Result<JavaVM, RendererError> {
-        let start_vm = || {
-            let args = options
-                .into_iter()
-                .fold(InitArgsBuilder::new(), InitArgsBuilder::option)
-                .version(JNIVersion::V10)
-                .build()
-                .map_err(|error| error.to_string())?;
-            match JavaVM::with_libjvm(args, || Ok(&library.path)) {
-                Ok(vm) => Ok(Some(vm)),
-                Err(StartJvmError::Create(Error::JniCall(JniError::AlreadyCreated))) => Ok(None),
-                Err(error) => Err(error.to_string()),
-            }
-        };
-        let builder = thread::Builder::new()
-            .name("scenekit-java".to_owned())
-            .stack_size(Self::STACK_SIZE);
-        let started = thread::scope(|scope| {
-            builder
-                .spawn_scoped(scope, start_vm)
-                .map_err(|error| error.to_string())?
-                .join()
-                .unwrap_or_else(|_| Err("the start of the Java runtime panicked".to_owned()))
-        });
-        match started.map_err(|message| Self::build_rejection(library, &message))? {
-            Some(vm) => Ok(vm),
-            None => Self::wait_for_vm(library),
-        }
+        Err(library.build_rejection(&JavaStart::REFUSAL))
     }
 
     fn format_failure(error: Error) -> String {
@@ -123,19 +120,22 @@ impl JavaHost {
             })
     }
 
-    const FIXED_OPTIONS: [&str; 9] = [
+    const FIXED_OPTIONS: [&str; 13] = [
         "-Djna.nounpack=true",
         "-Djava.awt.headless=true",
         "--enable-native-access=ALL-UNNAMED",
         "-Xrs",
         "-Xmx1g",
+        "-XX:-UseG1GC",
+        "-XX:-UseParallelGC",
+        "-XX:-UseShenandoahGC",
+        "-XX:-UseZGC",
         "-XX:+UseSerialGC",
         "-XX:-UsePerfData",
         "-XX:+ErrorFileToStderr",
         "-XX:-CreateCoredumpOnCrash",
     ];
     const NO_MESSAGE: &str = "<NULL>";
-    const STACK_SIZE: usize = 8 * 1024 * 1024;
     const WAIT_ATTEMPTS: u32 = 1000;
     const WAIT_PAUSE: Duration = Duration::from_millis(10);
 }

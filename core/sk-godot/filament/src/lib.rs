@@ -86,12 +86,10 @@ pub mod di {
 }
 
 pub mod util {
-    pub(crate) use cache_root_resolve::resolve_cache_root;
     pub(crate) use command_append::append_command;
     pub use renderer_status_format::format_renderer_status;
     pub(crate) use scene_source_read::read_scene_source;
     pub(crate) use surface_view_build::build_surface_view;
-    mod cache_root_resolve;
     mod command_append;
     mod render_output_ext;
     mod render_request_ext;
