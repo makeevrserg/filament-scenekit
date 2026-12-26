@@ -18,11 +18,19 @@ public class SteppedScene internal constructor(
     private val frameReader: SceneFrameReader,
 ) {
     private var loadFailure: SceneLoadError? = null
-    private var isClosed = false
+
+    @Volatile
+    internal var isClosed: Boolean = false
+        private set
+
+    private fun checkOpen() {
+        if (isClosed) throw SceneRenderError("the scene is closed", null)
+    }
 
     private suspend fun runOnLane(block: () -> Unit) {
+        checkOpen()
         withContext(lane.dispatcher) {
-            if (isClosed) throw SceneRenderError("the scene is closed", null)
+            checkOpen()
             block.invoke()
         }
     }
@@ -67,14 +75,19 @@ public class SteppedScene internal constructor(
         }
     }
 
+    internal fun closeOnLane() {
+        if (isClosed) return
+        isClosed = true
+        stage.sceneEngine.awaitBackend()
+        if (stage.sceneEngine.isStalled) return
+        renderer.close()
+        frameReader.close()
+        stage.close()
+    }
+
     public suspend fun close() {
-        withContext(NonCancellable + lane.dispatcher) {
-            if (isClosed) return@withContext
-            isClosed = true
-            renderer.close()
-            frameReader.close()
-            stage.close()
-        }
+        if (isClosed) return
+        withContext(NonCancellable + lane.dispatcher) { closeOnLane() }
     }
 
     internal fun interface Factory {
