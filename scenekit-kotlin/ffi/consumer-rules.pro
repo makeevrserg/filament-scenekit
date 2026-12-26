@@ -2,3 +2,4 @@
 -keep class com.sun.jna.** { *; }
 -keepclassmembers class * extends com.sun.jna.** { public *; }
 -keep class uniffi.sk_ffi.** { *; }
+-keep class dev.oxikt.runtime.** extends com.sun.jna.** { *; }
