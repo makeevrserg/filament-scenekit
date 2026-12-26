@@ -386,13 +386,29 @@ internal class SceneRenderer(
         }
     }
 
-    fun restart() {
-        val started = TimeSource.Monotonic.markNow()
-        core.command(buildResetCommand().encode())
+    private fun reapplyReplacedScene() {
         frame = decodeFrame(core.frame())
         generatedMeshes.forEach(GeneratedMesh::invalidate)
         applyFrame()
+    }
+
+    fun restart() {
+        val started = TimeSource.Monotonic.markNow()
+        core.command(buildResetCommand().encode())
+        reapplyReplacedScene()
         bench.recordReset(started.elapsedNow())
+    }
+
+    fun selectSlot(slotId: String): Boolean {
+        if (!core.selectSlot(slotId)) return false
+        reapplyReplacedScene()
+        return true
+    }
+
+    fun dropSlot(slotId: String): Boolean {
+        if (!core.dropSlot(slotId)) return false
+        reapplyReplacedScene()
+        return true
     }
 
     fun step(dtSeconds: Float) {

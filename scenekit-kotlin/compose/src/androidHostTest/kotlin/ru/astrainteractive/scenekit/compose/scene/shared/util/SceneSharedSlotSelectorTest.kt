@@ -26,6 +26,7 @@ class SceneSharedSlotSelectorTest {
             alpha = 1f,
             overlayKey = null,
             allowHandoffRetention = true,
+            transitionGroupKey = null,
             activationSeq = activationSeq,
         )
     }

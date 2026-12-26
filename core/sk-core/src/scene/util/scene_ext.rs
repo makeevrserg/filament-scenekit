@@ -209,6 +209,20 @@ impl Scene {
             })
     }
 
+    pub fn select_all_properties(&self) -> impl Iterator<Item = PropertyUpdate<'_>> {
+        self.prepared
+            .plan
+            .properties
+            .iter()
+            .enumerate()
+            .filter_map(|(index, property)| {
+                Some(PropertyUpdate {
+                    index,
+                    value: self.values[property.channel].as_ref()?,
+                })
+            })
+    }
+
     pub fn collect_properties(&self) -> Vec<PropertyValue> {
         self.select_property_refs()
             .map(|property| PropertyValue {

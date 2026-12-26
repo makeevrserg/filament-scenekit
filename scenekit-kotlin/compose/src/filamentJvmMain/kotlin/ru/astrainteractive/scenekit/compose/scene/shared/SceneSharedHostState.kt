@@ -38,6 +38,9 @@ public class SceneSharedHostState {
     public var activeReadyScene: SceneKitScene? by mutableStateOf(null)
         internal set
 
+    public var activeReadySlotId: Any? by mutableStateOf(null)
+        internal set
+
     private fun refreshBoundsForSlot(
         slotId: Any,
         hostCoords: LayoutCoordinates,
@@ -75,6 +78,7 @@ public class SceneSharedHostState {
         alpha: Float,
         overlayKey: Any?,
         allowHandoffRetention: Boolean,
+        transitionGroupKey: Any? = null,
     ) {
         val previous = slots[slotId]
         val activationSeq = when {
@@ -92,6 +96,7 @@ public class SceneSharedHostState {
             alpha = alpha,
             overlayKey = overlayKey,
             allowHandoffRetention = allowHandoffRetention,
+            transitionGroupKey = transitionGroupKey,
             activationSeq = activationSeq,
         )
         if (previous != next) slots[slotId] = next

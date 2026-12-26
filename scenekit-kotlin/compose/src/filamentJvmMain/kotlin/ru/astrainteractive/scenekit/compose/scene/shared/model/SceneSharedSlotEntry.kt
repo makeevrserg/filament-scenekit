@@ -12,5 +12,6 @@ internal data class SceneSharedSlotEntry(
     val alpha: Float,
     val overlayKey: Any?,
     val allowHandoffRetention: Boolean,
+    val transitionGroupKey: Any?,
     val activationSeq: Long,
 )

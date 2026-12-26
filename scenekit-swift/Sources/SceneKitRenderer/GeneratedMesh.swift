@@ -13,7 +13,7 @@ internal final class GeneratedMesh {
     internal let id: String
     internal let node: Int
     internal let slot: Int
-    internal private(set) var epoch: UInt64 = 0
+    internal private(set) var epoch: UInt64?
 
     internal let engine: OpaquePointer
     private let stage: OpaquePointer
@@ -104,8 +104,17 @@ internal final class GeneratedMesh {
     }
 
     internal func invalidate() {
-        epoch = 0
+        epoch = nil
         appliedPulses = nil
+        generation &+= 1
+    }
+
+    internal func clear(epoch newEpoch: UInt64) {
+        epoch = newEpoch
+        isEmpty = true
+        hasContent = false
+        generation &+= 1
+        hide()
     }
 
     internal func pulses(_ table: Sceneapi_V1_Pulses?, revision: UInt64, data: UnsafeRawBufferPointer) {

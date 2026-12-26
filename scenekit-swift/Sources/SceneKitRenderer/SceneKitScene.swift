@@ -9,6 +9,8 @@ public final class SceneKitScene {
     public let bindings: [BindingSpec]
     /// Whether the scene advances with the display clock.
     public private(set) var isPlaying: Bool = false
+    /// The identifier of the active simulation slot.
+    public private(set) var activeSlotId: String = ""
     /// The frame rate to render at, or `nil` for the display rate.
     public var targetFps: Int? {
         didSet {
@@ -40,6 +42,20 @@ public final class SceneKitScene {
     /// Restarts the scene from its first frame.
     public func reset() {
         post { $0.reset() }
+    }
+
+    /// Switches the active simulation slot to `slotId`, preserving the previous slot's state.
+    public func selectSlot(_ slotId: String) {
+        guard activeSlotId != slotId else {
+            return
+        }
+        activeSlotId = slotId
+        post { $0.selectSlot(slotId) }
+    }
+
+    /// Drops the simulation slot `slotId`, resetting it if it is currently active.
+    public func dropSlot(_ slotId: String) {
+        post { $0.dropSlot(slotId) }
     }
 
     /// Sets the binding `name` to `value`.

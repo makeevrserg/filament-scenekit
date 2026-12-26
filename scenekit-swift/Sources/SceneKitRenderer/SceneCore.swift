@@ -14,7 +14,7 @@ internal final class SceneCore {
     internal var isPlaying: Bool = false {
         didSet { isDirty = true }
     }
-    internal var isDirty: Bool = true {
+    internal var isDirty: Bool = false {
         didSet {
             if isDirty { onWake?() }
         }
@@ -41,9 +41,26 @@ internal final class SceneCore {
         isDirty = true
     }
 
+    internal func selectSlot(_ slotId: String) {
+        guard renderer.selectSlot(slotId) else {
+            return
+        }
+        lastStepTime = 0
+        stage.isStale = true
+        onWake?()
+    }
+
+    internal func dropSlot(_ slotId: String) {
+        guard renderer.dropSlot(slotId) else {
+            return
+        }
+        lastStepTime = 0
+        stage.isStale = true
+        onWake?()
+    }
+
     internal func resumeDisplay() {
         lastStepTime = 0
-        isDirty = true
         stage.isStale = true
     }
 

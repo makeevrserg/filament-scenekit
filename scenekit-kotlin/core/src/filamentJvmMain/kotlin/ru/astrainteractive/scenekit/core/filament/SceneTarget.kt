@@ -20,6 +20,7 @@ internal expect class SceneTarget(
     val renderer: SceneRenderer?
     val stage: SceneStage
     val isFrameShown: StateFlow<Boolean>
+    val hasPendingContentChange: Boolean
     val timing: LoadTiming
 
     suspend fun load(
@@ -27,6 +28,10 @@ internal expect class SceneTarget(
         loadJob: Job,
         preloadedCore: PreloadedCoreHandle,
     ): SceneRenderer
+
+    fun beginContentChange(): Long
+
+    fun onContentApplied(generation: Long)
 
     fun draw(frameTime: Duration): Boolean
 

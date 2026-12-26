@@ -1,6 +1,6 @@
 use crate::frame::model::{DeformerTrack, FrameLookup};
 use crate::v1::{DeformerState, Property, Vector, property};
-use sk_core::scene::model::Scene;
+use sk_core::scene::model::{PropertyUpdate, Scene};
 use sk_core::value::model::Value;
 
 fn build_empty_deformer_track() -> DeformerTrack {
@@ -80,13 +80,26 @@ pub(crate) fn update_deformers(
     changed
 }
 
-pub(crate) fn update_properties(properties: &mut Vec<Property>, scene: &Scene) -> bool {
+pub(crate) fn update_properties(
+    properties: &mut Vec<Property>,
+    scene: &Scene,
+    force_all: bool,
+) -> bool {
     let mut count = 0;
-    for update in scene.select_changed_properties() {
+    let mut write_update = |update: PropertyUpdate<'_>| {
         let property = resolve_default_slot(properties, count);
         property.index = update.index as u32;
         assign_property_value(&mut property.value, update.value);
         count += 1;
+    };
+    if force_all {
+        for update in scene.select_all_properties() {
+            write_update(update);
+        }
+    } else {
+        for update in scene.select_changed_properties() {
+            write_update(update);
+        }
     }
     properties.truncate(count);
     count > 0

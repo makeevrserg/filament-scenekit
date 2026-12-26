@@ -101,8 +101,15 @@ extension SceneRenderer {
 
     internal func applyGeneratedMesh(_ mesh: GeneratedMesh, _ isVisibilityPass: Bool) {
         let state: Sceneapi_V1_LSystemFrame? = frame.lsystems[safe: mesh.slot]
-        let isReshaped: Bool = (state?.epoch ?? 0) != mesh.epoch
-        if isReshaped, let view = core.lsystemGeometry(id: mesh.id) { mesh.update(view) }
+        let targetEpoch: UInt64 = state?.epoch ?? 0
+        let isReshaped: Bool = targetEpoch != mesh.epoch
+        if isReshaped {
+            if let view = core.lsystemGeometry(id: mesh.id) {
+                mesh.update(view)
+            } else {
+                mesh.clear(epoch: targetEpoch)
+            }
+        }
         mesh.pulses(state?.hasPulses == true ? state?.pulses : nil, revision: state?.pulsesRevision ?? 0, data: data)
         let isPlaced: Bool =
             isReshaped || isVisibilityPass || (mesh.node < nodeChanged.count && nodeChanged[mesh.node])

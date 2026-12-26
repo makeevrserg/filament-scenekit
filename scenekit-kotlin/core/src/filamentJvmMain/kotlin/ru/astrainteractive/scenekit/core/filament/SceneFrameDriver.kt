@@ -127,6 +127,15 @@ internal class SceneFrameDriver(
         val renderer = target.renderer ?: return
         val current = settings.value
         val stage = target.stage
+        if (target.hasPendingContentChange) {
+            lastStepFrameTime = null
+            if (frameTime != null) {
+                stage.frameStats.recordUnchanged(frameTime, stage)
+            } else {
+                stage.frameStats.resetLastDrawn()
+            }
+            return
+        }
         if (current.renderOnlyVisible && !visibility.value) {
             lastStepFrameTime = null
             if (frameTime != null) {
@@ -183,11 +192,15 @@ internal class SceneFrameDriver(
         }
     }
 
-    fun markDirty() {
-        isDirty.set(true)
+    fun scheduleRender() {
         if (!playing.value && loaded.value && pendingFrameNanos.compareAndSet(NO_FRAME, SYNTHETIC_FRAME)) {
             lane.post(drawTask)
         }
+    }
+
+    fun markDirty() {
+        isDirty.set(true)
+        scheduleRender()
     }
 
     fun updateSettings(renderSettings: RenderSettings) {

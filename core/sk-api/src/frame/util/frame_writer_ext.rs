@@ -36,6 +36,7 @@ fn build_empty_module_track() -> ModuleTrack {
         table: 0..0,
         uniforms: 0..0,
         table_revision: 0,
+        published_table_revision: 0,
         basis: Vec::new(),
         positions_only: false,
     }
@@ -52,23 +53,22 @@ fn build_empty_lsystem_track() -> LSystemTrack {
 
 fn fill_module_frame(
     module_frame: &mut ModuleFrame,
-    regions: &ModuleRegions,
+    track: &ModuleTrack,
     count: usize,
-    datablock: Option<u32>,
-    revision: u64,
     module_colors: bool,
-    motion: Option<&ModuleMotion>,
+    motion_width: Option<u32>,
 ) {
     module_frame.count = count as u32;
-    module_frame.transforms = Some(build_span(regions.transforms.clone()));
-    module_frame.colors = module_colors.then(|| build_span(regions.colors.clone()));
-    module_frame.datablock = datablock;
-    module_frame.revision = revision;
-    module_frame.motion = motion.map(|motion| MotionFrame {
-        table: Some(build_span(regions.table.clone())),
-        width: motion.width,
-        table_revision: motion.table_revision,
-        uniforms: Some(build_span(regions.uniforms.clone())),
+    module_frame.transforms = Some(build_span(track.transforms.clone()));
+    module_frame.colors = module_colors.then(|| build_span(track.colors.clone()));
+    module_frame.datablock = track.datablock;
+    module_frame.revision = track.revision;
+    module_frame.positions_only = track.positions_only;
+    module_frame.motion = motion_width.map(|width| MotionFrame {
+        table: Some(build_span(track.table.clone())),
+        width,
+        table_revision: track.published_table_revision,
+        uniforms: Some(build_span(track.uniforms.clone())),
     });
 }
 
@@ -165,7 +165,7 @@ impl FrameWriter<'_> {
     fn write_module_motion(
         &mut self,
         motion: &ModuleMotion,
-        track: &ModuleTrack,
+        track: &mut ModuleTrack,
         scale: Option<[f32; 3]>,
         regions: &ModuleRegions,
         skips_unevaluated: bool,
@@ -176,6 +176,9 @@ impl FrameWriter<'_> {
         } else {
             self.write_floats(&regions.table, &track.table, &motion.table)
         };
+        if table_changed || track.published_table_revision == 0 {
+            track.published_table_revision = self.revision;
+        }
         let uniforms_changed = self.write_rows(
             &regions.uniforms,
             &track.uniforms,
@@ -247,16 +250,6 @@ impl FrameWriter<'_> {
             datablock_changed,
             changed,
         );
-        fill_module_frame(
-            module_frame,
-            &regions,
-            count,
-            datablock,
-            track.revision,
-            context.module_colors,
-            motion,
-        );
-        module_frame.positions_only = positions_only;
         track.transforms = regions.transforms;
         track.colors = regions.colors;
         track.datablock = datablock;
@@ -264,8 +257,20 @@ impl FrameWriter<'_> {
         track.scale = scale;
         track.table = regions.table;
         track.uniforms = regions.uniforms;
-        track.table_revision = motion.map_or(0, |motion| motion.table_revision);
+        if let Some(motion) = motion {
+            track.table_revision = motion.table_revision;
+        } else {
+            track.table_revision = 0;
+            track.published_table_revision = 0;
+        }
         track.positions_only = positions_only;
+        fill_module_frame(
+            module_frame,
+            track,
+            count,
+            context.module_colors,
+            motion.map(|motion| motion.width),
+        );
         changed
     }
 

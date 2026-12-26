@@ -32,6 +32,8 @@ internal actual class SceneTarget actual constructor(
         get() = loadedRenderer
     actual val isFrameShown: StateFlow<Boolean>
         get() = offscreen.isFrameShown
+    actual val hasPendingContentChange: Boolean
+        get() = offscreen.hasPendingContentChange
 
     actual suspend fun load(
         folder: SceneFolder,
@@ -54,6 +56,12 @@ internal actual class SceneTarget actual constructor(
             folder.releaseCache()
             throw t
         }
+    }
+
+    actual fun beginContentChange(): Long = offscreen.beginContentChange()
+
+    actual fun onContentApplied(generation: Long) {
+        offscreen.onContentApplied(generation)
     }
 
     actual fun draw(frameTime: Duration): Boolean {

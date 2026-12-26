@@ -4,6 +4,7 @@ use crate::session::model::{PreparedSession, Session, SessionError};
 use crate::v1::SceneDescription;
 use sk_core::noise::perlin::Perlin;
 use sk_core::scene::model::{Prepared, Scene};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 impl PreparedSession {
@@ -53,6 +54,8 @@ impl PreparedSession {
             prepared,
             publisher,
             is_pristine: true,
+            active_slot: String::new(),
+            slots: HashMap::new(),
         }
     }
 }

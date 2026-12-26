@@ -136,6 +136,14 @@ impl SkCore {
         self.exchange.lock().publish(self.module_colors)
     }
 
+    pub fn select_slot(&self, slot_id: String) -> bool {
+        self.exchange.lock().ensure_running().select_slot(&slot_id)
+    }
+
+    pub fn drop_slot(&self, slot_id: String) -> bool {
+        self.exchange.lock().ensure_running().drop_slot(&slot_id)
+    }
+
     pub fn register_deform_part(
         &self,
         node_uid: String,
