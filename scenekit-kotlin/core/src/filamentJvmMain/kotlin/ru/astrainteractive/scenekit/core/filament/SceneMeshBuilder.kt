@@ -108,16 +108,13 @@ internal class SceneMeshBuilder(
         transforms.create(entity)
         val hasAdditive = drawables.any { item -> materials.catalog.resolveBlending(item.materialId) == "add" }
         val shadows = castsShadows && !hasAdditive
-        val unionBox = if (enableCulling && instanceCount == null) {
-            computeUnionBoundingBox(drawables.map { drawable -> drawable.part.box })
-        } else {
-            null
-        }
+        val unionBox = computeUnionBoundingBox(drawables.map { drawable -> drawable.part.box })
+        val isCulled = enableCulling && instanceCount == null && unionBox != null
         val builder = RenderableManager.Builder(drawables.size)
-            .culling(unionBox != null)
+            .boundingBox(unionBox ?: drawables.first().part.box)
+            .culling(isCulled)
             .castShadows(shadows)
             .receiveShadows(shadows)
-        unionBox?.let(builder::boundingBox)
         drawables.forEachIndexed { index, drawable ->
             builder.geometry(
                 index,
