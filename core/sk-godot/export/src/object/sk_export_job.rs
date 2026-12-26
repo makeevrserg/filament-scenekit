@@ -20,7 +20,7 @@ use godot::obj::{Gd, Singleton};
 use godot::register::{GodotClass, godot_api};
 use parking_lot::Mutex;
 use sk_core::process::system::SystemToolRunner;
-use sk_godot_renderer::system::SystemRendererLoader;
+use sk_godot_renderer::system::{ProcessLocale, SystemRendererLoader};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -48,7 +48,7 @@ impl SkExportJob {
         progress: &Mutex<ExportProgress>,
     ) {
         let runner = SystemToolRunner;
-        let loader = SystemRendererLoader;
+        let loader = SystemRendererLoader::new(request.cache_root.clone());
         let run_tool_step = RunToolStepUseCase::new(&runner);
         let render_first_frame = RenderFirstFrameUseCase::new(&loader);
         for (index, step) in Self::EXPORT_STEPS.iter().enumerate() {
@@ -87,6 +87,7 @@ impl SkExportJob {
             resolve_tool.invoke("basisu"),
             binding_values,
         );
+        ProcessLocale::keep_on_thread();
         let cancel_flag = Arc::new(AtomicBool::new(false));
         let progress = Arc::new(Mutex::new(ExportProgress::new()));
         let worker_cancel = Arc::clone(&cancel_flag);

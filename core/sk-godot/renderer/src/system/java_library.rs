@@ -1,4 +1,5 @@
 use crate::model::RendererError;
+use crate::system::CreateJavaVm;
 use jni::JavaVM;
 use jni::sys;
 #[cfg(unix)]
@@ -8,6 +9,7 @@ use libloading::os::windows::{
     LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, Library,
 };
 use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
+use std::fmt::Display;
 use std::mem;
 use std::path::{Path, PathBuf};
 use std::ptr;
@@ -63,7 +65,7 @@ impl JavaLibrary {
         Some(unsafe { JavaVM::from_raw(vm) })
     }
 
-    fn build_rejection(&self, error: &libloading::Error) -> RendererError {
+    pub(crate) fn build_rejection(&self, error: &dyn Display) -> RendererError {
         RendererError::LibraryRejected {
             path: self.path.clone(),
             message: error.to_string(),
@@ -72,32 +74,42 @@ impl JavaLibrary {
 
     #[cfg(unix)]
     #[expect(unsafe_code, reason = "dlopen is a C call")]
-    pub(crate) fn load(&self) -> Result<(), RendererError> {
+    fn load_image(path: &Path) -> Result<Library, libloading::Error> {
         // SAFETY: the image is the Java runtime of the addon. RTLD_GLOBAL lets a reloaded extension
         // find the machine that already runs in the process.
-        let image = unsafe { Library::open(Some(&self.path), RTLD_NOW | RTLD_GLOBAL) }
-            .map_err(|error| self.build_rejection(&error))?;
-        mem::forget(image);
-        Ok(())
+        unsafe { Library::open(Some(path), RTLD_NOW | RTLD_GLOBAL) }
     }
 
     #[cfg(windows)]
     #[expect(unsafe_code, reason = "LoadLibraryExW is a C call")]
-    pub(crate) fn load(&self) -> Result<(), RendererError> {
-        let folder = self.path.ancestors().nth(2).unwrap_or(&self.path);
-        let c_runtimes = Self::C_RUNTIMES.map(|name| folder.join(name));
-        let images = c_runtimes.iter().filter(|path| path.is_file());
-        for path in images.chain([&self.path]) {
+    fn load_image(path: &Path) -> Result<Library, libloading::Error> {
+        let load = |path: &Path| {
             let flags = LOAD_LIBRARY_SEARCH_DEFAULT_DIRS | LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR;
             // SAFETY: the images are the Java runtime of the addon and the C runtime it ships.
-            let image = unsafe { Library::load_with_flags(path, flags) }
-                .map_err(|error| self.build_rejection(&error))?;
-            mem::forget(image);
+            unsafe { Library::load_with_flags(path, flags) }
+        };
+        let folder = path.ancestors().nth(2).unwrap_or(path);
+        let c_runtimes = Self::C_RUNTIMES.map(|name| folder.join(name));
+        for path in c_runtimes.iter().filter(|path| path.is_file()) {
+            mem::forget(load(path)?);
         }
-        Ok(())
+        load(path)
+    }
+
+    #[expect(unsafe_code, reason = "a symbol of a C library is looked up")]
+    pub(crate) fn load(&self) -> Result<CreateJavaVm, RendererError> {
+        let image = Self::load_image(&self.path).map_err(|error| self.build_rejection(&error))?;
+        // SAFETY: the symbol is the invocation function of the JNI specification, which has this
+        // signature in every Java runtime.
+        let create_vm = unsafe { image.get::<CreateJavaVm>(Self::CREATE) }
+            .map(|symbol| *symbol)
+            .map_err(|error| self.build_rejection(&error))?;
+        mem::forget(image);
+        Ok(create_vm)
     }
 
     const QUERY: &[u8] = b"JNI_GetCreatedJavaVMs\0";
+    const CREATE: &[u8] = b"JNI_CreateJavaVM\0";
     #[cfg(windows)]
     const C_RUNTIMES: [&str; 3] = ["vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll"];
 }

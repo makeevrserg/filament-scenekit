@@ -9,6 +9,13 @@ pub enum RendererError {
     UnsupportedSystem,
     #[error("the Filament renderer is not installed: {} is missing", path.display())]
     LibraryMissing { path: PathBuf },
+    #[error(
+        "the Filament renderer cannot read its own path {} in the character set of this system: \
+         move the project to a folder with an English name, or set the system language to UTF-8 \
+         and restart the editor",
+        path.display()
+    )]
+    PathUnreadable { path: PathBuf },
     #[error("cannot load the Filament renderer {}: {message}", path.display())]
     LibraryRejected { path: PathBuf, message: String },
     #[error(

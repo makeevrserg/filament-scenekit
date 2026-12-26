@@ -23,17 +23,23 @@ pub mod model {
 pub mod system {
     pub(crate) use java_host::JavaHost;
     pub(crate) use java_library::JavaLibrary;
+    pub(crate) use java_start::{CreateJavaVm, JavaStart};
+    pub use process_locale::ProcessLocale;
     pub(crate) use system_loaded_scene::SystemLoadedScene;
     pub use system_renderer_loader::SystemRendererLoader;
     pub(crate) use system_scene_renderer::SystemSceneRenderer;
     mod java_host;
     mod java_library;
+    mod java_start;
+    mod process_locale;
     mod system_loaded_scene;
     mod system_renderer_loader;
     mod system_scene_renderer;
 }
 
 pub mod util {
+    pub use cache_root_resolve::resolve_cache_root;
     pub use renderer_library_path::resolve_renderer_library;
+    mod cache_root_resolve;
     mod renderer_library_path;
 }

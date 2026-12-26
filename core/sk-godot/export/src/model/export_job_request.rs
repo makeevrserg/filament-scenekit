@@ -8,5 +8,6 @@ pub(crate) struct ExportJobRequest {
     pub(crate) matc: ToolResolution,
     pub(crate) basisu: ToolResolution,
     pub(crate) renderer_library: PathBuf,
+    pub(crate) cache_root: PathBuf,
     pub(crate) bindings: Vec<CurrentBinding>,
 }

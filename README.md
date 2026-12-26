@@ -247,7 +247,7 @@ Bindings, triggers, Play, speed, restart and the animation mode work the same wi
 
 - **Delay after an edit.** Filament needs the exported form of the scene, so every edit is prepared in the background. The panel says so, and until the new version is ready the viewport shows the previous one, or the Godot preview when there is none yet. Only materials whose shader changed are compiled again. The first preparation of a scene compiles all of them and takes seconds.
 - **Cache.** The compiled materials and the converted images are in `.godot/scenekit/filament` of the project, up to 256 MB each; the oldest files go first. The folder can be deleted at any time.
-- **Requirements.** A system the renderer runs on, and `renderer/` and `matc` in the addon (Addon binary layout). When something is missing or Filament fails, the Godot preview stays and the panel shows the reason. The saved choice does not change. A headless Godot never starts Filament.
+- **Requirements.** A system the renderer runs on, and `renderer/` and `matc` in the addon (Addon binary layout). The path of the project must consist of characters that the Java runtime can read: on Windows those of the system's code page, unless Windows is set to UTF-8, and on Linux any when Godot runs in a UTF-8 locale, otherwise only ASCII. `JAVA_TOOL_OPTIONS` and `_JAVA_OPTIONS` apply to this Java runtime too: options it refuses keep the renderer off until Godot starts without them. When something is missing or Filament fails, the Godot preview stays and the panel shows the reason. The saved choice does not change. A headless Godot never starts Filament.
 - **Camera.** The editor's own "Preview" checkbox of a camera does not move the Filament picture. To look through the scene's camera, use Align Camera in the panel.
 - **Background.** Filament shows the background of the scene, black when it has none, and not the preview sky of the editor.
 - **Split viewports.** With several 3D viewports open, only the first one shows Filament.
@@ -390,7 +390,7 @@ implementation("com.flipperdevices.scenekit:scenekit-compose:0.1.0")
 ```
 
 - `scenekit-core` exposes coroutines and okio as `api`; on Android also `okio-assetfilesystem`.
-- Desktop needs the Filament natives at runtime: `scenekit-jvm-native-runtime-<target>` of the same version. The natives of TrideKit 0.23.0 are Filament 1.81 and do not fit. Only macOS on Apple silicon is exercised: the desktop backend is always Metal (`selectPlatformBackend`), the exporter compiles Metal materials only, and the desktop jar carries only the build host's `libsk_ffi`.
+- Desktop needs the Filament natives at runtime: `scenekit-jvm-native-runtime-<target>` of the same version. The natives of TrideKit 0.23.0 are Filament 1.81 and do not fit. The desktop backend is Metal on macOS and Vulkan on Linux and Windows (`selectPlatformBackend`), and the desktop jar carries only the build host's `libsk_ffi`.
 - The ffi unit publishes consumer R8 rules (`scenekit-kotlin/ffi/consumer-rules.pro`): keep JNA and `uniffi.sk_ffi.**`. The OxiKT runtime (`dev.oxikt:runtime`) ships its own JNA rules as well.
 
 ### Minimal Compose example
@@ -420,7 +420,7 @@ On desktop use `SceneFolder(FileSystem.RESOURCES, "scenekit".toPath() / name)` o
 ### Public API (scenekit-core)
 
 - `SceneKitRuntime(config)`: `openScene(folder)` returns a `SceneKitScene` before it is loaded; `loadScene(folder)` waits for the load and throws on failure; `close()`. `SceneRuntimeConfig(concurrentLoads, filamentWorkerThreads, backend)`; `DEFAULT` = 1 load at a time, Filament's default worker count, platform backend.
-- `SceneBackend`: `OpenGl` (Android default), `Metal` (desktop default; the only desktop backend that is exercised), `Vulkan(pipelineCacheFile: okio.Path)` (Android only; desktop throws). Vulkan is opt-in: pass it in the config. The example consumer chooses Vulkan only when the device reports Vulkan 1.1 and a user setting allows it, with the cache at `cacheDir/scenekit/vk-pipeline-cache.bin`.
+- `SceneBackend`: `OpenGl` (Android default), `Metal` (default on macOS), `Vulkan(pipelineCacheFile: okio.Path)` (default on Linux and Windows, with the cache at `pipeline-cache.bin` in the folder of the system property `scenekit.filament.data.path`, or in `~/.scenekit-filament` without it). On Android Vulkan is opt-in: pass it in the config. The example consumer chooses Vulkan only when the device reports Vulkan 1.1 and a user setting allows it, with the cache at `cacheDir/scenekit/vk-pipeline-cache.bin`.
 - `SceneKitScene`:
   - state: `isLoaded`, `isPlaying`, `isClosed`, `failure`, `isFrameShown`, `areProgramsCompiled`, `isVisible`, `renderSettings`, `frameStats`, `frameTotals` (all `StateFlow`), `bindings: List<BindingSpec>`.
   - control: `play()`, `pause()`, `reset()`, `setBinding(name, BindingValue)`, `fire(name)`, `setRenderSettings(settings)`, `setVisible(isVisible)`, `close()`.
