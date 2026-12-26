@@ -34,3 +34,11 @@ jobs:
         run: chmod +x gradlew
       - name: "Run assemble"
         run: ./gradlew assemble --stacktrace
+      # R8 also succeeds when it renames the JNA structures, and the minified app then fails at runtime
+      - name: "Check JNA Structures After R8"
+        run: >-
+          awk '/^dev\.oxikt\.runtime\.[^ ]*Struct[^ ]* -> / {
+          found = 1;
+          if ($3 != $1 ":") { print "::error::R8 renamed " $1; failed = 1 } }
+          END { if (!found) print "::error::No JNA structures in mapping.txt"; exit (failed || !found) }'
+          ../sample/compose/android/build/outputs/mapping/release/mapping.txt
