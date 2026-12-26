@@ -1,0 +1,234 @@
+name: "TEMPORARY Kotlin Renderer"
+on:
+  push:
+    branches:
+      - 'feat/kotlin-renderer'
+
+# Temporary: proves the Kotlin renderer inside Godot on the three systems. Delete it before the merge.
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref_name }}
+  cancel-in-progress: true
+
+env:
+  FILAMENT_VERSION: 1.83.0-fork2.3
+  GODOT_VERSION: 4.7.2-stable
+  MESA_VERSION: 26.3.3
+  MESA_SHA256: 13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c
+  VULKAN_VERSION: 1.4.370.0
+  VULKAN_SHA256: c6da9e9a9cd77302e93fa4d1c5e1bbe7587abad80108d5dbebebe0d9ee9dd82f
+
+jobs:
+  export_first_frame:
+    name: "Export First Frame (${{ matrix.os }})"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: linux
+            runner: ubuntu-24.04
+            exe: ""
+            filament: linux
+            filament_sha256: 197105791cbfee5f30f38b96415db3f310189b6571cb63cdf61100e0624f152e
+            filament_root: filament/
+            godot: linux.x86_64
+            godot_sha256: cadd3204e728a35d3f13adb7fd0d7902636b79f6b95c40c265eb73b6c35329e4
+            godot_binary: Godot_v4.7.2-stable_linux.x86_64
+          - os: windows
+            runner: windows-2025
+            exe: ".exe"
+            filament: windows
+            filament_sha256: a56d743b91470a25eb3f43c733bc1a1c1adca54ed2389c57148e23ac28f1f5ca
+            filament_root: ""
+            godot: win64.exe
+            godot_sha256: 731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953
+            godot_binary: Godot_v4.7.2-stable_win64_console.exe
+          - os: macos
+            runner: macos-15
+            exe: ""
+            filament: mac
+            filament_sha256: d6af96e67b8d6d900c797d78353a529a6db3bcca74effaad16b2d9841d177363
+            filament_root: filament/
+            godot: macos.universal
+            godot_sha256: c58a24e31d720be9d62f60cb5627c4e695fb72f21b0cfe1bc9ccaa9a3b3ba63e
+            godot_binary: Godot.app/Contents/MacOS/Godot
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: "Checkout Repository"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: "Set Up JDK"
+        uses: ./.github/actions/setup-jdk
+        with:
+          java-version: "25"
+      - name: "Set Up Gradle"
+        uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
+      - name: "Set Up Linux Native Libraries"
+        if: matrix.os == 'linux'
+        uses: ./.github/actions/setup-linux-native
+      - name: "Set Up Rust"
+        uses: ./.github/actions/setup-rust
+      - name: "Make gradlew Executable"
+        run: chmod +x scenekit-kotlin/gradlew
+      - name: "Prepare Folders"
+        run: |
+          set -euo pipefail
+          work="${RUNNER_TEMP//\\//}/first-frame"
+          mkdir -p "$work/download" "$work/output" "$work/logs"
+          echo "WORK=$work" >> "$GITHUB_ENV"
+          cat > "$work/fetch.sh" <<'FETCH'
+          #!/bin/bash
+          set -euo pipefail
+          url=$1 sha=$2 archive=$3
+          curl --fail --silent --show-error --location --retry 3 "$url" --output "$archive"
+          if command -v sha256sum > /dev/null; then
+            actual="$(sha256sum < "$archive" | cut -d ' ' -f 1)"
+          else
+            actual="$(shasum -a 256 < "$archive" | cut -d ' ' -f 1)"
+          fi
+          if [ "$actual" != "$sha" ]; then
+            echo "::error::$url has the checksum $actual, expected $sha"
+            exit 1
+          fi
+          FETCH
+      - name: "Fetch Filament Tools"
+        run: |
+          set -euo pipefail
+          bash "$WORK/fetch.sh" \
+            "https://github.com/busy-app/filament/releases/download/v$FILAMENT_VERSION/filament-v$FILAMENT_VERSION-${{ matrix.filament }}.tgz" \
+            "${{ matrix.filament_sha256 }}" "$WORK/download/filament.tgz"
+          mkdir "$WORK/filament"
+          root="${{ matrix.filament_root }}bin"
+          (cd "$WORK/filament" && tar xzf ../download/filament.tgz "$root/matc${{ matrix.exe }}" "$root/basisu${{ matrix.exe }}")
+          echo "FILAMENT_BIN=$WORK/filament/$root" >> "$GITHUB_ENV"
+      - name: "Build Addon"
+        run: sh tools/build_godot_extension.sh --locked --with-tools --with-renderer
+      - name: "Report Sizes"
+        run: |
+          set -euo pipefail
+          cd "scenekit-godot/addons/scenekit/bin/${{ matrix.os }}"
+          du -sk . tools renderer renderer/* | tee "$WORK/logs/sizes-kb.txt"
+          find renderer/jars renderer/natives renderer/licenses -type f | sort | tee "$WORK/logs/files.txt"
+      - name: "Install Godot"
+        run: |
+          set -euo pipefail
+          bash "$WORK/fetch.sh" \
+            "https://github.com/godotengine/godot/releases/download/$GODOT_VERSION/Godot_v${GODOT_VERSION}_${{ matrix.godot }}.zip" \
+            "${{ matrix.godot_sha256 }}" "$WORK/download/godot.zip"
+          mkdir "$WORK/godot"
+          unzip -q "$WORK/download/godot.zip" -d "$WORK/godot"
+          chmod +x "$WORK/godot/${{ matrix.godot_binary }}"
+          echo "GODOT=$WORK/godot/${{ matrix.godot_binary }}" >> "$GITHUB_ENV"
+      # Runners have no GPU. The software drivers stay on the runner and never go into the addon.
+      - name: "Install Software Vulkan (Linux)"
+        if: matrix.os == 'linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y libvulkan1 mesa-vulkan-drivers
+          dpkg-query --show libvulkan1 mesa-vulkan-drivers | tee "$WORK/logs/vulkan.txt"
+          find /usr/share/vulkan/icd.d -name '*.json' | tee -a "$WORK/logs/vulkan.txt"
+          driver="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' | head -n 1)"
+          test -n "$driver"
+          echo "VK_DRIVER_FILES=$driver" >> "$GITHUB_ENV"
+      - name: "Install Software Vulkan (Windows)"
+        if: matrix.os == 'windows'
+        run: |
+          set -euo pipefail
+          bash "$WORK/fetch.sh" \
+            "https://github.com/pal1000/mesa-dist-win/releases/download/$MESA_VERSION/mesa3d-$MESA_VERSION-release-msvc.7z" \
+            "$MESA_SHA256" "$WORK/download/mesa.7z"
+          bash "$WORK/fetch.sh" \
+            "https://sdk.lunarg.com/sdk/download/$VULKAN_VERSION/windows/VulkanRT-X64-$VULKAN_VERSION-Components.zip" \
+            "$VULKAN_SHA256" "$WORK/download/vulkan.zip"
+          mkdir "$WORK/mesa" "$WORK/vulkan"
+          7z x -y -o"$WORK/mesa" "$WORK/download/mesa.7z" > /dev/null
+          unzip -q "$WORK/download/vulkan.zip" -d "$WORK/vulkan"
+          driver="$(find "$WORK/mesa" -path '*x64*' -name 'lvp_icd*.json' | head -n 1)"
+          loader="$(find "$WORK/vulkan" -path '*x64*' -name 'vulkan-1.dll' | head -n 1)"
+          test -n "$driver"
+          test -n "$loader"
+          printf '%s\n' "$driver" "$loader" | tee "$WORK/logs/vulkan.txt"
+          cygpath -w "$(dirname "$loader")" >> "$GITHUB_PATH"
+          # The loader ignores VK_DRIVER_FILES in an elevated process, and the runner is one
+          MSYS2_ARG_CONV_EXCL='*' reg add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' \
+            /v "$(cygpath -w "$driver")" /t REG_DWORD /d 0 /f
+      - name: "Export Scene"
+        run: |
+          set -euo pipefail
+          project="$WORK/project"
+          cp -R sample/godot "$project"
+          rm -rf "$project/addons/scenekit"
+          cp -R scenekit-godot/addons/scenekit "$project/addons/scenekit"
+          # The first import of a project may crash at shutdown (README, Pitfalls), the second one has to pass
+          "$GODOT" --headless --import --path "$project" > "$WORK/logs/import-1.log" 2>&1 || true
+          "$GODOT" --headless --import --path "$project" > "$WORK/logs/import-2.log" 2>&1
+          scene=res://scenes/woolgathering_1_0.tscn
+          for run in 1 2; do
+            mkdir -p "$WORK/output/$run"
+            started=$SECONDS
+            code=0
+            "$GODOT" --headless --path "$project" --main-loop SKExportCli "$scene" -- \
+              "$scene" "$WORK/output/$run/woolgathering_1_0.sks" > "$WORK/logs/export-$run.log" 2>&1 || code=$?
+            cat "$WORK/logs/export-$run.log"
+            echo "run $run: exit code $code, $((SECONDS - started)) s" | tee -a "$WORK/logs/runs.txt"
+            test "$code" -eq 0
+          done
+      - name: "Check Pictures"
+        run: |
+          set -euo pipefail
+          mkdir "$WORK/check"
+          cat > "$WORK/check/CheckPicture.java" <<'JAVA'
+          import java.io.File;
+          import java.util.HashSet;
+          import javax.imageio.ImageIO;
+
+          public class CheckPicture {
+              public static void main(String[] args) throws Exception {
+                  for (String path : args) {
+                      var file = new File(path);
+                      var picture = file.isFile() ? ImageIO.read(file) : null;
+                      if (picture == null) {
+                          System.err.println("::error::no picture " + path);
+                          System.exit(1);
+                      }
+                      int darkest = 255 * 3;
+                      int brightest = 0;
+                      var colours = new HashSet<Integer>();
+                      for (int y = 0; y < picture.getHeight(); y++) {
+                          for (int x = 0; x < picture.getWidth(); x++) {
+                              int colour = picture.getRGB(x, y);
+                              int light = (colour >> 16 & 255) + (colour >> 8 & 255) + (colour & 255);
+                              darkest = Math.min(darkest, light);
+                              brightest = Math.max(brightest, light);
+                              colours.add(colour);
+                          }
+                      }
+                      System.out.printf("%s: %dx%d, %d colours, light %d to %d%n", path,
+                              picture.getWidth(), picture.getHeight(), colours.size(), darkest, brightest);
+                      if (colours.size() < 100 || brightest - darkest < 60) {
+                          System.err.println("::error::" + path + " is a single colour");
+                          System.exit(1);
+                      }
+                  }
+              }
+          }
+          JAVA
+          java "$WORK/check/CheckPicture.java" \
+            "$WORK/output/1/woolgathering_1_0.jpg" "$WORK/output/2/woolgathering_1_0.jpg" | tee "$WORK/logs/pictures.txt"
+      - name: "Upload Pictures and Logs"
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: first-frame-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/first-frame/output/*/*.jpg
+            ${{ runner.temp }}/first-frame/logs
+          if-no-files-found: warn
+          retention-days: 7
