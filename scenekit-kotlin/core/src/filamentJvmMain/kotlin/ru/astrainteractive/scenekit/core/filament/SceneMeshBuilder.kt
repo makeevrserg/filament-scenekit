@@ -107,6 +107,7 @@ internal class SceneMeshBuilder(
         val hasAdditive = drawables.any { item -> materials.catalog.resolveBlending(item.materialId) == "add" }
         val shadows = castsShadows && !hasAdditive
         val builder = RenderableManager.Builder(drawables.size)
+            .boundingBox(drawables.first().part.box)
             .culling(false)
             .castShadows(shadows)
             .receiveShadows(shadows)

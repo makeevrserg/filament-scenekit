@@ -11,6 +11,7 @@ import okio.Path
 import okio.Path.Companion.toPath
 import ru.astrainteractive.scenekit.core.log.api.SceneLogger
 import java.nio.ByteBuffer
+import java.util.UUID
 
 internal class PipelineCacheFile(
     private val fileSystem: FileSystem,
@@ -55,14 +56,18 @@ internal class PipelineCacheFile(
             .write(blob.key)
             .write(blob.value)
             .readByteString()
-        val temporary = "$path.tmp".toPath()
+        val temporary = "$path.${UUID.randomUUID()}.tmp".toPath()
         path.parent?.let(fileSystem::createDirectories)
-        fileSystem.write(temporary) {
-            write(MAGIC)
-            write(body.sha256())
-            write(body)
+        try {
+            fileSystem.write(temporary) {
+                write(MAGIC)
+                write(body.sha256())
+                write(body)
+            }
+            fileSystem.atomicMove(temporary, path)
+        } finally {
+            fileSystem.delete(temporary)
         }
-        fileSystem.atomicMove(temporary, path)
     }
 
     @Synchronized

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["sk-core", "sk-api", "sk-godot", "sk-ffi", "sk-matgen", "sk-pack", "sk-godot/scriptvalue", "sk-godot/manifest", "sk-godot/schema", "sk-godot/material", "sk-godot/graph", "sk-godot/statemachine", "sk-godot/datablock", "sk-godot/environment", "sk-godot/binding", "sk-godot/shader", "sk-godot/simulation", "sk-godot/block", "sk-godot/preview", "sk-godot/audit", "sk-godot/hud", "sk-godot/export", "sk-godot/scene", "sk-godot/editor", "sk-godot/cli"]
+members = ["sk-core", "sk-api", "sk-godot", "sk-ffi", "sk-matgen", "sk-pack", "sk-godot/scriptvalue", "sk-godot/manifest", "sk-godot/schema", "sk-godot/material", "sk-godot/graph", "sk-godot/statemachine", "sk-godot/datablock", "sk-godot/environment", "sk-godot/binding", "sk-godot/shader", "sk-godot/simulation", "sk-godot/block", "sk-godot/preview", "sk-godot/audit", "sk-godot/hud", "sk-godot/export", "sk-godot/scene", "sk-godot/editor", "sk-godot/cli", "sk-godot/renderer", "sk-godot/filament"]
 
 [workspace.package]
 version = "0.2.0"
@@ -62,6 +62,8 @@ sk-pack = { path = "sk-pack" }
 sk-godot-cli = { path = "sk-godot/cli" }
 sk-godot-editor = { path = "sk-godot/editor" }
 sk-godot-scene = { path = "sk-godot/scene" }
+sk-godot-filament = { path = "sk-godot/filament" }
+sk-godot-renderer = { path = "sk-godot/renderer" }
 sk-godot-export = { path = "sk-godot/export" }
 sk-godot-hud = { path = "sk-godot/hud" }
 sk-godot-audit = { path = "sk-godot/audit" }
@@ -90,5 +92,10 @@ prost-build = "0.14"
 protox = "0.9"
 png = "0.18"
 jpeg-decoder = { version = "0.3", default-features = false }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+tempfile = "3"
+jni = { version = "0.22.5", features = ["invocation"] }
+libc = "0.2.191"
+libloading = "0.8.9"
 ruzstd = { version = "0.8", default-features = false, features = ["std"] }
 zstd = "0.13"

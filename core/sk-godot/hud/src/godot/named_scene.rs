@@ -1,13 +1,27 @@
 use crate::api::HudScene;
 use crate::model::BindingInfo;
 use crate::util::{collect_bindings, read_preview_value};
-use godot::builtin::Variant;
+use godot::builtin::{GString, Variant};
 use godot::classes::Node3D;
 use godot::obj::Gd;
 use sk_godot_preview::object::SkPreview;
 
 pub(crate) struct NamedScene {
     pub(crate) node: Gd<Node3D>,
+}
+
+impl NamedScene {
+    fn read_text(&self, property: &str) -> String {
+        let text = self.node.get(property).try_to_relaxed::<GString>();
+        text.unwrap_or_default().to_string()
+    }
+
+    fn read_renderer_text(&self, property: &str) -> String {
+        if !self.node.has_signal("renderer_status_changed") {
+            return String::new();
+        }
+        self.read_text(property)
+    }
 }
 
 impl HudScene for NamedScene {
@@ -25,6 +39,14 @@ impl HudScene for NamedScene {
             .get("preview_speed")
             .try_to_relaxed::<f64>()
             .unwrap_or(1.0)
+    }
+
+    fn renderer(&self) -> String {
+        self.read_renderer_text("preview_renderer")
+    }
+
+    fn renderer_status(&self) -> String {
+        self.read_renderer_text("renderer_status")
     }
 
     fn bindings(&self) -> Vec<BindingInfo> {

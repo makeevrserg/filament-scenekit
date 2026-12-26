@@ -41,6 +41,9 @@ project(":scenekit-core").projectDir = file("core")
 include(":scenekit-compose")
 project(":scenekit-compose").projectDir = file("compose")
 
+include(":scenekit-godot")
+project(":scenekit-godot").projectDir = file("godot")
+
 include(":sample")
 project(":sample").projectDir = file("../sample")
 

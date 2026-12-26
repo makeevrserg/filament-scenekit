@@ -13,6 +13,8 @@ import ru.astrainteractive.scenekit.core.log.api.SceneLogger
 import ru.astrainteractive.scenekit.core.material.model.MaterialParams
 import ru.astrainteractive.scenekit.core.material.model.MeshKind
 import ru.astrainteractive.scenekit.core.material.model.SamplerSpec
+import ru.astrainteractive.scenekit.core.model.SceneLoadError
+import ru.astrainteractive.scenekit.core.util.findMaterialFault
 import ru.astrainteractive.scenekit.core.util.parseMaterialParams
 import java.nio.ByteBuffer
 
@@ -55,6 +57,12 @@ internal class MaterialCatalog(
         }
     }
 
+    private fun readPackage(path: String): ByteBuffer? {
+        val payload = folder.readDirectOrNull(path) ?: return null
+        val fault = payload.findMaterialFault(sceneEngine.backend) ?: return payload
+        throw SceneLoadError("material $path ${fault.reason}", null)
+    }
+
     fun resolveState(id: String): MaterialState? {
         return states.getOrPut(id) {
             val path = "$paramsRoot/$id.params.json"
@@ -83,7 +91,7 @@ internal class MaterialCatalog(
             val material = materials.getOrPut(file) {
                 val path = "materials/$file.filamat"
                 val key = params.shaderKeys[file] ?: "${folder.name}/$file"
-                val created = sceneEngine.resolveMaterial(key) { folder.readDirectOrNull(path) }
+                val created = sceneEngine.resolveMaterial(key) { readPackage(path) }
                 if (created == null) logger.warn(LOG_TAG, "material file missing: $path")
                 if (created != null) {
                     compileTracker.compileMaterial(
@@ -139,7 +147,7 @@ internal class MaterialCatalog(
             toRead.values
                 .map { entry ->
                     async(dispatcher) {
-                        val payload = folder.readDirectOrNull("materials/${entry.file}.filamat")
+                        val payload = readPackage("materials/${entry.file}.filamat")
                         PendingShaderLoad(
                             file = entry.file,
                             key = entry.key,

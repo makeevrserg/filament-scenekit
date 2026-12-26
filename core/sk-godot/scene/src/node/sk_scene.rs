@@ -2,7 +2,7 @@ use crate::godot::{HudSceneView, SceneBlockWarnings};
 use crate::util::build_hidden_material_property;
 use godot::builtin::{
     AnyArray, Array, GString, NodePath, PackedStringArray, StringName, VarDictionary, Variant,
-    VariantType,
+    VariantType, vdict,
 };
 use godot::classes::node::InternalMode;
 use godot::classes::{
@@ -17,11 +17,16 @@ use godot::signal::ConnectHandle;
 use sk_godot_audit::model::AuditedScene;
 use sk_godot_audit::object::SkPerfAudit;
 use sk_godot_binding::resource::{SkBinding, SkEvent};
+use sk_godot_binding::util::seed_binding_values;
 use sk_godot_block::model::BlockNode;
 use sk_godot_block::util::{BlockClassExt, classify_block_node};
 use sk_godot_environment::resource::{SkEnvironment, SkRenderSettings};
 use sk_godot_export::model::SceneContent;
-use sk_godot_export::object::SkExporter;
+use sk_godot_export::object::{SkExportJob, SkExporter};
+use sk_godot_filament::di::FilamentModule;
+use sk_godot_filament::model::{FilamentStartError, RendererStatus};
+use sk_godot_filament::object::FilamentPreview;
+use sk_godot_filament::util::format_renderer_status;
 use sk_godot_graph::resource::SkGraph;
 use sk_godot_hud::node::SkPreviewHud;
 use sk_godot_manifest::object::SkManifestBuilder;
@@ -36,6 +41,8 @@ use std::time::Duration;
 const DEBOUNCE_LIMIT: Duration = Duration::from_millis(250);
 const MATERIAL_PREFIX: &str = "material_";
 const MATERIAL_NAME_PREFIX: &str = "material/";
+const GODOT_RENDERER: &str = "godot";
+const FILAMENT_RENDERER: &str = "filament";
 
 #[derive(GodotClass)]
 #[class(tool, init, base = Node3D, rename = SKScene)]
@@ -79,6 +86,10 @@ pub struct SkScene {
     #[init(val = GString::from("state_machine"))]
     preview_mode: GString,
     #[export]
+    #[var(hint = ENUM, hint_string = "godot,filament", set = set_preview_renderer)]
+    #[init(val = GString::from(GODOT_RENDERER))]
+    pub(crate) preview_renderer: GString,
+    #[export]
     pub(crate) playing: bool,
     #[export]
     preview_clip: GString,
@@ -95,6 +106,12 @@ pub struct SkScene {
     pub(crate) preview_values: VarDictionary,
     #[var]
     force_preview: bool,
+    #[var(no_set)]
+    pub(crate) renderer_status: GString,
+    filament: Option<FilamentPreview>,
+    is_renderer_changed: bool,
+    is_viewport_taken: bool,
+    built: VarDictionary,
     pub(crate) preview: Option<Gd<RefCounted>>,
     runtime_hud: Option<Gd<Node>>,
     #[init(val = true)]
@@ -218,10 +235,13 @@ impl SkScene {
     }
 
     fn scene_content(&self) -> SceneContent {
+        let mut binding_values = self.preview_values.duplicate_shallow();
+        seed_binding_values(&self.bindings, &mut binding_values);
         SceneContent {
             animation_player: self.animation_player.clone(),
             active_camera: self.active_camera.clone(),
             bindings: self.bindings.clone(),
+            binding_values,
             events: self.events.clone(),
             layers: self.state_machine.clone(),
             graph: self.bindings_graph.clone(),
@@ -337,32 +357,6 @@ impl SkScene {
         out
     }
 
-    fn collect_known_bindings(&mut self) -> HashSet<String> {
-        let mut known = HashSet::new();
-        for binding in self.bindings.iter_shared().flatten() {
-            let bound = binding.bind();
-            let id = bound.read_id().to_string();
-            if id.is_empty() || bound.read_kind().to_string() == "trigger" {
-                continue;
-            }
-            let key = GString::from(&id).to_variant();
-            if !self.preview_values.contains_key(&key) {
-                self.preview_values.set(&key, &bound.build_initial_value());
-            }
-            known.insert(id);
-        }
-        known
-    }
-
-    fn seed_values(&mut self) {
-        let known = self.collect_known_bindings();
-        for key in self.preview_values.keys_array().iter_shared() {
-            if !known.contains(&key.stringify().to_string()) {
-                self.preview_values.remove(&key);
-            }
-        }
-    }
-
     fn collect_nodes(this: &Gd<Self>) -> Vec<Gd<Node>> {
         let mut stack: Vec<Gd<Node>> = vec![this.clone().upcast::<Node>()];
         let mut visited = Vec::new();
@@ -406,6 +400,88 @@ impl SkScene {
         instance.try_to::<Gd<RefCounted>>().ok()
     }
 
+    fn update_renderer_status(this: &mut Gd<Self>, status: String) {
+        let status = GString::from(&status);
+        if this.bind().renderer_status == status {
+            return;
+        }
+        this.bind_mut().renderer_status = status.clone();
+        this.signals().renderer_status_changed().emit(&status);
+    }
+
+    fn rebuild_filament(this: &mut Gd<Self>, built: &VarDictionary, values: &VarDictionary) {
+        let is_headless = DisplayServer::singleton().get_name() == "headless";
+        if is_headless || this.bind().preview_renderer != FILAMENT_RENDERER {
+            return;
+        }
+        let is_active = this.bind().is_active();
+        this.bind_mut().is_renderer_changed = !is_active;
+        if !is_active {
+            return;
+        }
+        let running = this.bind_mut().filament.take();
+        let node = this.clone().upcast::<Node3D>();
+        let started = match running {
+            Some(filament) => Ok(filament),
+            None => FilamentModule::new(&node, SkExportJob::job_scope())
+                .map(|module| module.preview),
+        };
+        let is_viewport_taken = matches!(started, Err(FilamentStartError::ViewportTaken { .. }));
+        this.bind_mut().is_viewport_taken = is_viewport_taken;
+        match started {
+            Ok(mut filament) => {
+                filament.rebuild(built, values);
+                this.bind_mut().filament = Some(filament);
+            }
+            Err(error) => {
+                let failed = RendererStatus::Failed {
+                    reason: error.to_string(),
+                };
+                Self::update_renderer_status(this, format_renderer_status(&failed));
+            }
+        }
+    }
+
+    fn update_filament(this: &mut Gd<Self>) {
+        let Some(mut filament) = this.bind_mut().filament.take() else {
+            return;
+        };
+        filament.update();
+        let is_drawing = filament.is_drawing();
+        let is_failed = matches!(filament.read_status(), RendererStatus::Failed { .. });
+        let status = format_renderer_status(filament.read_status());
+        this.bind_mut().filament = (!is_failed).then_some(filament);
+        let preview = this.bind().preview.clone();
+        if let Some(mut preview) = preview {
+            preview.call("set_drawn", &[(!is_drawing).to_variant()]);
+        }
+        Self::update_renderer_status(this, status);
+    }
+
+    fn stop_filament(this: &mut Gd<Self>) {
+        let preview = {
+            let mut scene = this.bind_mut();
+            scene.filament = None;
+            scene.preview.clone()
+        };
+        if let Some(mut preview) = preview {
+            preview.call("set_drawn", &[true.to_variant()]);
+        }
+    }
+
+    fn start_filament(this: &mut Gd<Self>) {
+        let (built, values, preview) = {
+            let mut scene = this.bind_mut();
+            scene.is_renderer_changed = false;
+            scene.scrub_at = -1.0;
+            (scene.built.clone(), scene.preview_values.clone(), scene.preview.clone())
+        };
+        Self::rebuild_filament(this, &built, &values);
+        if let Some(mut preview) = preview {
+            preview.call("restart", &[values.to_variant()]);
+        }
+    }
+
     fn rebuild(this: &mut Gd<Self>) -> bool {
         this.bind_mut().dirty = false;
         Self::fix_uids(this);
@@ -443,10 +519,14 @@ impl SkScene {
         {
             let mut scene = this.bind_mut();
             scene.preview = Some(preview.clone());
-            scene.seed_values();
+            let scene = &mut *scene;
+            seed_binding_values(&scene.bindings, &mut scene.preview_values);
             scene.scrub_at = -1.0;
+            scene.built = built.clone();
+            scene.is_renderer_changed = false;
         }
         let values = this.bind().preview_values.clone();
+        Self::rebuild_filament(this, &built, &values);
         let arguments = [
             this.to_variant(),
             built.to_variant(),
@@ -474,7 +554,11 @@ impl SkScene {
         };
         if !is_animation {
             if is_playing {
-                preview.call("step", &[delta.mul(speed).to_variant()]);
+                let step = delta.mul(speed).max(0.0);
+                preview.call("step", &[step.to_variant()]);
+                if let Some(filament) = &mut this.bind_mut().filament {
+                    filament.advance(Duration::try_from_secs_f64(step).unwrap_or_default());
+                }
             }
             return;
         }
@@ -492,6 +576,12 @@ impl SkScene {
         } else if !is_equal_approx(seconds, last) {
             this.bind_mut().scrub_at = seconds;
             preview.call("scrub", &[seconds.to_variant()]);
+            let bindings = preview.call("resolve_scrub_bindings", &[seconds.to_variant()]);
+            let bindings = bindings.try_to::<VarDictionary>().unwrap_or_default();
+            if let Some(filament) = &mut this.bind_mut().filament {
+                filament.set_bindings(&bindings);
+                filament.advance(Duration::ZERO);
+            }
         }
     }
 
@@ -512,6 +602,12 @@ impl SkScene {
         hud.signals()
             .speed_changed()
             .connect_other(this, |scene: &mut Self, speed: f64| scene.preview_speed = speed);
+        hud.signals()
+            .renderer_changed()
+            .connect_other(this, Self::set_preview_renderer);
+        this.signals()
+            .renderer_status_changed()
+            .connect_other(hud, SkPreviewHud::on_renderer_status_changed);
     }
 
     fn attach_runtime_hud(this: &mut Gd<Self>) {
@@ -577,6 +673,10 @@ impl SkScene {
     #[func]
     fn set_preview_value(&mut self, id: GString, value: Variant) {
         self.preview_values.set(&id.to_variant(), &value);
+        if let Some(filament) = &mut self.filament {
+            filament.set_bindings(&vdict! { &id => &value });
+            filament.advance(Duration::ZERO);
+        }
         let Some(mut preview) = self.preview.clone() else {
             return;
         };
@@ -588,6 +688,10 @@ impl SkScene {
 
     #[func]
     fn fire_trigger(&mut self, id: GString) {
+        if let Some(filament) = &mut self.filament {
+            filament.fire_trigger(id.to_string());
+            filament.advance(Duration::ZERO);
+        }
         let Some(mut preview) = self.preview.clone() else {
             return;
         };
@@ -663,8 +767,12 @@ impl SkScene {
     #[func]
     fn set_preview_enabled(&mut self, value: bool) {
         self.preview_enabled = value;
+        if !value {
+            self.filament = None;
+        }
         if !value && let Some(mut preview) = self.preview.clone() {
             preview.call("clear", &[]);
+            preview.call("set_drawn", &[true.to_variant()]);
         }
         self.announce_dirty();
     }
@@ -674,6 +782,15 @@ impl SkScene {
         self.preview_mode = value;
         self.announce_dirty();
     }
+
+    #[func]
+    fn set_preview_renderer(&mut self, value: GString) {
+        self.is_renderer_changed |= self.preview_renderer != value;
+        self.preview_renderer = value;
+    }
+
+    #[signal]
+    fn renderer_status_changed(status: GString);
 
     #[constant]
     const DEBOUNCE_MS: i64 = 250;
@@ -710,6 +827,7 @@ impl INode3D for SkScene {
         Self::unlink_tree(&mut this);
         let (hud, preview) = {
             let mut scene = this.bind_mut();
+            scene.filament = None;
             (scene.runtime_hud.take(), scene.preview.take())
         };
         if let Some(mut hud) = hud.filter(Gd::is_instance_valid) {
@@ -728,13 +846,31 @@ impl INode3D for SkScene {
             let elapsed = now.saturating_sub(scene.dirty_at);
             (scene.is_active(), scene.dirty && elapsed >= DEBOUNCE_LIMIT)
         };
+        let is_filament_wanted = this.bind().preview_renderer == FILAMENT_RENDERER;
+        if !is_active || !is_filament_wanted {
+            Self::update_renderer_status(&mut this, String::new());
+        }
         if !is_active {
             return;
         }
         if is_stale {
             Self::rebuild(&mut this);
         }
+        if !is_filament_wanted && this.bind().filament.is_some() {
+            Self::stop_filament(&mut this);
+        }
+        let is_switching = {
+            let scene = this.bind();
+            let is_ready = !scene.dirty && scene.preview.is_some();
+            let node = this.clone().upcast::<Node3D>();
+            let is_freed = scene.is_viewport_taken && FilamentPreview::is_viewport_free(&node);
+            is_filament_wanted && is_ready && (scene.is_renderer_changed || is_freed)
+        };
+        if is_switching {
+            Self::start_filament(&mut this);
+        }
         Self::step_preview(&mut this, delta);
+        Self::update_filament(&mut this);
     }
 
     #[func(gd_self)]

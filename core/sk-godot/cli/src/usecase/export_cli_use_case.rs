@@ -56,6 +56,10 @@ impl ExportCliUseCase {
             &read_report_section(report, "matgen_mobile"),
         );
         Self::print_tool_exit("pack", &read_report_section(report, "pack"));
+        Self::print_tool_exit(
+            "first frame",
+            &read_report_section(report, "first_frame"),
+        );
     }
 
     fn load_scene_node(scene_path: &str) -> Option<Gd<Node>> {

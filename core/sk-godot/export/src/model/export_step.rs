@@ -7,6 +7,12 @@ pub(crate) struct ExportStep {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum ExportStepKind {
+    Tool(ToolStep),
+    FirstFrame,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum ToolStep {
     DesktopShaders,
     MobileShaders,
     Pack,

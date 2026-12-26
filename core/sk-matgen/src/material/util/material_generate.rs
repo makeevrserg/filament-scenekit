@@ -17,7 +17,7 @@ use std::collections::HashMap;
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 
-fn build_shader_key(source: &str) -> String {
+pub(crate) fn build_shader_key(source: &str) -> String {
     let hash = source.bytes().fold(FNV_OFFSET, |acc, byte| {
         let mixed = acc ^ u64::from(byte);
         mixed.wrapping_mul(FNV_PRIME)

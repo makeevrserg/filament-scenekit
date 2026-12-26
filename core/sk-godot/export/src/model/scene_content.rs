@@ -1,4 +1,4 @@
-use godot::builtin::{Array, NodePath};
+use godot::builtin::{Array, NodePath, VarDictionary};
 use godot::obj::Gd;
 use sk_godot_binding::resource::{SkBinding, SkEvent};
 use sk_godot_environment::resource::{SkEnvironment, SkRenderSettings};
@@ -11,6 +11,7 @@ pub struct SceneContent {
     pub animation_player: NodePath,
     pub active_camera: NodePath,
     pub bindings: Array<Option<Gd<SkBinding>>>,
+    pub binding_values: VarDictionary,
     pub events: Array<Option<Gd<SkEvent>>>,
     pub layers: Array<Option<Gd<SkLayer>>>,
     pub graph: Option<Gd<SkGraph>>,

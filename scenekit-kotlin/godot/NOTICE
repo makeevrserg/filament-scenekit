@@ -1,0 +1,26 @@
+Third-Party Notices for the renderer of the Godot plugin
+========================================================
+
+1. Java runtime (https://openjdk.org), linked with jlink from the JDK that built this package
+   Licensed under the GNU General Public License, version 2, with the Classpath Exception.
+   The licences and notices of the runtime and its parts are in runtime/legal; runtime/release names the version.
+
+2. Google Filament and Filament KMP
+   Licensed under the Apache License, Version 2.0. See filament/NOTICE and LICENSE-APACHE-2.0.
+
+3. Kotlin standard library, kotlinx.coroutines, kotlinx.serialization, kotlinx.atomicfu and
+   JetBrains annotations (https://github.com/JetBrains, https://github.com/Kotlin)
+   Copyright JetBrains s.r.o. and contributors
+   Licensed under the Apache License, Version 2.0. See LICENSE-APACHE-2.0.
+
+4. Okio and Wire (https://github.com/square/okio, https://github.com/square/wire)
+   Copyright Square, Inc.
+   Licensed under the Apache License, Version 2.0. See LICENSE-APACHE-2.0.
+
+5. Java Native Access (https://github.com/java-native-access/jna)
+   Licensed under the Apache License, Version 2.0, or the GNU Lesser General Public License, version 2.1 or later.
+   See jna. The jar in jars has no native libraries inside; the one for this system is in natives, unchanged.
+
+6. OxiKT runtime (https://oxikt.dev), source code at https://github.com/UbiqueInnovation/oxikt
+   Licensed under the Mozilla Public License, version 2.0. See LICENSE-MPL-2.0.
+   The jar in jars has no native libraries inside; the one for this system is in natives, unchanged.

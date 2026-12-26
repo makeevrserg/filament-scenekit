@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 
-pub(crate) struct TaskScope {
+pub struct TaskScope {
     running: Mutex<Vec<RunningJob>>,
     next_id: AtomicU64,
 }
@@ -20,17 +20,29 @@ impl TaskScope {
     fn join_job(job: RunningJob) {
         job.cancel.store(true, Ordering::Relaxed);
         if job.handle.join().is_err() {
-            godot_error!("SceneKit export job {} panicked", job.id);
+            godot_error!("SceneKit job {} panicked", job.id);
         }
     }
 
-    pub(crate) fn spawn(
+    fn join_finished_jobs(&self) {
+        let finished: Vec<RunningJob> = self
+            .running
+            .lock()
+            .extract_if(.., |job| job.handle.is_finished())
+            .collect();
+        for job in finished {
+            Self::join_job(job);
+        }
+    }
+
+    pub fn spawn(
         &self,
         cancel: Arc<AtomicBool>,
         work: impl FnOnce() + Send + 'static,
     ) -> std::io::Result<u64> {
+        self.join_finished_jobs();
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let builder = std::thread::Builder::new().name(format!("sk-export-{id}"));
+        let builder = std::thread::Builder::new().name(format!("sk-job-{id}"));
         #[expect(
             clippy::disallowed_methods,
             reason = "owner-approved exception: this TaskScope owns the JoinHandle and joins the thread on stop, on drop of its SKExportJob and on extension deinit"

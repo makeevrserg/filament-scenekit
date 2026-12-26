@@ -10,5 +10,6 @@ pub(crate) fn build_failed_plan(target: &GString, warning: &str) -> VarDictionar
         "warnings" => &warnings,
         "matgen" => &VarDictionary::new(),
         "pack" => &VarDictionary::new(),
+        "first_frame" => &VarDictionary::new(),
     }
 }

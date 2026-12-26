@@ -1,17 +1,22 @@
 package ru.astrainteractive.scenekit.core.di
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 import ru.astrainteractive.scenekit.core.filament.LaneThread
 import ru.astrainteractive.scenekit.core.filament.RenderLane
 import ru.astrainteractive.scenekit.core.filament.RenderSettingsApplier
 import ru.astrainteractive.scenekit.core.filament.SceneCapturer
 import ru.astrainteractive.scenekit.core.filament.SceneEngine
 import ru.astrainteractive.scenekit.core.filament.SceneFrameDriver
+import ru.astrainteractive.scenekit.core.filament.SceneFrameReader
 import ru.astrainteractive.scenekit.core.filament.SceneKitRuntime
 import ru.astrainteractive.scenekit.core.filament.SceneKitScene
 import ru.astrainteractive.scenekit.core.filament.SceneLaneExecutor
 import ru.astrainteractive.scenekit.core.filament.SceneRenderer
+import ru.astrainteractive.scenekit.core.filament.SceneStage
 import ru.astrainteractive.scenekit.core.filament.SceneTarget
+import ru.astrainteractive.scenekit.core.filament.SteppedScene
 import ru.astrainteractive.scenekit.core.filament.loadSceneCore
 import ru.astrainteractive.scenekit.core.image.decoder.PlatformImageDecoder
 import ru.astrainteractive.scenekit.core.log.api.SceneLogger
@@ -100,11 +105,45 @@ public class SceneKitModule(
         )
     }
 
+    private val steppedSceneFactory = SteppedScene.Factory { engine, folder ->
+        val timing = LoadTiming(
+            sceneName = folder.name,
+            started = TimeSource.Monotonic.markNow(),
+            logger = resolvedLogger,
+        )
+        val stage = SceneStage(
+            sceneEngine = engine,
+            frameStats = FrameStatsCollector(resolvedLogger),
+            settingsApplierFactory = settingsApplierFactory,
+            scalesInView = false,
+        )
+        try {
+            val renderer = rendererFactory.invoke(
+                stage = stage,
+                folder = folder,
+                loadJob = currentCoroutineContext().job,
+                timing = timing,
+            )
+            renderer.build()
+            SteppedScene(
+                lane = lane,
+                stage = stage,
+                renderer = renderer,
+                frameReader = SceneFrameReader(stage),
+            )
+        } catch (t: Throwable) {
+            folder.releaseCache()
+            stage.close()
+            throw t
+        }
+    }
+
     public val runtime: SceneKitRuntime = SceneKitRuntime(
         config = resolvedConfig,
         lane = lane,
         engineFactory = engineFactory,
         sceneFactory = sceneFactory,
+        steppedSceneFactory = steppedSceneFactory,
         logger = resolvedLogger,
     )
 

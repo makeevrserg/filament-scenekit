@@ -9,6 +9,7 @@ import com.google.android.filament.SwapChain
 import com.google.android.filament.View
 import com.google.android.filament.Viewport
 import ru.astrainteractive.scenekit.core.geometry.model.CameraLens
+import ru.astrainteractive.scenekit.core.geometry.model.ViewCamera
 import ru.astrainteractive.scenekit.core.model.RenderSettings
 import ru.astrainteractive.scenekit.core.pacing.api.GpuFrameMetricsProvider
 import ru.astrainteractive.scenekit.core.pacing.memory.FrameStatsCollector
@@ -29,6 +30,7 @@ internal class SceneStage(
         near = DEFAULT_NEAR,
         far = DEFAULT_FAR,
     )
+    private var viewCamera: ViewCamera? = null
     private var frameHeightPixels = 0
     private val gpuHistory: Array<Renderer.FrameInfo> by lazy {
         val count = minOf(renderer.maxFrameHistorySize, GPU_HISTORY_FRAMES).coerceAtLeast(1)
@@ -61,6 +63,16 @@ internal class SceneStage(
         get() = if (frameHeightPixels > 0) frameHeightPixels else view.viewport.height
 
     private fun updateProjection() {
+        isStale = true
+        val placed = viewCamera
+        if (placed != null) {
+            camera.setCustomProjection(
+                placed.projection,
+                placed.near,
+                placed.far,
+            )
+            return
+        }
         val viewport = view.viewport
         val near = lens.near.toDouble()
         val far = lens.far.toDouble()
@@ -86,7 +98,6 @@ internal class SceneStage(
                 far,
             )
         }
-        isStale = true
     }
 
     override fun readResolutionScale(): Float = view.getLastDynamicResolutionScale(resolutionScale)[0]
@@ -132,6 +143,16 @@ internal class SceneStage(
         )
         if (value == lens) return
         lens = value
+        updateProjection()
+    }
+
+    fun setCameraModel(matrix: FloatArray) {
+        if (viewCamera == null) camera.setModelMatrix(matrix)
+    }
+
+    fun setViewCamera(value: ViewCamera) {
+        viewCamera = value
+        camera.setModelMatrix(value.model)
         updateProjection()
     }
 

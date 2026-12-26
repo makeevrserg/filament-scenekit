@@ -12,7 +12,7 @@ jobs:
   assemble_godot_library:
     name: "Build Godot Library (${{ matrix.os }})"
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -37,12 +37,24 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The addon carries a runtime that jlink cuts out of this JDK
+      - name: "Set Up JDK"
+        uses: ./.github/actions/setup-jdk
+        with:
+          java-version: "25"
+      - name: "Set Up Gradle"
+        uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
+      - name: "Set Up Linux Native Libraries"
+        if: matrix.os == 'linux'
+        uses: ./.github/actions/setup-linux-native
+      - name: "Make gradlew Executable"
+        run: chmod +x scenekit-kotlin/gradlew
       - name: "Set Up Rust"
         uses: ./.github/actions/setup-rust
         with:
           targets: ${{ matrix.targets }}
       - name: "Build sk-godot"
-        run: sh tools/build_godot_extension.sh --locked
+        run: sh tools/build_godot_extension.sh --locked --with-renderer
       - name: "Check Universal Library"
         if: matrix.os == 'macos'
         run: lipo scenekit-godot/addons/scenekit/bin/macos/libsk_godot.dylib -verify_arch arm64 x86_64
@@ -51,6 +63,14 @@ jobs:
         with:
           name: godot-library-${{ matrix.os }}
           path: scenekit-godot/addons/scenekit/bin/${{ matrix.os }}/${{ matrix.library }}
+          if-no-files-found: error
+          retention-days: 7
+      - name: "Upload Filament Renderer"
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: godot-renderer-${{ matrix.os }}
+          path: scenekit-godot/addons/scenekit/bin/${{ matrix.os }}/renderer
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
 
@@ -101,6 +121,11 @@ jobs:
         with:
           pattern: godot-library-*
           path: ${{ runner.temp }}/libraries
+      - name: "Download Filament Renderers"
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: godot-renderer-*
+          path: ${{ runner.temp }}/renderers
       - name: "Assemble Addon"
         run: |
           set -euo pipefail
@@ -113,6 +138,7 @@ jobs:
             mkdir -p "$addon/bin/$os/tools"
             cp "$RUNNER_TEMP/libraries/godot-library-$os/"* "$addon/bin/$os/"
             cp "$RUNNER_TEMP/filament-tools/$os/"* "$addon/bin/$os/tools/"
+            cp -R "$RUNNER_TEMP/renderers/godot-renderer-$os" "$addon/bin/$os/renderer"
           done
           chmod 755 "$addon"/bin/macos/tools/* "$addon"/bin/linux/tools/*
           mkdir -p "$addon/licenses/filament"
