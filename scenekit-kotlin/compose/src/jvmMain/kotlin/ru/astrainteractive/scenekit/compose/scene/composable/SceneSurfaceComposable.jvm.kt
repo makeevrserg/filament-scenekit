@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -87,7 +88,13 @@ internal actual fun SceneSurfaceComposable(
     frameHeightPixels: Int,
     isVisible: Boolean,
     modifier: Modifier,
+    viewportCropWidth: Int,
+    viewportCropHeight: Int,
+    onSceneAttached: ((SceneKitScene?) -> Unit)?,
 ) {
+    SideEffect {
+        onSceneAttached?.invoke(scene)
+    }
     if (scene == null) {
         Spacer(modifier)
     } else {

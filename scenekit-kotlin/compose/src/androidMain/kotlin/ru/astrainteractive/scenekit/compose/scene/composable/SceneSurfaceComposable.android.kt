@@ -20,11 +20,14 @@ private fun updateExistingBinding(
     view: View,
     scene: SceneKitScene?,
     frameHeightPixels: Int,
+    viewportCropWidth: Int,
+    viewportCropHeight: Int,
     isVisible: Boolean,
 ): Boolean {
     val binding = view.tag as? SceneViewBinding
     if (binding?.scene === scene) {
         binding?.updateFrameHeight(frameHeightPixels)
+        binding?.updateViewportCrop(viewportCropWidth, viewportCropHeight)
         binding?.updateVisibility(isVisible)
         return true
     }
@@ -36,48 +39,69 @@ private fun bindTextureViewScene(
     view: TextureView,
     scene: SceneKitScene?,
     frameHeightPixels: Int,
+    viewportCropWidth: Int,
+    viewportCropHeight: Int,
     isVisible: Boolean,
+    onSceneAttached: ((SceneKitScene?) -> Unit)?,
 ) {
     val isReused = updateExistingBinding(
         view = view,
         scene = scene,
         frameHeightPixels = frameHeightPixels,
+        viewportCropWidth = viewportCropWidth,
+        viewportCropHeight = viewportCropHeight,
         isVisible = isVisible,
     )
-    if (isReused) return
-    view.tag = scene?.attach(
-        view = view,
-        frameHeight = frameHeightPixels,
-        isVisible = isVisible,
-    )
+    if (!isReused) {
+        view.tag = scene?.attach(
+            view = view,
+            frameHeight = frameHeightPixels,
+            isVisible = isVisible,
+            viewportCropWidth = viewportCropWidth,
+            viewportCropHeight = viewportCropHeight,
+        )
+    }
+    onSceneAttached?.invoke(scene)
 }
 
 private fun bindSurfaceViewScene(
     view: SurfaceView,
     scene: SceneKitScene?,
     frameHeightPixels: Int,
+    viewportCropWidth: Int,
+    viewportCropHeight: Int,
     isVisible: Boolean,
+    onSceneAttached: ((SceneKitScene?) -> Unit)?,
 ) {
     val isReused = updateExistingBinding(
         view = view,
         scene = scene,
         frameHeightPixels = frameHeightPixels,
+        viewportCropWidth = viewportCropWidth,
+        viewportCropHeight = viewportCropHeight,
         isVisible = isVisible,
     )
-    if (isReused) return
-    view.tag = scene?.attach(
-        view = view,
-        frameHeight = frameHeightPixels,
-        isVisible = isVisible,
-    )
+    if (!isReused) {
+        view.tag = scene?.attach(
+            view = view,
+            frameHeight = frameHeightPixels,
+            isVisible = isVisible,
+            viewportCropWidth = viewportCropWidth,
+            viewportCropHeight = viewportCropHeight,
+        )
+    }
+    onSceneAttached?.invoke(scene)
 }
 
 @Composable
 private fun TextureViewSurfaceComposable(
     scene: SceneKitScene?,
     frameHeightPixels: Int,
+    viewportCropWidth: Int,
+    viewportCropHeight: Int,
     isVisible: Boolean,
     modifier: Modifier,
+    onSceneAttached: ((SceneKitScene?) -> Unit)?,
 ) {
     AndroidView(
         factory = ::TextureView,
@@ -87,7 +111,10 @@ private fun TextureViewSurfaceComposable(
                 view = view,
                 scene = scene,
                 frameHeightPixels = frameHeightPixels,
+                viewportCropWidth = viewportCropWidth,
+                viewportCropHeight = viewportCropHeight,
                 isVisible = isVisible,
+                onSceneAttached = onSceneAttached,
             )
         },
         onReset = { view ->
@@ -95,7 +122,10 @@ private fun TextureViewSurfaceComposable(
                 view = view,
                 scene = null,
                 frameHeightPixels = frameHeightPixels,
+                viewportCropWidth = 0,
+                viewportCropHeight = 0,
                 isVisible = isVisible,
+                onSceneAttached = onSceneAttached,
             )
         },
         onRelease = { view ->
@@ -103,7 +133,10 @@ private fun TextureViewSurfaceComposable(
                 view = view,
                 scene = null,
                 frameHeightPixels = frameHeightPixels,
+                viewportCropWidth = 0,
+                viewportCropHeight = 0,
                 isVisible = isVisible,
+                onSceneAttached = onSceneAttached,
             )
         },
     )
@@ -113,8 +146,11 @@ private fun TextureViewSurfaceComposable(
 private fun SurfaceViewSurfaceComposable(
     scene: SceneKitScene?,
     frameHeightPixels: Int,
+    viewportCropWidth: Int,
+    viewportCropHeight: Int,
     isVisible: Boolean,
     modifier: Modifier,
+    onSceneAttached: ((SceneKitScene?) -> Unit)?,
 ) {
     AndroidView(
         factory = ::SurfaceView,
@@ -124,7 +160,10 @@ private fun SurfaceViewSurfaceComposable(
                 view = view,
                 scene = scene,
                 frameHeightPixels = frameHeightPixels,
+                viewportCropWidth = viewportCropWidth,
+                viewportCropHeight = viewportCropHeight,
                 isVisible = isVisible,
+                onSceneAttached = onSceneAttached,
             )
         },
         onReset = { view ->
@@ -132,7 +171,10 @@ private fun SurfaceViewSurfaceComposable(
                 view = view,
                 scene = null,
                 frameHeightPixels = frameHeightPixels,
+                viewportCropWidth = 0,
+                viewportCropHeight = 0,
                 isVisible = isVisible,
+                onSceneAttached = onSceneAttached,
             )
         },
         onRelease = { view ->
@@ -140,7 +182,10 @@ private fun SurfaceViewSurfaceComposable(
                 view = view,
                 scene = null,
                 frameHeightPixels = frameHeightPixels,
+                viewportCropWidth = 0,
+                viewportCropHeight = 0,
                 isVisible = isVisible,
+                onSceneAttached = onSceneAttached,
             )
         },
     )
@@ -152,6 +197,9 @@ internal actual fun SceneSurfaceComposable(
     frameHeightPixels: Int,
     isVisible: Boolean,
     modifier: Modifier,
+    viewportCropWidth: Int,
+    viewportCropHeight: Int,
+    onSceneAttached: ((SceneKitScene?) -> Unit)?,
 ) {
     val renderSettings = remember(scene) { scene?.renderSettings ?: MutableStateFlow(RenderSettings.DEFAULT) }
     val surfaceTypes = remember(renderSettings) {
@@ -164,16 +212,22 @@ internal actual fun SceneSurfaceComposable(
             TextureViewSurfaceComposable(
                 scene = scene,
                 frameHeightPixels = frameHeightPixels,
+                viewportCropWidth = viewportCropWidth,
+                viewportCropHeight = viewportCropHeight,
                 isVisible = isVisible,
                 modifier = modifier,
+                onSceneAttached = onSceneAttached,
             )
         }
         RenderSettings.SurfaceType.SURFACE_VIEW -> {
             SurfaceViewSurfaceComposable(
                 scene = scene,
                 frameHeightPixels = frameHeightPixels,
+                viewportCropWidth = viewportCropWidth,
+                viewportCropHeight = viewportCropHeight,
                 isVisible = isVisible,
                 modifier = modifier,
+                onSceneAttached = onSceneAttached,
             )
         }
     }

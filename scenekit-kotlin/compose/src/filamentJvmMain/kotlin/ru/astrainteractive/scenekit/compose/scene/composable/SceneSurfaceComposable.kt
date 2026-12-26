@@ -10,4 +10,7 @@ internal expect fun SceneSurfaceComposable(
     frameHeightPixels: Int,
     isVisible: Boolean,
     modifier: Modifier,
+    viewportCropWidth: Int = 0,
+    viewportCropHeight: Int = 0,
+    onSceneAttached: ((SceneKitScene?) -> Unit)? = null,
 )
