@@ -1,5 +1,5 @@
 use crate::node::SkExportDialog;
-use crate::util::read_matgen_section;
+use crate::util::{print_first_frame, read_matgen_section};
 use godot::builtin::{GString, PackedStringArray, VarDictionary};
 use godot::classes::EditorInterface;
 use godot::global::{godot_error, godot_print, godot_warn};
@@ -46,6 +46,7 @@ impl EditorExportUseCase {
                 matgen.resolve_entry("output", "").stringify()
             );
         }
+        print_first_frame(report);
     }
 
     pub(crate) fn invoke(&self) {

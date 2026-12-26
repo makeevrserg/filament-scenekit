@@ -1,9 +1,5 @@
-use crate::model::{
-    ExportJobRequest, ExportProgress, ExportStep, ExportStepKind, ExportStepOutcome,
-    ExportStepResult, ToolResolution,
-};
+use crate::model::{ExportJobRequest, ExportStepOutcome, ToolResolution, ToolStep};
 use crate::util::{format_failed_output, format_quarantine_hint};
-use parking_lot::Mutex;
 use sk_core::process::api::ToolRunner;
 use sk_matgen::material::model::{CompileError, CompilePreset, CompileRequest, MatcCompiler};
 use sk_matgen::material::util::{compile_materials, format_compile_report};
@@ -12,16 +8,15 @@ use sk_pack::bundle::model::{BundleOptions, BundleProfile};
 use sk_pack::bundle::util::{format_bundle_report, write_scene_bundle};
 use sk_pack::pack::model::PackError;
 use sk_pack::pack::util::pack_scene;
-use std::iter;
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
 
-pub(crate) struct RunExportStepsUseCase<'a> {
+pub(crate) struct RunToolStepUseCase<'a> {
     runner: &'a dyn ToolRunner,
 }
 
-impl<'a> RunExportStepsUseCase<'a> {
+impl<'a> RunToolStepUseCase<'a> {
     pub(crate) fn new(runner: &'a dyn ToolRunner) -> Self {
         Self { runner }
     }
@@ -142,98 +137,27 @@ impl<'a> RunExportStepsUseCase<'a> {
         }
     }
 
-    fn run_export_step(
+    pub(crate) fn invoke(
         &self,
-        step: ExportStep,
+        step: ToolStep,
         request: &ExportJobRequest,
         cancel: &AtomicBool,
     ) -> ExportStepOutcome {
-        match step.kind {
-            ExportStepKind::DesktopShaders => self.run_matgen_step(
+        match step {
+            ToolStep::DesktopShaders => self.run_matgen_step(
                 request,
                 "materials",
                 CompilePreset::Desktop,
                 &Self::DESKTOP_EXTRA_FLAGS,
                 cancel,
             ),
-            ExportStepKind::MobileShaders => {
+            ToolStep::MobileShaders => {
                 self.run_matgen_step(request, "materials-mobile", CompilePreset::Android, &[], cancel)
             }
-            ExportStepKind::Pack => self.run_pack_step(request, cancel),
+            ToolStep::Pack => self.run_pack_step(request, cancel),
         }
     }
 
-    pub(crate) fn invoke(
-        &self,
-        request: &ExportJobRequest,
-        cancel: &AtomicBool,
-        progress: &Mutex<ExportProgress>,
-    ) {
-        for (index, step) in Self::EXPORT_STEPS.iter().enumerate() {
-            progress.lock().step_index = index;
-            let outcome = self.run_export_step(*step, request, cancel);
-            let ExportStepOutcome::Finished { code, output } = outcome else {
-                let mut current = progress.lock();
-                let cancelled = ExportProgress {
-                    step_index: current.step_index,
-                    results: current.results.clone(),
-                    is_done: true,
-                    is_ok: current.is_ok,
-                    is_cancelled: true,
-                };
-                *current = cancelled;
-                return;
-            };
-            let result = ExportStepResult {
-                key: step.key,
-                code,
-                output,
-            };
-            let is_failed = code != 0;
-            let mut current = progress.lock();
-            let next = ExportProgress {
-                step_index: current.step_index,
-                results: current.results.iter().cloned().chain(iter::once(result)).collect(),
-                is_done: current.is_done || is_failed,
-                is_ok: current.is_ok,
-                is_cancelled: current.is_cancelled,
-            };
-            *current = next;
-            if is_failed {
-                return;
-            }
-        }
-        let mut current = progress.lock();
-        let finished = ExportProgress {
-            step_index: current.step_index,
-            results: current.results.clone(),
-            is_done: true,
-            is_ok: true,
-            is_cancelled: current.is_cancelled,
-        };
-        *current = finished;
-    }
-
-    pub(crate) const EXPORT_STEPS: [ExportStep; 3] = [
-        Self::MATGEN_STEP,
-        Self::MATGEN_MOBILE_STEP,
-        Self::PACK_STEP,
-    ];
-    const MATGEN_STEP: ExportStep = ExportStep {
-        key: "matgen",
-        label: "Compiling desktop shaders",
-        kind: ExportStepKind::DesktopShaders,
-    };
-    const MATGEN_MOBILE_STEP: ExportStep = ExportStep {
-        key: "matgen_mobile",
-        label: "Compiling mobile shaders",
-        kind: ExportStepKind::MobileShaders,
-    };
-    const PACK_STEP: ExportStep = ExportStep {
-        key: "pack",
-        label: "Packing textures & bundle",
-        kind: ExportStepKind::Pack,
-    };
     const DESKTOP_EXTRA_FLAGS: [&'static str; 4] = ["-a", "opengl", "-a", "vulkan"];
     const MISSING_TOOL_CODE: i64 = -1;
 }

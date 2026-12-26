@@ -1,7 +1,9 @@
 use crate::model::{ExportJobRequest, ToolResolution};
-use godot::builtin::GString;
+use crate::util::read_current_bindings;
+use godot::builtin::{GString, VarDictionary};
 use godot::classes::ProjectSettings;
 use godot::obj::{Gd, Singleton};
+use sk_godot_renderer::util::resolve_renderer_library;
 use std::path::PathBuf;
 
 pub(crate) struct BuildExportJobRequestUseCase {
@@ -26,6 +28,7 @@ impl BuildExportJobRequestUseCase {
         bundle_path: &GString,
         matc: ToolResolution,
         basisu: ToolResolution,
+        binding_values: &VarDictionary,
     ) -> ExportJobRequest {
         let bundle_path = if bundle_path.is_empty() {
             None
@@ -37,6 +40,8 @@ impl BuildExportJobRequestUseCase {
             bundle_path,
             matc,
             basisu,
+            renderer_library: resolve_renderer_library(),
+            bindings: read_current_bindings(binding_values),
         }
     }
 }

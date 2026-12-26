@@ -6,7 +6,9 @@ publish.workspace = true
 
 [dependencies]
 godot.workspace = true
+image.workspace = true
 parking_lot.workspace = true
+sk-api.workspace = true
 sk-core.workspace = true
 sk-godot-audit.workspace = true
 sk-godot-binding.workspace = true
@@ -16,11 +18,14 @@ sk-godot-environment.workspace = true
 sk-godot-graph.workspace = true
 sk-godot-manifest.workspace = true
 sk-godot-material.workspace = true
+sk-godot-renderer.workspace = true
 sk-godot-schema.workspace = true
 sk-godot-scriptvalue.workspace = true
 sk-godot-statemachine.workspace = true
 sk-matgen.workspace = true
 sk-pack.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
 
 [lints]
 workspace = true
