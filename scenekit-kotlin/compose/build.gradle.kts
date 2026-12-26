@@ -8,7 +8,9 @@ plugins {
 
 kotlin {
     explicitApi()
-    android {}
+    android {
+        withHostTest {}
+    }
 
     sourceSets {
         commonMain.dependencies {
@@ -16,6 +18,9 @@ kotlin {
             implementation(libs.compose.runtime)
             implementation(libs.compose.foundation)
             implementation(libs.compose.ui)
+        }
+        commonTest.dependencies {
+            implementation(libs.kotlin.test)
         }
     }
 }

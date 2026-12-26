@@ -9,6 +9,11 @@ pluginManagement {
 
 dependencyResolutionManagement {
     repositories {
+        mavenLocal {
+            content {
+                includeGroup("ru.astrainteractive.filament")
+            }
+        }
         google()
         mavenCentral()
         maven("https://reposilite.astrainteractive.ru/releases") {
