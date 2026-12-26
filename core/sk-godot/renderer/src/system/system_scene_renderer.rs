@@ -1,31 +1,43 @@
 use crate::api::{LoadedScene, SceneRenderer};
 use crate::model::RendererError;
-use crate::system::{RendererLibrary, SystemLoadedScene};
-use std::os::unix::ffi::OsStrExt;
+use crate::system::{JavaHost, SystemLoadedScene};
+use jni::objects::JValue;
+use jni::strings::JNIStr;
+use jni::{jni_sig, jni_str};
 use std::path::Path;
-use std::ptr::NonNull;
 
 #[derive(Debug)]
 pub(crate) struct SystemSceneRenderer {
-    library: RendererLibrary,
+    host: JavaHost,
 }
 
 impl SystemSceneRenderer {
-    pub(crate) fn new(library: RendererLibrary) -> Self {
-        Self { library }
+    pub(crate) fn new(host: JavaHost) -> Self {
+        Self { host }
     }
+
+    pub(crate) const CLASS: &JNIStr =
+        jni_str!("ru/astrainteractive/scenekit/godot/jni/EmbeddedScene");
 }
 
 impl SceneRenderer for SystemSceneRenderer {
-    #[expect(unsafe_code, reason = "ske_scene_create is a C call")]
     fn open_scene(&self, folder: &Path) -> Result<Box<dyn LoadedScene>, RendererError> {
         let operation = "load the scene";
-        let path = RendererLibrary::build_c_string(operation, folder.as_os_str().as_bytes())?;
-        // SAFETY: the path is a valid C string for the whole call.
-        let scene = unsafe { (self.library.create_scene)(path.as_ptr()) };
-        let Some(scene) = NonNull::new(scene) else {
-            return Err(self.library.build_call_error(operation.to_owned()));
-        };
-        Ok(Box::new(SystemLoadedScene::new(self.library, scene)))
+        let folder = folder.to_str().ok_or_else(|| RendererError::CallFailed {
+            operation: operation.to_owned(),
+            message: format!("the path {} is not Unicode", folder.display()),
+        })?;
+        let scene = self.host.call(operation, |env| {
+            let folder = env.new_string(folder)?;
+            let signature = jni_sig!(
+                "(Ljava/lang/String;)Lru/astrainteractive/scenekit/godot/jni/EmbeddedScene;"
+            );
+            let arguments = [JValue::from(&folder)];
+            let scene = env
+                .call_static_method(Self::CLASS, jni_str!("open"), signature, &arguments)?
+                .l()?;
+            env.new_global_ref(scene)
+        })?;
+        Ok(Box::new(SystemLoadedScene::new(self.host.clone(), scene)))
     }
 }

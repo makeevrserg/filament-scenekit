@@ -16,7 +16,6 @@ internal final class SceneStage {
     private var near: Float = 0.1
     private var far: Float = 1_000
     private var viewport: (width: Int, height: Int) = (0, 0)
-    private var viewCamera: ViewCamera?
 
     internal init(runtime: SceneKitRuntime) {
         self.runtime = runtime
@@ -43,29 +42,11 @@ internal final class SceneStage {
         updateProjection()
     }
 
-    internal func setCameraModel(_ model: [Float]) {
-        guard viewCamera == nil else {
-            return
-        }
-        skf_stage_set_camera_model(stage, model)
-    }
-
-    internal func setViewCamera(_ camera: ViewCamera) {
-        viewCamera = camera
-        skf_stage_set_camera_model(stage, camera.model)
-        updateProjection()
-    }
-
     internal func close() {
         skf_stage_destroy(stage)
     }
 
     private func updateProjection() {
-        if let viewCamera {
-            skf_stage_set_projection(stage, viewCamera.projection, viewCamera.near, viewCamera.far)
-            isStale = true
-            return
-        }
         let nearPlane: Double = .init(near)
         let farPlane: Double = .init(far)
         if viewport.height <= 0 {

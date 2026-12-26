@@ -39,13 +39,6 @@ typedef enum {
 } SKFSamplerKind;
 
 typedef enum {
-    SKFMaterialUsable = 0,
-    SKFMaterialDamaged = 1,
-    SKFMaterialOtherVersion = 2,
-    SKFMaterialWithoutMetal = 3,
-} SKFMaterialFault;
-
-typedef enum {
     SKFCompileHigh = 0,
     SKFCompileLow = 1,
 } SKFCompilePriority;
@@ -189,14 +182,13 @@ void skf_stage_set_clear_color(SKFStage *stage, float r, float g, float b, float
 void skf_stage_set_viewport(SKFStage *stage, uint32_t width, uint32_t height);
 void skf_stage_set_frustum(SKFStage *stage, double left, double right, double bottom, double top, double near, double far);
 void skf_stage_set_vertical_fov(SKFStage *stage, double degrees, double aspect, double near, double far);
-void skf_stage_set_projection(SKFStage *stage, const double *matrix, double near, double far);
 void skf_stage_set_camera_model(SKFStage *stage, const float *matrix);
 void skf_stage_set_exposure(SKFStage *stage, float aperture, float shutter, float iso);
 void skf_stage_add(SKFStage *stage, uint32_t entity);
 void skf_stage_remove(SKFStage *stage, uint32_t entity);
 size_t skf_stage_renderable_count(SKFStage *stage);
 bool skf_stage_render(SKFStage *stage, SKFSwapChain *swapChain, uint64_t vsyncNanos);
-/* Draws the view twice offscreen and writes the second frame: width*height RGBA8 pixels, top row first. */
+/* Renders one frame offscreen and writes width*height RGBA8 pixels, bottom row first. */
 bool skf_stage_capture(SKFStage *stage, uint32_t width, uint32_t height, uint8_t *out);
 void skf_stage_apply_view(SKFStage *stage, const SKFViewDesc *desc);
 void skf_stage_set_shadowing(SKFStage *stage, bool enabled);
@@ -229,8 +221,6 @@ void skf_index_buffer_destroy(SKFEngine *engine, SKFIndexBuffer *buffer);
 void skf_orientation(uint32_t vertexCount, const float *positions, const float *normals, const float *uvs, const float *tangents,
                      const uint32_t *indices, size_t triangleCount, int16_t *out);
 
-/* Filament ends the process on a package with one of these faults, so check a package before skf_material_create. */
-SKFMaterialFault skf_material_find_fault(const void *bytes, size_t length);
 SKFMaterial *skf_material_create(SKFEngine *engine, const void *bytes, size_t length);
 void skf_material_destroy(SKFEngine *engine, SKFMaterial *material);
 bool skf_material_has_parameter(SKFMaterial *material, const char *name);

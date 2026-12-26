@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 import SceneKitFilament
 
-package final class SceneCore {
+internal final class SceneCore {
     private static let firstFrameRate: Float = 60
     private static let maxStep: CFTimeInterval = 0.25
     private static let bytesPerPixel: Int = 4
@@ -25,18 +25,12 @@ package final class SceneCore {
     private var isClosed: Bool = false
     private var hasPresented: Bool = false
 
-    package init(folder: URL) throws {
+    internal init(folder: URL) throws {
         stage = SceneStage(runtime: .shared)
         do {
             renderer = try SceneRenderer(stage: stage, folder: SceneFolder(url: folder))
         } catch {
             stage.close()
-            throw error
-        }
-        do {
-            try checkMaterials()
-        } catch {
-            close()
             throw error
         }
     }
@@ -96,29 +90,29 @@ package final class SceneCore {
         }
     }
 
-    internal func capturePixels(width: Int, height: Int) throws -> [UInt8] {
+    internal func capture(width: Int, height: Int) -> CGImage? {
         guard !isClosed else {
-            throw FrameError.notDrawn
+            return nil
         }
         stage.setViewport(width: width, height: height)
-        renderer.generatedMeshes.forEach { $0.finishNow() }
-        var pixels: [UInt8] = .init(repeating: 0, count: width * height * Self.bytesPerPixel)
+        let row: Int = width * Self.bytesPerPixel
+        var pixels: [UInt8] = .init(repeating: 0, count: row * height)
         let captured: Bool = pixels.withUnsafeMutableBufferPointer { buffer in
             skf_stage_capture(stage.stage, UInt32(width), UInt32(height), buffer.baseAddress)
         }
         stage.isStale = true
         isDirty = true
         guard captured else {
-            throw FrameError.notDrawn
+            return nil
         }
         renderer.buildDeferred()
-        return pixels
-    }
-
-    internal func capture(width: Int, height: Int) -> CGImage? {
+        var flipped: [UInt8] = .init(repeating: 0, count: pixels.count)
+        for line in 0..<height {
+            let source: Range<Int> = (height - 1 - line) * row..<(height - line) * row
+            flipped.replaceSubrange(line * row..<(line + 1) * row, with: pixels[source])
+        }
         guard
-            let pixels = try? capturePixels(width: width, height: height),
-            let provider = CGDataProvider(data: Data(pixels) as CFData),
+            let provider = CGDataProvider(data: Data(flipped) as CFData),
             let space = CGColorSpace(name: CGColorSpace.sRGB)
         else {
             return nil
@@ -128,7 +122,7 @@ package final class SceneCore {
             height: height,
             bitsPerComponent: Self.bitsPerComponent,
             bitsPerPixel: Self.bitsPerPixel,
-            bytesPerRow: width * Self.bytesPerPixel,
+            bytesPerRow: row,
             space: space,
             bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
             provider: provider,
@@ -138,7 +132,7 @@ package final class SceneCore {
         )
     }
 
-    package func close() {
+    internal func close() {
         guard !isClosed else {
             return
         }

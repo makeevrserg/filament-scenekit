@@ -3,16 +3,7 @@ import SceneKitCore
 import SceneKitFilament
 
 extension GeneratedMesh {
-    internal func finishNow() {
-        guard let captured = unfinished else {
-            return
-        }
-        generation &+= 1
-        finish(captured, captured.streams.orientation())
-    }
-
     internal func finish(_ captured: Captured, _ quats: Data) {
-        unfinished = nil
         guard let vertexBuffer = vertices, let indexBuffer = indices else {
             return
         }

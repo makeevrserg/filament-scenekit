@@ -1,10 +1,11 @@
+use godot::builtin::GString;
 use godot::classes::ProjectSettings;
 use godot::obj::Singleton;
+use std::env::consts::OS;
 use std::path::PathBuf;
 
-const RENDERER_LIBRARY: &str = "res://addons/scenekit/bin/macos/libSceneKitEmbed.dylib";
-
 pub fn resolve_renderer_library() -> PathBuf {
-    let global = ProjectSettings::singleton().globalize_path(RENDERER_LIBRARY);
+    let resource = GString::from(&format!("res://addons/scenekit/bin/{OS}/renderer"));
+    let global = ProjectSettings::singleton().globalize_path(&resource);
     PathBuf::from(global.to_string())
 }
