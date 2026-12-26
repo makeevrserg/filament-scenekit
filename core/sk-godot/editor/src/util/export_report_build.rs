@@ -6,5 +6,6 @@ pub(crate) fn build_initial_export_report() -> VarDictionary {
     report.set("matgen", &VarDictionary::new());
     report.set("matgen_mobile", &VarDictionary::new());
     report.set("pack", &VarDictionary::new());
+    report.set("first_frame", &VarDictionary::new());
     report
 }

@@ -17,6 +17,7 @@ use godot::signal::ConnectHandle;
 use sk_godot_audit::model::AuditedScene;
 use sk_godot_audit::object::SkPerfAudit;
 use sk_godot_binding::resource::{SkBinding, SkEvent};
+use sk_godot_binding::util::seed_binding_values;
 use sk_godot_block::model::BlockNode;
 use sk_godot_block::util::{BlockClassExt, classify_block_node};
 use sk_godot_environment::resource::{SkEnvironment, SkRenderSettings};
@@ -218,10 +219,13 @@ impl SkScene {
     }
 
     fn scene_content(&self) -> SceneContent {
+        let mut binding_values = self.preview_values.duplicate_shallow();
+        seed_binding_values(&self.bindings, &mut binding_values);
         SceneContent {
             animation_player: self.animation_player.clone(),
             active_camera: self.active_camera.clone(),
             bindings: self.bindings.clone(),
+            binding_values,
             events: self.events.clone(),
             layers: self.state_machine.clone(),
             graph: self.bindings_graph.clone(),
@@ -337,32 +341,6 @@ impl SkScene {
         out
     }
 
-    fn collect_known_bindings(&mut self) -> HashSet<String> {
-        let mut known = HashSet::new();
-        for binding in self.bindings.iter_shared().flatten() {
-            let bound = binding.bind();
-            let id = bound.read_id().to_string();
-            if id.is_empty() || bound.read_kind().to_string() == "trigger" {
-                continue;
-            }
-            let key = GString::from(&id).to_variant();
-            if !self.preview_values.contains_key(&key) {
-                self.preview_values.set(&key, &bound.build_initial_value());
-            }
-            known.insert(id);
-        }
-        known
-    }
-
-    fn seed_values(&mut self) {
-        let known = self.collect_known_bindings();
-        for key in self.preview_values.keys_array().iter_shared() {
-            if !known.contains(&key.stringify().to_string()) {
-                self.preview_values.remove(&key);
-            }
-        }
-    }
-
     fn collect_nodes(this: &Gd<Self>) -> Vec<Gd<Node>> {
         let mut stack: Vec<Gd<Node>> = vec![this.clone().upcast::<Node>()];
         let mut visited = Vec::new();
@@ -443,7 +421,8 @@ impl SkScene {
         {
             let mut scene = this.bind_mut();
             scene.preview = Some(preview.clone());
-            scene.seed_values();
+            let scene = &mut *scene;
+            seed_binding_values(&scene.bindings, &mut scene.preview_values);
             scene.scrub_at = -1.0;
         }
         let values = this.bind().preview_values.clone();

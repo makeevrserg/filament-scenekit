@@ -21,6 +21,7 @@ jobs:
             runner: macos-15
             library: libsk_godot.dylib
             targets: "aarch64-apple-darwin x86_64-apple-darwin"
+            options: "--with-renderer"
           - os: linux
             runner: ubuntu-24.04
             library: libsk_godot.so
@@ -37,12 +38,19 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # swift-protobuf needs Swift 6.2, the default Xcode of macos-15 has 6.1
+      - name: "Select Xcode"
+        if: matrix.os == 'macos'
+        run: sudo xcode-select --switch /Applications/Xcode_26.3.app
+      - name: "Install protoc"
+        if: matrix.os == 'macos'
+        run: brew install protobuf
       - name: "Set Up Rust"
         uses: ./.github/actions/setup-rust
         with:
           targets: ${{ matrix.targets }}
       - name: "Build sk-godot"
-        run: sh tools/build_godot_extension.sh --locked
+        run: sh tools/build_godot_extension.sh --locked ${{ matrix.options }}
       - name: "Check Universal Library"
         if: matrix.os == 'macos'
         run: lipo scenekit-godot/addons/scenekit/bin/macos/libsk_godot.dylib -verify_arch arm64 x86_64
@@ -51,6 +59,22 @@ jobs:
         with:
           name: godot-library-${{ matrix.os }}
           path: scenekit-godot/addons/scenekit/bin/${{ matrix.os }}/${{ matrix.library }}
+          if-no-files-found: error
+          retention-days: 7
+      - name: "Stage Filament Renderer"
+        if: matrix.os == 'macos'
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/renderer"
+          mkdir -p "$stage"
+          cp scenekit-godot/addons/scenekit/bin/macos/libSceneKitEmbed.dylib "$stage/"
+          cp scenekit-swift/build/embed/.build/checkouts/swift-protobuf/LICENSE.txt "$stage/LICENSE-swift-protobuf"
+      - name: "Upload Filament Renderer"
+        if: matrix.os == 'macos'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: godot-renderer
+          path: ${{ runner.temp }}/renderer
           if-no-files-found: error
           retention-days: 7
 
@@ -101,6 +125,11 @@ jobs:
         with:
           pattern: godot-library-*
           path: ${{ runner.temp }}/libraries
+      - name: "Download Filament Renderer"
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: godot-renderer
+          path: ${{ runner.temp }}/renderer
       - name: "Assemble Addon"
         run: |
           set -euo pipefail
@@ -115,8 +144,10 @@ jobs:
             cp "$RUNNER_TEMP/filament-tools/$os/"* "$addon/bin/$os/tools/"
           done
           chmod 755 "$addon"/bin/macos/tools/* "$addon"/bin/linux/tools/*
-          mkdir -p "$addon/licenses/filament"
+          cp "$RUNNER_TEMP/renderer/libSceneKitEmbed.dylib" "$addon/bin/macos/"
+          mkdir -p "$addon/licenses/filament" "$addon/licenses/swift-protobuf"
           cp "$RUNNER_TEMP/filament-tools/LICENSE" "$addon/licenses/filament/LICENSE"
+          cp "$RUNNER_TEMP/renderer/LICENSE-swift-protobuf" "$addon/licenses/swift-protobuf/LICENSE"
           (cd "$stage" && zip -r -X "$GITHUB_WORKSPACE/scenekit-godot-addon.zip" addons)
           unzip -l scenekit-godot-addon.zip
       - name: "Upload Addon"

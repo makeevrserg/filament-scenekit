@@ -1,16 +1,18 @@
 #!/bin/sh
 set -eu
 
-usage="usage: build_godot_extension.sh [--with-tools] [--locked]"
+usage="usage: build_godot_extension.sh [--with-tools] [--with-renderer] [--locked]"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 addon_bin="$root/scenekit-godot/addons/scenekit/bin"
 filament_bin="${FILAMENT_BIN:-$root/tools/filament/bin}"
 with_tools=false
+with_renderer=false
 locked=""
 
 for arg in "$@"; do
   case "$arg" in
     --with-tools) with_tools=true ;;
+    --with-renderer) with_renderer=true ;;
     --locked) locked="--locked" ;;
     *) echo "$usage" >&2; exit 2 ;;
   esac
@@ -36,6 +38,17 @@ if [ "$with_tools" = true ]; then
   done
   if [ -n "$missing" ]; then
     echo "--with-tools: not found or not executable:$missing (set FILAMENT_BIN)" >&2
+    exit 1
+  fi
+fi
+
+if [ "$with_renderer" = true ]; then
+  if [ "$os" != macos ] || [ "$arch" != arm64 ]; then
+    echo "--with-renderer: the Filament renderer builds only on macOS on Apple silicon" >&2
+    exit 1
+  fi
+  if ! command -v protoc >/dev/null; then
+    echo "--with-renderer: protoc not found on PATH" >&2
     exit 1
   fi
 fi
@@ -98,4 +111,11 @@ if [ "$with_tools" = true ]; then
     mv -f "$out/tools/.$tool$exe.tmp" "$out/tools/$tool$exe"
     echo "tool: $out/tools/$tool$exe"
   done
+fi
+
+if [ "$with_renderer" = true ]; then
+  renderer=libSceneKitEmbed.dylib
+  "$root/scenekit-swift/build-embed.sh" "$out/.$renderer.tmp"
+  mv -f "$out/.$renderer.tmp" "$out/$renderer"
+  echo "renderer: $out/$renderer"
 fi

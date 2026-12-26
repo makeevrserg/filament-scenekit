@@ -78,9 +78,8 @@ Tracked in git:
 | `sample/godot` | Sample Godot project: the woolgathering meadow with sheep. It links the addon from `scenekit-godot/` (section 4, Sample project). |
 | `sample/compose` | Compose Multiplatform sample app for the woolgathering meadow on Android and desktop JVM: Gradle units `:sample:compose:shared`, `:sample:compose:android` and `:sample:compose:desktop` of the `scenekit-kotlin/` build (section 4, Compose sample). |
 | `scenekit-tride-converter/` | Standalone Rust CLI that converts Tride manifests (`tride_*` material nodes and `trideRuntimeVersion`) into SceneKit manifests for the iOS comparison benchmark. |
-| `tools/build_godot_extension.sh` | Builds `sk-godot` for the host into `scenekit-godot/addons/scenekit/bin/<os>/` (section 4). |
+| `tools/build_godot_extension.sh` | Builds `sk-godot` for the host into `scenekit-godot/addons/scenekit/bin/<os>/`, and with `--with-renderer` the Filament renderer of the addon (section 4). |
 | `tools/build_scene.sh` | Legacy path: builds a scene folder from a reference SceneKit manifest under `.ignore/reference/` with sk-matgen. It does not run sk-pack. Not used for Godot exports. |
-| `tools/first-frame` | Gradle unit `:tools:first-frame` of the `scenekit-kotlin/` build: command-line tool that exports the first frame of a `.sks` bundle to a PNG or JPEG image (section 4, First frame). Not published. |
 
 Not tracked (see `.gitignore`):
 
@@ -89,7 +88,7 @@ Not tracked (see `.gitignore`):
 | `tools/filament/` | Filament host tools: `bin/matc`, `bin/basisu` (Basis Universal 2.10.0) and others. A fresh clone does not have them. Supply them yourself; sk-matgen and sk-pack look for them in `tools/filament/bin/` of the checkout they were built from unless you pass `--matc` or `--basisu`. Use a `matc` from the same Filament release as the runtime (`1.83.0-fork2.3` of `busy-app/filament`): a `.filamat` compiled by another release does not load. |
 | `build/scenes/` | Exported scene folders (`godot_<scene>` from Godot, `<scene>` from the legacy script). Consumers read from here. |
 | `core/target/` | Cargo output. |
-| `scenekit-godot/addons/scenekit/bin/<os>/` | The built GDExtension library loaded by the Godot editor, and optionally the Filament tools copied by `--with-tools` (section 4). |
+| `scenekit-godot/addons/scenekit/bin/<os>/` | The built GDExtension library loaded by the Godot editor, and optionally the Filament tools copied by `--with-tools` and the Filament renderer built by `--with-renderer` (section 4). |
 | `.ignore/` | Working notes, handoffs, reports, benchmarks (`.ignore/kbench`), probes. Not part of the product. |
 | `*.md` | Every Markdown file is ignored, including this one. See section 9. |
 
@@ -182,7 +181,7 @@ The addon targets the Godot 4.7 desktop editor. The release zip carries the libr
 **From a checkout (developers).**
 
 1. Symlink the addon into the project: `ln -s <checkout>/scenekit-godot/addons/scenekit <project>/addons/scenekit`.
-2. Build the library for your host, with no editor running that project: `tools/build_godot_extension.sh`. It runs `cargo build --release -p sk-godot` in `core/` and installs the result into `scenekit-godot/addons/scenekit/bin/<os>/`. On macOS it builds a universal library when the rustup targets `aarch64-apple-darwin` and `x86_64-apple-darwin` are both installed, else only the host architecture. Options: `--locked` passes `--locked` to Cargo; `--with-tools` also copies `matc` and `basisu` from `tools/filament/bin/` (or from `$FILAMENT_BIN`) into `bin/<os>/tools/`, and fails before building when either is missing or not executable. The script installs the library file that `cargo build --message-format=json-render-diagnostics` reports, so Cargo's target directory and target settings (`CARGO_TARGET_DIR`, `CARGO_BUILD_TARGET_DIR`, `CARGO_BUILD_TARGET`, `build.target-dir`, `build.target`) are honoured. The script replaces the library by renaming a new file over it, never by writing into the old one.
+2. Build the library for your host, with no editor running that project: `tools/build_godot_extension.sh`. It runs `cargo build --release -p sk-godot` in `core/` and installs the result into `scenekit-godot/addons/scenekit/bin/<os>/`. On macOS it builds a universal library when the rustup targets `aarch64-apple-darwin` and `x86_64-apple-darwin` are both installed, else only the host architecture. Options: `--locked` passes `--locked` to Cargo; `--with-tools` also copies `matc` and `basisu` from `tools/filament/bin/` (or from `$FILAMENT_BIN`) into `bin/<os>/tools/`, and fails before building when either is missing or not executable; `--with-renderer` also builds the Filament renderer `libSceneKitEmbed.dylib` from `scenekit-swift/` into `bin/macos/`, only on macOS on Apple silicon, and needs Xcode with Swift 6.2 or newer, `protoc` on `PATH` and network access for the Filament archive and the Swift packages. The renderer is built from a copy of the Swift package in `scenekit-swift/build/embed/`, so the XCFrameworks in `scenekit-swift/` stay as they are. The script installs the library file that `cargo build --message-format=json-render-diagnostics` reports, so Cargo's target directory and target settings (`CARGO_TARGET_DIR`, `CARGO_BUILD_TARGET_DIR`, `CARGO_BUILD_TARGET`, `build.target-dir`, `build.target`) are honoured. The script replaces the library by renaming a new file over it, never by writing into the old one.
 3. Restart the editor after the first build. A stale GDExtension placeholder or class cache needs a restart.
 
 The built files under `bin/macos/`, `bin/linux/` and `bin/windows/` are ignored by git.
@@ -208,7 +207,7 @@ res://addons/scenekit/bin/<os>/tools/matc[.exe]
 res://addons/scenekit/bin/<os>/tools/basisu[.exe]
 ```
 
-The release zip carries them from the `busy-app/filament` v1.83.0-fork2.3 archives (`matc` reports material version 83, `basisu` is Basis Universal 2.10.0), with Filament's Apache-2.0 license in `addons/scenekit/licenses/filament/LICENSE`. Limits of those binaries:
+The release zip carries them from the `busy-app/filament` v1.83.0-fork2.3 archives (`matc` reports material version 83, `basisu` is Basis Universal 2.10.0), with Filament's Apache-2.0 license in `addons/scenekit/licenses/filament/LICENSE`. Always export with the `matc` of the runtime's Filament release (section 2). Limits of those binaries:
 
 - macOS: `matc` and `basisu` are arm64 only, so scene export on macOS supports Apple silicon only. An Intel Mac loads the library and runs the preview, but cannot export.
 - Linux: `matc` needs glibc 2.38 or newer (Ubuntu 24.04 or newer).
@@ -219,7 +218,15 @@ The exporter looks for each tool in this order and uses the first file that exis
 2. The project setting `scenekit/export/matc_path` or `scenekit/export/basisu_path`, then the environment variable `SCENEKIT_MATC` or `SCENEKIT_BASISU`.
 3. `<SCENEKIT_ROOT>/tools/filament/bin/<tool>[.exe]`.
 
-When macOS refuses to run a downloaded tool because of its quarantine flag, the export fails with a message naming the command that removes it: `xattr -dr com.apple.quarantine <addon>/bin/macos/tools`. The exporter never removes the flag itself.
+When macOS refuses to run a downloaded tool because of its quarantine flag, the export fails with a message naming the command that removes it for the tools. The Filament renderer below carries the same flag, and with it the export writes no picture. This command removes the flag from the tools and the renderer: `xattr -dr com.apple.quarantine <addon>/bin/macos`. The exporter never removes the flag itself.
+
+The Filament renderer that draws the first frame of an export is a library of its own:
+
+```text
+res://addons/scenekit/bin/macos/libSceneKitEmbed.dylib
+```
+
+It is the renderer of `scenekit-swift` with Filament linked in, behind a small C interface. `sk-godot` loads it on the first export that needs it and keeps it until the editor quits, so restart the editor after replacing it. The library runs only on Apple silicon with macOS 14 or newer. The release zip carries it, with the license of swift-protobuf in `addons/scenekit/licenses/swift-protobuf/LICENSE`. Everything else works without it.
 
 A scene is a `.tscn` with one `SKScene` node (`extends Node3D`). Its inspector has a Preview group (`preview_enabled`, `preview_mode`, `playing`, `preview_clip`, `preview_time`, `preview_speed`). The preview instantiates `SKCore` (`load_json`, `tick`, `node_worlds`, `module_transforms`, `set_binding`, `fire`, ...) and draws Godot meshes; it is a preview, not the runtime renderer.
 
@@ -273,7 +280,7 @@ The Android build packages `sk-ffi` for `arm64-v8a` only unless `-PreleaseBuild=
 /Applications/Godot.app/Contents/MacOS/Godot --headless   --path <project>   --main-loop SKExportCli   res://scenes/busy_6_1.tscn --   res://scenes/busy_6_1.tscn "$PWD/build/scenes/godot_busy_6.1"
 ```
 
-Usage of `SKExportCli`, a native `SceneTree` main loop from the extension (there is no script to pass; `--main-loop SKExportCli` selects it). Godot itself requires a scene to run, so pass the same scene once before `--` (it is only there to satisfy Godot; without it, and without a working `application/run/main_scene`, Godot on macOS waits on a modal alert instead of exiting): `<scene.tscn> -- <scene.tscn> [out_dir|bundle.sks] [--no-matgen]`. An output path ending in `.sks` writes only the bundle; any other path keeps the folder below and writes `<out_dir>.sks` next to it. The output path is required unless the exporter finds a checkout (see Pitfalls). Exit code 0 only when the export, the material compile and the pack all succeed. To leave the editor's project untouched, export from a copy of the project in `/tmp`.
+Usage of `SKExportCli`, a native `SceneTree` main loop from the extension (there is no script to pass; `--main-loop SKExportCli` selects it). Godot itself requires a scene to run, so pass the same scene once before `--` (it is only there to satisfy Godot; without it, and without a working `application/run/main_scene`, Godot on macOS waits on a modal alert instead of exiting): `<scene.tscn> -- <scene.tscn> [out_dir|bundle.sks] [--no-matgen]`. An output path ending in `.sks` writes only the bundle; any other path keeps the folder below and writes `<out_dir>.sks` next to it. The output path is required unless the exporter finds a checkout (see Pitfalls). Exit code 0 only when the export, the material compile, the pack and the first frame all succeed; a system without the Filament renderer does not count as a failure. To leave the editor's project untouched, export from a copy of the project in `/tmp`.
 
 In the editor, the inspector's Export button and Project > Tools > "SceneKit: Export" open a save dialog for the bundle: pick the folder and the `.sks` file name, and confirm when the file already exists. The editor remembers the last folder per project. The menu item exports straight to the checkout's `build/scenes/` without a dialog when a checkout is found. The export runs in a background thread; Cancel stops the running `matc` or `basisu`.
 
@@ -282,6 +289,7 @@ The exporter (`SKExporter.write`, or `SKExportJob` in the background):
 1. Writes images as PNG under `assets/textures/`, mesh data under `assets/`, and `manifest.json`. It deletes `packed/manifest.json` first, so a failed pack never leaves a stale packed manifest.
 2. Compiles the materials with `matc` for desktop (OpenGL and Vulkan, into `materials/`) and for Android (into `materials-mobile/`), as `sk-matgen --compile desktop|android` does.
 3. Packs the textures with `basisu` and writes the universal `.sks` bundle, as `sk-pack --bundle` does, if both compiles succeeded.
+4. Draws the first frame of the scene with Filament and writes it next to the bundle (First frame below).
 
 Resulting folder:
 
@@ -301,26 +309,15 @@ godot_<scene>/
 
 ### First frame
 
-`tools/first-frame` exports the first frame of a `.sks` bundle to an image, for example as the poster that an app shows until the live scene is ready. It renders with `scenekit-core`, the runtime the app uses, not with the Godot preview. Run it from `scenekit-kotlin/`:
+Every export that writes `<name>.sks` also writes `<name>.jpg` beside it: the first frame of the scene, for example as the poster that an app shows until the live scene is ready. The renderer is the one of `scenekit-swift`, not the Godot preview, and it reads the exported folder.
 
-```sh
-./gradlew :tools:first-frame:run --args="<scene.sks> <output.png|output.jpg> [--size <width>x<height>] [--binding <name>=<value>]..."
-```
-
-- The image shows the loaded scene before it plays: render settings as authored, bindings at their defaults, no trigger fired.
-- `--size` defaults to `1206x2622`.
-- The output extension selects the format: `.png`, or `.jpg` and `.jpeg` at quality 0.95. The image is opaque RGB.
-- `--binding` sets one binding of the scene and can be repeated. Triggers cannot be set. An unknown name or a wrong value lists the bindings of the scene.
-- Relative paths resolve against the directory you run `gradlew` from.
-- Exit code 0 on success, 1 when the scene or the image fails, 2 on a usage error. `gradlew` itself exits with 1 on any failure of the tool.
-
-The posters of the Busy app are the scene with its card preview bindings, in the default size:
-
-```sh
-./gradlew :tools:first-frame:run --args="flipper_swim.sks tride_flipper_poster.jpg --binding timer_mode=interval --binding cycles=1 --binding work_elapsed=0"
-```
-
-It runs only on macOS on Apple silicon, because the desktop backend is Metal only. Export the bundle with the `matc` of the runtime's Filament release (section 2): on a material compiled by another release Filament aborts the process, with exit code 134 and no message from the tool.
+- The picture is 1206x2622, opaque, JPEG at quality 95. An existing `<name>.jpg` is replaced.
+- It shows the scene through its own camera before it plays, with the binding values the preview has at that moment: the values set in the inspector, else the defaults. No trigger is fired.
+- It needs Apple silicon and macOS 14 or newer, and `libSceneKitEmbed.dylib` in the addon (Addon binary layout). Without them the export succeeds, writes no picture, and the log says why.
+- When the renderer runs and fails, the bundle stays and the export reports the failure. In both cases an older `<name>.jpg` stays as it is.
+- A material without Metal shaders, or compiled by the `matc` of another Filament release, is such a failure.
+- `--no-matgen` writes no bundle and no picture.
+- Cancel stops at the next stage of the drawing. The bundle is already written by then and stays, without a new picture.
 
 ### sk-matgen
 

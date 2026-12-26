@@ -6,10 +6,8 @@
 use crate::model::{
     ExportProgress, ExportedNode, ExporterState, ManifestSceneParts, SceneContent, ToolResolution,
 };
-use crate::object::SkTimelines;
-use crate::usecase::{
-    BuildExportJobRequestUseCase, ResolveExportToolUseCase, RunExportStepsUseCase,
-};
+use crate::object::{SkExportJob, SkTimelines};
+use crate::usecase::{BuildExportJobRequestUseCase, ResolveExportToolUseCase};
 use crate::util::{
     build_audited_scene, build_cloner_generator, build_failed_plan, build_quaternion_components,
     build_remap, build_surface_primitive, call_sk_util, classify_node_kind,
@@ -31,7 +29,6 @@ use godot::obj::{Base, Gd, InstanceId, NewGd, Singleton};
 use godot::register::property::PhantomVar;
 use godot::register::{GodotClass, godot_api};
 use parking_lot::Mutex;
-use sk_core::process::system::SystemToolRunner;
 use sk_godot_audit::object::SkPerfAudit;
 use sk_godot_block::resource::SkRemap;
 use sk_godot_block::util::BlockClassExt;
@@ -1548,6 +1545,9 @@ impl SkExporter {
         let audit = Self::audit_built_scene(state, scene)?;
         let current = state.borrow();
         let images: VarArray = current.images.iter().map(ToGodot::to_variant).collect();
+        let content = current.content.as_ref();
+        let binding_values =
+            content.map(|content| content.binding_values.clone()).unwrap_or_default();
         Ok(vdict! {
             "manifest" => &manifest,
             "images" => &images,
@@ -1556,6 +1556,7 @@ impl SkExporter {
             "copies" => &current.copies,
             "warnings" => &current.warnings,
             "audit" => &audit,
+            "binding_values" => &binding_values,
             "clip_ids" => &current.clip_ids,
             "clip_durations" => &current.durations,
         })
@@ -1661,6 +1662,7 @@ impl SkExporter {
             "matgen" => &VarDictionary::new(),
             "matgen_mobile" => &VarDictionary::new(),
             "pack" => &VarDictionary::new(),
+            "first_frame" => &VarDictionary::new(),
         };
         DirAccess::make_dir_recursive_absolute(dir);
         let manifest = built.read_entry("manifest")?.to_script_dictionary()?;
@@ -1681,10 +1683,11 @@ impl SkExporter {
             bundle_path,
             resolve_tool.invoke("matc"),
             resolve_tool.invoke("basisu"),
+            &built.resolve_dictionary_entry("binding_values")?,
         );
         let progress = Mutex::new(ExportProgress::new());
         let cancel = AtomicBool::new(false);
-        RunExportStepsUseCase::new(&SystemToolRunner).invoke(&request, &cancel, &progress);
+        SkExportJob::run_steps(&request, &cancel, &progress);
         let progress = progress.into_inner();
         for (key, step_report) in progress.to_step_reports().iter_shared() {
             report.set(&key, &step_report);
@@ -1730,8 +1733,8 @@ impl SkExporter {
             Self::remove_dir_recursive(&work_dir);
         }
         report.set("dir", &plan.read_entry("dir")?.stringify());
-        let is_ok = report.resolve_entry("ok", false).booleanize();
-        let bundle = if run_matgen && is_ok {
+        let pack = report.resolve_dictionary_entry("pack")?;
+        let bundle = if pack.resolve_entry("code", -1) == 0.to_variant() {
             bundle_path
         } else {
             GString::new()

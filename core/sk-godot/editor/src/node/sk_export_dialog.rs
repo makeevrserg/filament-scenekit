@@ -1,4 +1,4 @@
-use crate::util::build_initial_export_report;
+use crate::util::{build_initial_export_report, print_first_frame};
 use godot::builtin::{
     Callable, Color, GString, PackedStringArray, VarArray, VarDictionary, Vector2i,
 };
@@ -31,7 +31,6 @@ pub struct SkExportDialog {
     #[init(val = ExportPhase::Idle)]
     phase: ExportPhase,
     is_running: bool,
-    is_cancelled: bool,
     plan: VarDictionary,
     exporter: Option<Gd<SkExporter>>,
     built: VarDictionary,
@@ -49,7 +48,7 @@ pub struct SkExportDialog {
     current_step_label: GString,
     #[init(val = 1)]
     current_step_num: i64,
-    #[init(val = 5)]
+    #[init(val = 6)]
     total_steps: i64,
     picker: Option<Gd<FileDialog>>,
     step_label: Option<Gd<Label>>,
@@ -214,8 +213,13 @@ impl SkExportDialog {
     }
 
     fn stop_job(&mut self) {
-        if let Some(job) = self.job.take() {
-            job.bind().cancel();
+        let Some(job) = self.job.take() else {
+            return;
+        };
+        job.bind().stop();
+        let results = job.bind().poll().read_section("results");
+        for (key, value) in results.iter_shared() {
+            self.report.set(&key, &value);
         }
     }
 
@@ -231,7 +235,8 @@ impl SkExportDialog {
             Some(exporter) => exporter.bind().read_warnings(),
             None => self.warnings.to_variant(),
         };
-        let bundle = if is_ok && self.run_matgen {
+        let is_packed = self.report.read_section("pack").read_number("code", -1.0) == 0.0;
+        let bundle = if is_packed {
             self.plan.read_text("bundle_path")
         } else {
             String::new()
@@ -248,6 +253,7 @@ impl SkExportDialog {
 
     fn emit_finished(&mut self) {
         let report = self.report.clone();
+        print_first_frame(&report);
         self.base_mut()
             .emit_signal("export_finished", &[report.to_variant()]);
     }
@@ -294,7 +300,6 @@ impl SkExportDialog {
     fn start(&mut self, scene: Gd<Node3D>, out_dir: GString, run_matgen: bool) {
         self.scene = Some(scene.clone());
         self.run_matgen = run_matgen;
-        self.is_cancelled = false;
         self.is_running = true;
         self.export_started = Self::read_engine_uptime();
         self.exporter = None;
@@ -328,7 +333,7 @@ impl SkExportDialog {
             self.finish_failed("Invalid export configuration", -1, &joined);
             return;
         }
-        self.total_steps = if run_matgen { 5 } else { 2 };
+        self.total_steps = if run_matgen { 6 } else { 2 };
         let dir = self.plan.read_text("dir");
         self.update_detail(&format!("Output: {dir}"));
         if let Some(detail) = self.detail_label.as_mut() {
@@ -434,7 +439,9 @@ impl SkExportDialog {
             return;
         }
         let bundle_path = GString::from(self.plan.read_text("bundle_path").as_str());
-        self.job = Some(SkExportJob::start(work_dir, bundle_path));
+        let binding_values = self.built.read_section("binding_values");
+        let job = SkExportJob::start_with_bindings(&work_dir, &bundle_path, &binding_values);
+        self.job = Some(job);
         self.job_step_index = -1;
         self.phase = ExportPhase::Tools;
     }
@@ -463,16 +470,11 @@ impl SkExportDialog {
         if !status.read_flag("done", false) {
             return;
         }
-        let results = status.read_section("results");
-        for (key, value) in results.iter_shared() {
-            self.report.set(&key, &value);
-        }
-        self.stop_job();
         if status.read_flag("ok", false) {
             self.finish_success();
             return;
         }
-        let failed = results.read_section(&status.read_text("key"));
+        let failed = status.read_section("results").read_section(&status.read_text("key"));
         self.finish_failed(
             &status.read_text("label"),
             failed.read_number("code", -1.0) as i64,
@@ -480,8 +482,37 @@ impl SkExportDialog {
         );
     }
 
+    fn cancel_job(&mut self, job: &Gd<SkExportJob>) {
+        job.bind().cancel();
+        self.phase = ExportPhase::Cancelling;
+        if let Some(label) = self.step_label.as_mut() {
+            label.set_text("Cancelling…");
+        }
+        if let Some(mut button) = self.base().get_ok_button() {
+            button.set_disabled(true);
+        }
+    }
+
+    fn run_cancelling_phase(&mut self) {
+        let Some(job) = self.job.clone() else {
+            return;
+        };
+        let status = job.bind().poll();
+        if !status.read_flag("done", false) {
+            if !self.base().is_visible() {
+                let compact = self.compact_size();
+                self.base_mut().popup_centered_ex().minsize(compact).done();
+            }
+            return;
+        }
+        if status.read_flag("ok", false) {
+            self.finish_success();
+            return;
+        }
+        self.cancel_export(true);
+    }
+
     fn cancel_export(&mut self, close_window: bool) {
-        self.is_cancelled = true;
         self.finalize_report(false, true);
         self.emit_finished();
         if close_window {
@@ -542,7 +573,13 @@ impl SkExportDialog {
             base.queue_free();
             return;
         }
-        self.cancel_export(true);
+        if self.phase == ExportPhase::Cancelling {
+            return;
+        }
+        match self.job.clone() {
+            Some(job) => self.cancel_job(&job),
+            None => self.cancel_export(true),
+        }
     }
 }
 
@@ -557,7 +594,7 @@ impl IAcceptDialog for SkExportDialog {
     }
 
     fn process(&mut self, _delta: f64) {
-        if !self.is_running || self.is_cancelled {
+        if !self.is_running {
             self.base_mut().set_process(false);
             return;
         }
@@ -566,6 +603,7 @@ impl IAcceptDialog for SkExportDialog {
             ExportPhase::Images => self.run_images_phase(),
             ExportPhase::Files => self.run_files_phase(),
             ExportPhase::Tools => self.run_tools_phase(),
+            ExportPhase::Cancelling => self.run_cancelling_phase(),
             ExportPhase::Idle | ExportPhase::Done => self.base_mut().set_process(false),
         }
     }
@@ -578,5 +616,6 @@ enum ExportPhase {
     Images,
     Files,
     Tools,
+    Cancelling,
     Done,
 }
