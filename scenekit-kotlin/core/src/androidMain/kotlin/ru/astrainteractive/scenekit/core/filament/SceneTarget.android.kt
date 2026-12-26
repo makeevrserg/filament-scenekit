@@ -14,6 +14,7 @@ import ru.astrainteractive.scenekit.core.pacing.memory.FrameStatsCollector
 import ru.astrainteractive.scenekit.core.pacing.memory.LoadTiming
 import ru.astrainteractive.scenekit.core.pacing.model.LoadMilestone
 import ru.astrainteractive.scenekit.core.pacing.util.formatMillis
+import ru.astrainteractive.scenekit.core.util.computeCenteredViewport
 import kotlin.math.roundToInt
 import kotlin.time.ComparableTimeMark
 import kotlin.time.Duration
@@ -30,7 +31,7 @@ internal actual class SceneTarget actual constructor(
     private val logger: SceneLogger,
 ) : AutoCloseable {
     private val engine = sceneEngine.engine
-    private val retiringQueue = RetiringOutputQueue(engine, lane)
+    private val retiringQueue = sceneEngine.outputRetirer.queue
     private val frameShown = MutableStateFlow(false)
     private val latestViewAttachmentState = MutableStateFlow(0)
     private val reportedScale = FloatArray(2)
@@ -65,13 +66,18 @@ internal actual class SceneTarget actual constructor(
         }
     }
 
-    actual suspend fun load(folder: SceneFolder, loadJob: Job): SceneRenderer {
+    actual suspend fun load(
+        folder: SceneFolder,
+        loadJob: Job,
+        preloadedCore: PreloadedCoreHandle,
+    ): SceneRenderer {
         return try {
             val loaded = rendererFactory.invoke(
                 stage = stage,
                 folder = folder,
                 loadJob = loadJob,
                 timing = timing,
+                preloadedCore = preloadedCore,
             )
             loaded.build()
             loadedRenderer = loaded
@@ -94,6 +100,8 @@ internal actual class SceneTarget actual constructor(
         height: Int,
         frameHeight: Int,
         attachment: Int,
+        viewportCropWidth: Int = 0,
+        viewportCropHeight: Int = 0,
     ) {
         val current = boundOutput
         if (current == null || !current.output.isSameTarget(next)) {
@@ -126,8 +134,19 @@ internal actual class SceneTarget actual constructor(
         } else {
             boundOutput = current.copy(attachment = attachment)
         }
+        val viewport = computeCenteredViewport(
+            surfaceWidth = width,
+            surfaceHeight = height,
+            cropWidth = viewportCropWidth,
+            cropHeight = viewportCropHeight,
+        )
         stage.setFrameHeight(frameHeight)
-        stage.setViewport(width, height)
+        stage.setViewport(
+            left = viewport.left,
+            bottom = viewport.bottom,
+            width = viewport.width,
+            height = viewport.height,
+        )
     }
 
     fun unbindOutput(target: SceneOutput) {
@@ -145,6 +164,7 @@ internal actual class SceneTarget actual constructor(
         if (!current.isPresented || attachment != latestViewAttachmentState.value) return
         frameShown.value = true
         timing.recordMilestone(LoadMilestone.PRESENTED, shownAt)
+        loadedRenderer?.onFirstFramePresented()
     }
 
     actual fun draw(frameTime: Duration): Boolean {
@@ -178,8 +198,9 @@ internal actual class SceneTarget actual constructor(
     }
 
     actual override fun close() {
+        val previous = boundOutput
         unbindCurrentOutput()
-        retiringQueue.finishBlocking()
+        if (previous?.output is SceneOutput.Texture) retiringQueue.finishBlocking(previous.output.texture)
         renderer?.close()
         stage.close()
     }

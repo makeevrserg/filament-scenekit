@@ -22,7 +22,11 @@ internal expect class SceneTarget(
     val isFrameShown: StateFlow<Boolean>
     val timing: LoadTiming
 
-    suspend fun load(folder: SceneFolder, loadJob: Job): SceneRenderer
+    suspend fun load(
+        folder: SceneFolder,
+        loadJob: Job,
+        preloadedCore: PreloadedCoreHandle,
+    ): SceneRenderer
 
     fun draw(frameTime: Duration): Boolean
 

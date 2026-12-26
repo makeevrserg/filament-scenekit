@@ -1,13 +1,20 @@
 package ru.astrainteractive.scenekit.core.filament
 
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withContext
 import ru.astrainteractive.scenekit.core.folder.okio.SceneFolder
 import ru.astrainteractive.scenekit.core.log.api.SceneLogger
 import ru.astrainteractive.scenekit.core.model.SceneRenderError
 import ru.astrainteractive.scenekit.core.model.SceneRuntimeConfig
+import ru.astrainteractive.scenekit.core.pacing.memory.LoadTiming
 import ru.astrainteractive.scenekit.core.pacing.model.LoadMilestone
 import ru.astrainteractive.scenekit.core.pacing.util.formatMillis
 import kotlin.time.TimeSource
@@ -15,33 +22,62 @@ import kotlin.time.TimeSource
 public class SceneKitRuntime internal constructor(
     private val config: SceneRuntimeConfig,
     private val lane: RenderLane,
+    loadDispatcher: CoroutineDispatcher,
     private val engineFactory: SceneEngine.Factory,
+    private val coreLoader: SceneCoreLoader,
     private val sceneFactory: SceneKitScene.Factory,
     private val logger: SceneLogger,
 ) : AutoCloseable {
     private val loadPermits = Semaphore(config.concurrentLoads.coerceAtLeast(1))
+    private val preloadScope = CoroutineScope(SupervisorJob() + loadDispatcher)
     private val engineState = MutableStateFlow<EngineState>(EngineState.Loading)
     private var createdEngine: SceneEngine? = null
 
     public suspend fun openScene(folder: SceneFolder): SceneKitScene {
         val requested = TimeSource.Monotonic.markNow()
-        val readyState = engineState.first { state -> state !is EngineState.Loading }
-        val sceneEngine = when (readyState) {
-            is EngineState.Ready -> readyState.engine
-            is EngineState.Failed -> throw readyState.error
-            EngineState.Closed -> throw SceneRenderError("SceneKitRuntime is closed", null)
-            EngineState.Loading -> error("Engine state remained loading")
-        }
-        val engineReadyAt = TimeSource.Monotonic.markNow()
+        val timing = LoadTiming(
+            sceneName = folder.name,
+            started = requested,
+            logger = logger,
+            cacheStatsProvider = { createdEngine?.formatPipelineCacheStats().orEmpty() },
+        )
         loadPermits.acquire()
         val permitted = TimeSource.Monotonic.markNow()
+        val coreDeferred = preloadScope.async {
+            coreLoader.invoke(
+                folder = folder,
+                loadJob = coroutineContext.job,
+                timing = timing,
+            )
+        }
+        val coreHandle = PreloadedCoreHandle(
+            deferred = coreDeferred,
+            folder = folder,
+            logger = logger,
+        )
         var opened: SceneKitScene? = null
         try {
+            val readyState = engineState.first { state -> state !is EngineState.Loading }
+            val sceneEngine = when (readyState) {
+                is EngineState.Ready -> readyState.engine
+                is EngineState.Failed -> throw readyState.error
+                EngineState.Closed -> throw SceneRenderError("SceneKitRuntime is closed", null)
+                EngineState.Loading -> error("Engine state remained loading")
+            }
+            val engineReadyAt = TimeSource.Monotonic.markNow()
             val scene = withContext(lane.dispatcher) {
                 if (createdEngine == null) throw SceneRenderError("SceneKitRuntime is closed", null)
-                val created = sceneFactory.invoke(sceneEngine, folder)
+                val created = sceneFactory.invoke(
+                    engine = sceneEngine,
+                    folder = folder,
+                    timing = timing,
+                    preloadedCore = coreHandle,
+                )
                 opened = created
-                created.driver.loading.invokeOnCompletion { loadPermits.release() }
+                created.driver.loading.invokeOnCompletion {
+                    coreHandle.cancelIfUnclaimed()
+                    loadPermits.release()
+                }
                 created
             }
             val openedAt = TimeSource.Monotonic.markNow()
@@ -49,13 +85,18 @@ public class SceneKitRuntime internal constructor(
                 scene.target.timing.recordMilestone(LoadMilestone.OPENED, openedAt)
                 scene.target.timing.recordQueueWaits(
                     engineWait = engineReadyAt - requested,
-                    permitWait = permitted - engineReadyAt,
+                    permitWait = permitted - requested,
                 )
             }
             return scene
         } catch (t: Throwable) {
             val scene = opened
-            if (scene == null) loadPermits.release() else scene.close()
+            if (scene == null) {
+                coreHandle.cancelIfUnclaimed()
+                loadPermits.release()
+            } else {
+                scene.close()
+            }
             throw t
         }
     }
@@ -73,8 +114,21 @@ public class SceneKitRuntime internal constructor(
         return scene
     }
 
+    public fun flushPipelineCache() {
+        lane.post {
+            createdEngine?.flushPipelineCache()
+        }
+    }
+
+    public fun reclaimMemory() {
+        lane.post {
+            createdEngine?.reclaimMemory()
+        }
+    }
+
     override fun close() {
         engineState.value = EngineState.Closed
+        preloadScope.cancel()
         lane.post {
             createdEngine?.close()
             createdEngine = null

@@ -12,15 +12,19 @@ import ru.astrainteractive.scenekit.core.folder.okio.readDirectOrNull
 import ru.astrainteractive.scenekit.core.image.api.ImageDecoder
 import ru.astrainteractive.scenekit.core.log.api.SceneLogger
 import ru.astrainteractive.scenekit.core.material.model.AstcArray
+import ru.astrainteractive.scenekit.core.material.model.AstcBlockSize
+import ru.astrainteractive.scenekit.core.material.model.AstcImage
 import ru.astrainteractive.scenekit.core.material.model.Ktx2Header
 import ru.astrainteractive.scenekit.core.material.model.PendingLayer
 import ru.astrainteractive.scenekit.core.material.model.SamplerSpec
+import ru.astrainteractive.scenekit.core.pacing.util.formatMillis
 import ru.astrainteractive.scenekit.core.util.computeMipLevelSize
 import ru.astrainteractive.scenekit.core.util.readAstcImage
 import ru.astrainteractive.scenekit.core.util.sliceRegion
 import ru.astrainteractive.scenekit.core.util.toDirectByteBuffer
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.time.TimeSource
 
 internal class MaterialTextureStore(
     private val sceneEngine: SceneEngine,
@@ -68,40 +72,98 @@ internal class MaterialTextureStore(
         return "${sampler.srgb}:${sampler.width}x${sampler.height}:${sampler.textures}"
     }
 
-    private fun readAstcArray(sampler: SamplerSpec, isAstcSupported: Boolean): AstcArray? {
-        if (!isAstcSupported) return null
-        val layers = sampler.textures.map { textureIndex ->
-            val uri = bakedAstcTextureUris.getOrNull(textureIndex)?.takeIf(String::isNotEmpty) ?: return null
-            val file = folder.readDirectOrNull(uri) ?: return null
-            val image = readAstcImage(
-                file = file,
-                width = sampler.width,
-                height = sampler.height,
-                isSrgb = sampler.srgb,
-            )
-            if (image == null) {
-                val space = if (sampler.srgb) "sRGB" else "linear"
-                val message = "baked ASTC image $uri does not fit " +
-                    "${sampler.width}x${sampler.height} $space 4x4 with a full mip chain"
-                logger.warn(LOG_TAG, message)
-                return null
-            }
-            image
+    private fun readAstcLayer(sampler: SamplerSpec, textureIndex: Int): AstcImage? {
+        val uri = bakedAstcTextureUris.getOrNull(textureIndex)?.takeIf(String::isNotEmpty) ?: return null
+        val file = folder.readDirectOrNull(uri) ?: return null
+        val image = readAstcImage(
+            file = file,
+            width = sampler.width,
+            height = sampler.height,
+            isSrgb = sampler.srgb,
+        )
+        if (image == null) {
+            val space = if (sampler.srgb) "sRGB" else "linear"
+            val message = "baked ASTC image $uri does not fit " +
+                "${sampler.width}x${sampler.height} $space ASTC (4x4/6x6/8x8) with a full mip chain"
+            logger.warn(LOG_TAG, message)
+            return null
         }
-        return AstcArray(layers)
+        return image
     }
 
-    private fun uploadAstcArray(sampler: SamplerSpec, array: AstcArray): Texture {
-        val compressedType = if (sampler.srgb) {
+    private fun buildHomogeneousAstcArray(sampler: SamplerSpec, layers: List<AstcImage?>): AstcArray? {
+        if (layers.isEmpty()) return null
+        val valid = layers.filterNotNull()
+        if (valid.size != layers.size) return null
+        val blockSize = valid.first().blockSize
+        val hasMixedBlocks = valid.any { image -> image.blockSize != blockSize }
+        if (hasMixedBlocks) {
+            logger.warn(LOG_TAG, "baked ASTC array ${sampler.name} mixes block sizes; falling back to RGBA")
+            return null
+        }
+        if (!sceneEngine.isAstcBlockSupported(blockSize)) {
+            val message = "GPU does not support ASTC ${blockSize.label} for ${sampler.name}; falling back to RGBA"
+            logger.warn(LOG_TAG, message)
+            return null
+        }
+        return AstcArray(blockSize = blockSize, layers = valid)
+    }
+
+    private fun readAstcArray(sampler: SamplerSpec): AstcArray? {
+        if (sampler.textures.isEmpty()) return null
+        val isAnyAstcSupported = AstcBlockSize.entries.any(sceneEngine::isAstcBlockSupported)
+        if (!isAnyAstcSupported) return null
+        val layers = sampler.textures.map { textureIndex ->
+            readAstcLayer(sampler, textureIndex) ?: return null
+        }
+        return buildHomogeneousAstcArray(sampler, layers)
+    }
+
+    private fun resolveAstcCompressedType(
+        blockSize: AstcBlockSize,
+        isSrgb: Boolean,
+    ): Texture.CompressedType = when (blockSize) {
+        AstcBlockSize.B4X4 -> if (isSrgb) {
             Texture.CompressedType.SRGB8_ALPHA8_ASTC_4x4
         } else {
             Texture.CompressedType.RGBA_ASTC_4x4
         }
-        val internalFormat = if (sampler.srgb) {
+        AstcBlockSize.B6X6 -> if (isSrgb) {
+            Texture.CompressedType.SRGB8_ALPHA8_ASTC_6x6
+        } else {
+            Texture.CompressedType.RGBA_ASTC_6x6
+        }
+        AstcBlockSize.B8X8 -> if (isSrgb) {
+            Texture.CompressedType.SRGB8_ALPHA8_ASTC_8x8
+        } else {
+            Texture.CompressedType.RGBA_ASTC_8x8
+        }
+    }
+
+    private fun resolveAstcInternalFormat(
+        blockSize: AstcBlockSize,
+        isSrgb: Boolean,
+    ): Texture.InternalFormat = when (blockSize) {
+        AstcBlockSize.B4X4 -> if (isSrgb) {
             Texture.InternalFormat.SRGB8_ALPHA8_ASTC_4x4
         } else {
             Texture.InternalFormat.RGBA_ASTC_4x4
         }
+        AstcBlockSize.B6X6 -> if (isSrgb) {
+            Texture.InternalFormat.SRGB8_ALPHA8_ASTC_6x6
+        } else {
+            Texture.InternalFormat.RGBA_ASTC_6x6
+        }
+        AstcBlockSize.B8X8 -> if (isSrgb) {
+            Texture.InternalFormat.SRGB8_ALPHA8_ASTC_8x8
+        } else {
+            Texture.InternalFormat.RGBA_ASTC_8x8
+        }
+    }
+
+    private fun uploadAstcArray(sampler: SamplerSpec, array: AstcArray): Texture {
+        val compressedType = resolveAstcCompressedType(array.blockSize, sampler.srgb)
+        val internalFormat = resolveAstcInternalFormat(array.blockSize, sampler.srgb)
         val texture = Texture.Builder()
             .width(sampler.width)
             .height(sampler.height)
@@ -215,28 +277,10 @@ internal class MaterialTextureStore(
         return texture
     }
 
-    suspend fun preloadImageArrays(samplers: List<SamplerSpec>, dispatcher: CoroutineDispatcher) {
-        val wanted = samplers
-            .distinctBy(::buildImageArrayKey)
-            .filter { sampler -> buildImageArrayKey(sampler) !in imageArrays }
-        if (wanted.isEmpty()) return
-        val isAstcSupported = sceneEngine.isAstcSupported
-        val compressedList = coroutineScope {
-            wanted
-                .map { sampler -> async(dispatcher) { readAstcArray(sampler, isAstcSupported) } }
-                .awaitAll()
-        }
-        val rgbaSamplers = mutableListOf<SamplerSpec>()
-        wanted.forEachIndexed { index, sampler ->
-            val array = compressedList[index]
-            if (array != null) {
-                imageArrays[buildImageArrayKey(sampler)] = uploadAstcArray(sampler, array)
-                yield()
-            } else {
-                rgbaSamplers += sampler
-            }
-        }
-        if (rgbaSamplers.isEmpty()) return
+    private suspend fun preloadRgbaImageArrays(
+        rgbaSamplers: List<SamplerSpec>,
+        dispatcher: CoroutineDispatcher,
+    ) {
         val layersList = coroutineScope {
             rgbaSamplers
                 .map { sampler ->
@@ -273,10 +317,52 @@ internal class MaterialTextureStore(
         }
     }
 
+    suspend fun preloadImageArrays(samplers: List<SamplerSpec>, dispatcher: CoroutineDispatcher) {
+        val wanted = samplers
+            .distinctBy(::buildImageArrayKey)
+            .filter { sampler -> sampler.textures.isNotEmpty() && buildImageArrayKey(sampler) !in imageArrays }
+        if (wanted.isEmpty()) return
+        val isAnyAstcSupported = AstcBlockSize.entries.any(sceneEngine::isAstcBlockSupported)
+        val readStart = TimeSource.Monotonic.markNow()
+        val compressedList = if (!isAnyAstcSupported) {
+            List(wanted.size) { null }
+        } else {
+            val layersBySampler = coroutineScope {
+                val deferredBySampler = wanted.map { sampler ->
+                    sampler.textures.map { textureIndex ->
+                        async(dispatcher) { readAstcLayer(sampler, textureIndex) }
+                    }
+                }
+                deferredBySampler.map { deferredLayers -> deferredLayers.awaitAll() }
+            }
+            wanted.zip(layersBySampler) { sampler, layers ->
+                buildHomogeneousAstcArray(sampler, layers)
+            }
+        }
+        val readDuration = readStart.elapsedNow()
+        val uploadStart = TimeSource.Monotonic.markNow()
+        val rgbaSamplers = mutableListOf<SamplerSpec>()
+        wanted.forEachIndexed { index, sampler ->
+            val array = compressedList[index]
+            if (array != null) {
+                imageArrays[buildImageArrayKey(sampler)] = uploadAstcArray(sampler, array)
+                yield()
+            } else {
+                rgbaSamplers += sampler
+            }
+        }
+        val uploadDuration = uploadStart.elapsedNow()
+        val layerCount = wanted.sumOf { sampler -> sampler.textures.size }
+        val message = "scene=${folder.name} arrays=${wanted.size} layers=$layerCount " +
+            "astcRead=${readDuration.formatMillis()}ms astcUpload=${uploadDuration.formatMillis()}ms"
+        logger.info(LOG_TAG, message)
+        if (rgbaSamplers.isNotEmpty()) preloadRgbaImageArrays(rgbaSamplers, dispatcher)
+    }
+
     fun resolveImageArray(sampler: SamplerSpec): Texture {
         return imageArrays.getOrPut(buildImageArrayKey(sampler)) {
             if (sampler.textures.isEmpty()) return@getOrPut fallbackArray
-            readAstcArray(sampler, sceneEngine.isAstcSupported)?.let { array ->
+            readAstcArray(sampler)?.let { array ->
                 return@getOrPut uploadAstcArray(sampler, array)
             }
             val layers = sampler.textures.map { index -> readBakedLayer(sampler, index) ?: decodeLayer(sampler, index) }

@@ -24,7 +24,7 @@ import java.io.IOException
 internal class SceneLook(
     private val stage: SceneStage,
     viewDesc: ViewDesc?,
-    environment: EnvironmentDesc?,
+    private val environment: EnvironmentDesc?,
     castsShadows: Boolean,
     hasRefraction: Boolean,
     private val folder: SceneFolder,
@@ -34,10 +34,12 @@ internal class SceneLook(
 ) : AutoCloseable {
     private val engine = stage.engine
     private val toneMapping: ToneMappingDesc? = viewDesc?.tone_mapping
+    private var preloadedEnvironment: Map<String, PreloadedCubemap> = preloadedEnvironment
     private var colorGrading: ColorGrading? = null
     private var indirectLight: IndirectLight? = null
     private var skybox: Skybox? = null
     private var saturation = 1f
+    private var isEnvironmentLoaded = false
 
     private fun applyToneMapping() {
         val tone = toneMapping
@@ -64,11 +66,11 @@ internal class SceneLook(
 
     private fun loadIndirectLight(
         ibl: IblDesc,
-        preloadedEnvironment: Map<String, PreloadedCubemap>,
+        preloaded: Map<String, PreloadedCubemap>,
     ) {
         val file = "assets/ibl/${ibl.uid}_ibl.ktx"
-        val preloaded = preloadedEnvironment[file]
-        val fallbackBytes = if (preloaded == null) {
+        val cached = preloaded[file]
+        val fallbackBytes = if (cached == null) {
             if (!folder.exists(file)) {
                 logger.warn(LOG_TAG, "environment file missing: $file")
                 return
@@ -77,14 +79,14 @@ internal class SceneLook(
         } else {
             null
         }
-        val buffer = preloaded?.buffer ?: fallbackBytes?.toDirectByteBuffer() ?: return
+        val buffer = cached?.buffer ?: fallbackBytes?.toDirectByteBuffer() ?: return
         val harmonics = KTX1Loader.getSphericalHarmonics(buffer.duplicate())
         if (harmonics == null) {
             logger.warn(LOG_TAG, "environment $file has no spherical harmonics")
             return
         }
-        val cube = if (preloaded != null) {
-            stage.sceneEngine.resolveCubemap(preloaded.hash, preloaded.buffer)
+        val cube = if (cached != null) {
+            stage.sceneEngine.resolveCubemap(cached.hash, cached.buffer)
         } else {
             stage.sceneEngine.resolveCubemap(fallbackBytes ?: return)
         }
@@ -100,12 +102,12 @@ internal class SceneLook(
 
     private fun loadSkybox(
         uid: String,
-        preloadedEnvironment: Map<String, PreloadedCubemap>,
+        preloaded: Map<String, PreloadedCubemap>,
     ) {
         val file = "assets/ibl/${uid}_skybox.ktx"
-        val preloaded = preloadedEnvironment[file]
-        val cube = if (preloaded != null) {
-            stage.sceneEngine.resolveCubemap(preloaded.hash, preloaded.buffer)
+        val cached = preloaded[file]
+        val cube = if (cached != null) {
+            stage.sceneEngine.resolveCubemap(cached.hash, cached.buffer)
         } else {
             if (!folder.exists(file)) {
                 logger.warn(LOG_TAG, "environment file missing: $file")
@@ -122,15 +124,15 @@ internal class SceneLook(
     }
 
     private fun applyEnvironment(
-        environment: EnvironmentDesc,
-        preloadedEnvironment: Map<String, PreloadedCubemap>,
+        desc: EnvironmentDesc,
+        preloaded: Map<String, PreloadedCubemap>,
     ) {
-        environment.clear_color?.let { rgb -> stage.setClearColor(rgb.toOpaqueRgba()) }
-        environment.ibl.forEach { ibl ->
+        desc.clear_color?.let { rgb -> stage.setClearColor(rgb.toOpaqueRgba()) }
+        desc.ibl.forEach { ibl ->
             runCatching {
                 Utils.init()
-                if (ibl.lights && !options.isIndirectLightDisabled) loadIndirectLight(ibl, preloadedEnvironment)
-                if (ibl.visible) loadSkybox(ibl.uid, preloadedEnvironment)
+                if (ibl.lights && !options.isIndirectLightDisabled) loadIndirectLight(ibl, preloaded)
+                if (ibl.visible) loadSkybox(ibl.uid, preloaded)
             }.onFailure { t ->
                 val error = when (t) {
                     is IOException -> SceneEnvironmentError("Failed to read environment ${ibl.uid}", t)
@@ -142,13 +144,23 @@ internal class SceneLook(
         }
     }
 
+    fun loadEnvironment() {
+        if (isEnvironmentLoaded) return
+        isEnvironmentLoaded = true
+        val preloaded = preloadedEnvironment
+        preloadedEnvironment = emptyMap()
+        applyToneMapping()
+        environment?.let { desc -> applyEnvironment(desc, preloaded) }
+    }
+
     fun setSaturation(value: Float) {
         if (value == saturation) return
         saturation = value
-        applyToneMapping()
+        if (isEnvironmentLoaded) applyToneMapping()
     }
 
     override fun close() {
+        preloadedEnvironment = emptyMap()
         stage.scene.indirectLight = null
         stage.scene.skybox = null
         stage.view.colorGrading = null
@@ -158,16 +170,9 @@ internal class SceneLook(
     }
 
     init {
-        try {
-            viewDesc?.let { desc -> stage.view.applyViewDesc(desc, options) }
-            if (!castsShadows) stage.view.isShadowingEnabled = false
-            stage.view.setScreenSpaceRefractionEnabled(hasRefraction)
-            applyToneMapping()
-            environment?.let { desc -> applyEnvironment(desc, preloadedEnvironment) }
-        } catch (t: Throwable) {
-            close()
-            throw t
-        }
+        viewDesc?.let { desc -> stage.view.applyViewDesc(desc, options) }
+        if (!castsShadows) stage.view.isShadowingEnabled = false
+        stage.view.setScreenSpaceRefractionEnabled(hasRefraction)
     }
 
     private companion object {

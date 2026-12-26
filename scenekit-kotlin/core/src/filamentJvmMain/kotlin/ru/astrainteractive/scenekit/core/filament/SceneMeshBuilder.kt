@@ -14,6 +14,7 @@ import ru.astrainteractive.scenekit.core.manifest.util.isDrawClonerSources
 import ru.astrainteractive.scenekit.core.manifest.util.resolveLightScale
 import ru.astrainteractive.scenekit.core.manifest.util.skippedMaterials
 import ru.astrainteractive.scenekit.core.material.model.MeshKind
+import ru.astrainteractive.scenekit.core.util.computeUnionBoundingBox
 import ru.astrainteractive.scenekit.core.util.shouldCastShadows
 import ru.astrainteractive.scenekit.core.util.sliceLittleEndianRegion
 import ru.astrainteractive.scenekit.core.util.toFilamentLightType
@@ -101,15 +102,22 @@ internal class SceneMeshBuilder(
     fun buildRenderable(
         drawables: List<Drawable>,
         instanceCount: Int?,
+        enableCulling: Boolean = false,
     ): Int {
         val entity = entities.create()
         transforms.create(entity)
         val hasAdditive = drawables.any { item -> materials.catalog.resolveBlending(item.materialId) == "add" }
         val shadows = castsShadows && !hasAdditive
+        val unionBox = if (enableCulling && instanceCount == null) {
+            computeUnionBoundingBox(drawables.map { drawable -> drawable.part.box })
+        } else {
+            null
+        }
         val builder = RenderableManager.Builder(drawables.size)
-            .culling(false)
+            .culling(unionBox != null)
             .castShadows(shadows)
             .receiveShadows(shadows)
+        unionBox?.let(builder::boundingBox)
         drawables.forEachIndexed { index, drawable ->
             builder.geometry(
                 index,
@@ -174,6 +182,7 @@ internal class SceneMeshBuilder(
         val entity = buildRenderable(
             drawables = drawables,
             instanceCount = null,
+            enableCulling = !isDeformed,
         )
         nodeState.setWorld(entity, index)
         meshNodes += MeshNode(index, entity)

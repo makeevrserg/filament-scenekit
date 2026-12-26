@@ -11,10 +11,14 @@ internal class SurfaceHolderSceneBinding(
     scene: SceneKitScene,
     private val view: SurfaceView,
     frameHeight: Int,
+    viewportCropWidth: Int,
+    viewportCropHeight: Int,
     isVisible: Boolean,
 ) : SceneViewBinding(
     scene = scene,
     frameHeight = frameHeight,
+    viewportCropWidth = viewportCropWidth,
+    viewportCropHeight = viewportCropHeight,
     isVisible = isVisible,
 ), SurfaceHolder.Callback {
     private fun bind(
@@ -24,6 +28,8 @@ internal class SurfaceHolderSceneBinding(
     ) {
         if (!isBinding || width <= 0 || height <= 0) return
         val boundFrameHeight = selectFrameHeight(height)
+        val cropWidth = currentViewportCropWidth
+        val cropHeight = currentViewportCropHeight
         scene.driver.executor.runOnLane {
             scene.target.bindOutput(
                 next = SceneOutput.Holder(surface),
@@ -31,6 +37,8 @@ internal class SurfaceHolderSceneBinding(
                 height = height,
                 frameHeight = boundFrameHeight,
                 attachment = attachment,
+                viewportCropWidth = cropWidth,
+                viewportCropHeight = cropHeight,
             )
         }
         scene.driver.drawWhenLoaded()
