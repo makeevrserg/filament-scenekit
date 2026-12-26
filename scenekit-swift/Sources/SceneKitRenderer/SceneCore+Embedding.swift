@@ -10,6 +10,16 @@ extension SceneCore {
         isDirty = true
     }
 
+    package func fireTrigger(_ name: String) throws {
+        try renderer.applyTrigger(name)
+        isDirty = true
+    }
+
+    package func setCamera(_ camera: ViewCamera) {
+        stage.setViewCamera(camera)
+        isDirty = true
+    }
+
     package func step(seconds: Float) throws {
         renderer.step(seconds)
         isDirty = true

@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) enum ToolResolution {
+pub enum ToolResolution {
     Found { path: PathBuf },
     Missing { message: String },
 }

@@ -2,20 +2,20 @@ use crate::file::ensure_executable;
 use crate::model::ToolResolution;
 use godot::builtin::GString;
 use godot::classes::{Os, ProjectSettings};
-use godot::obj::{Gd, Singleton};
+use godot::obj::Gd;
 use std::env::consts::{EXE_SUFFIX, OS};
 use std::path::PathBuf;
 
-pub(crate) struct ResolveExportToolUseCase {
+pub struct ResolveExportToolUseCase {
     project_settings: Gd<ProjectSettings>,
     os: Gd<Os>,
 }
 
 impl ResolveExportToolUseCase {
-    pub(crate) fn new() -> Self {
+    pub fn new(project_settings: Gd<ProjectSettings>, os: Gd<Os>) -> Self {
         Self {
-            project_settings: ProjectSettings::singleton(),
-            os: Os::singleton(),
+            project_settings,
+            os,
         }
     }
 
@@ -59,7 +59,7 @@ impl ResolveExportToolUseCase {
         Some(bin.join(format!("{name}{EXE_SUFFIX}")))
     }
 
-    pub(crate) fn invoke(&self, name: &str) -> ToolResolution {
+    pub fn invoke(&self, name: &str) -> ToolResolution {
         let bundled = self.build_bundled_tool_path(name);
         if bundled.is_file() {
             return match ensure_executable(&bundled) {

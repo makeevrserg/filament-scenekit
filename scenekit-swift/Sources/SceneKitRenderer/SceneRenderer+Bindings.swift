@@ -34,10 +34,18 @@ extension SceneRenderer {
         }
     }
 
-    internal func fire(_ name: String) {
+    internal func applyTrigger(_ name: String) throws {
         var command: Sceneapi_V1_Command = .init()
         command.fire = .with { $0.id = name }
-        send(command, what: "trigger \(name)")
+        try execute(command)
+    }
+
+    internal func fire(_ name: String) {
+        do {
+            try applyTrigger(name)
+        } catch {
+            print("trigger \(name) refused: \(error)")
+        }
     }
 
     internal func send(_ command: Sceneapi_V1_Command, what: String) {

@@ -218,6 +218,12 @@ void skf_stage_set_vertical_fov(SKFStage *stage, double degrees, double aspect, 
     stage->camera->setProjection(degrees, aspect, near, far, Camera::Fov::VERTICAL);
 }
 
+void skf_stage_set_projection(SKFStage *stage, const double *matrix, double near, double far) {
+    mat4 value;
+    std::memcpy(&value, matrix, sizeof(double) * 16);
+    stage->camera->setCustomProjection(value, near, far);
+}
+
 void skf_stage_set_camera_model(SKFStage *stage, const float *matrix) {
     mat4f value;
     std::memcpy(&value, matrix, sizeof(float) * 16);

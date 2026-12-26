@@ -11,6 +11,7 @@ sk-godot-binding.workspace = true
 sk-godot-block.workspace = true
 sk-godot-environment.workspace = true
 sk-godot-export.workspace = true
+sk-godot-filament.workspace = true
 sk-godot-graph.workspace = true
 sk-godot-hud.workspace = true
 sk-godot-manifest.workspace = true

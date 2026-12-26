@@ -127,9 +127,13 @@ pub mod material {
     }
 
     pub mod util {
+        pub use cached_material_compile::compile_cached_materials;
         pub use material_compile::{compile_materials, format_compile_report};
+        pub(crate) use material_compile::{compile_shader, write_generated_materials};
+        pub(crate) use material_generate::build_shader_key;
         pub use material_generate::{generate_full, generate_shaders};
         pub(crate) use params_build::build_params_json;
+        mod cached_material_compile;
         mod compile_preset_ext;
         mod kind_ext;
         mod material_compile;
