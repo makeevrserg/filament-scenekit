@@ -15,6 +15,13 @@ impl NamedScene {
         let text = self.node.get(property).try_to_relaxed::<GString>();
         text.unwrap_or_default().to_string()
     }
+
+    fn read_renderer_text(&self, property: &str) -> String {
+        if !self.node.has_signal("renderer_status_changed") {
+            return String::new();
+        }
+        self.read_text(property)
+    }
 }
 
 impl HudScene for NamedScene {
@@ -35,14 +42,11 @@ impl HudScene for NamedScene {
     }
 
     fn renderer(&self) -> String {
-        if !self.node.has_signal("renderer_status_changed") {
-            return String::new();
-        }
-        self.read_text("preview_renderer")
+        self.read_renderer_text("preview_renderer")
     }
 
     fn renderer_status(&self) -> String {
-        self.read_text("renderer_status")
+        self.read_renderer_text("renderer_status")
     }
 
     fn bindings(&self) -> Vec<BindingInfo> {

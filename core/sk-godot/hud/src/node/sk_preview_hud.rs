@@ -806,6 +806,7 @@ impl SkPreviewHud {
         self.fit_renderer_status(size.x);
         let tight_top = self.compute_tight_panel_top();
         let is_stacked = size.x < Self::WIDE_DOCK_WIDTH;
+        let has_second_row = is_stacked && self.has_renderer();
         if let Some(rows) = self.dock_rows.as_mut() {
             rows.set_vertical(is_stacked);
         }
@@ -822,7 +823,7 @@ impl SkPreviewHud {
             };
             panel.set_offset(Side::LEFT, -(width + 14.0));
             panel.set_offset(Side::TOP, if is_tight { tight_top } else { 14.0 });
-            panel.set_offset(Side::BOTTOM, if is_stacked { -112.0 } else { -74.0 });
+            panel.set_offset(Side::BOTTOM, if has_second_row { -112.0 } else { -74.0 });
         }
         let show_speeds = size.x >= 640.0;
         if let Some(separator) = self.speed_separator.as_mut() {
