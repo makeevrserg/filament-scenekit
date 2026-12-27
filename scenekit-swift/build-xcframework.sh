@@ -10,7 +10,19 @@ targets=(aarch64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim)
 
 cd "$core"
 for target in "${targets[@]}"; do
-  cargo rustc --release -p sk-ffi --lib --crate-type staticlib --target "$target"
+  case "$target" in
+    *-apple-ios*)
+      IPHONEOS_DEPLOYMENT_TARGET=17.0 \
+        cargo rustc --release -p sk-ffi --lib --crate-type staticlib --target "$target"
+      ;;
+    *-apple-darwin)
+      MACOSX_DEPLOYMENT_TARGET=14.0 \
+        cargo rustc --release -p sk-ffi --lib --crate-type staticlib --target "$target"
+      ;;
+    *)
+      cargo rustc --release -p sk-ffi --lib --crate-type staticlib --target "$target"
+      ;;
+  esac
 done
 cargo build --release -p sk-ffi
 
