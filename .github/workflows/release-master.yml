@@ -30,20 +30,17 @@ jobs:
     name: "JVM Natives"
     needs: [ validate_gradle_wrapper ]
     uses: ./.github/workflows/call-assemble-jvm-natives.yml
-  # Maven Central cannot take a version back, so it publishes only after every other product is built
-  publish_maven_central:
-    name: "Maven Central"
+  # Reposilite does not accept a version twice, so it publishes only after every other product is built
+  publish_reposilite:
+    name: "Reposilite"
     needs: [ assemble_godot_addon, assemble_xcframework, assemble_jvm_natives ]
-    uses: ./.github/workflows/call-publish-maven-central.yml
+    uses: ./.github/workflows/call-publish-reposilite.yml
     secrets:
-      ORG_GRADLE_PROJECT_MAVENCENTRALUSERNAME: ${{ secrets.ORG_GRADLE_PROJECT_MAVENCENTRALUSERNAME }}
-      ORG_GRADLE_PROJECT_MAVENCENTRALPASSWORD: ${{ secrets.ORG_GRADLE_PROJECT_MAVENCENTRALPASSWORD }}
-      ORG_GRADLE_PROJECT_SIGNINGINMEMORYKEY: ${{ secrets.ORG_GRADLE_PROJECT_SIGNINGINMEMORYKEY }}
-      ORG_GRADLE_PROJECT_SIGNINGINMEMORYKEYID: ${{ secrets.ORG_GRADLE_PROJECT_SIGNINGINMEMORYKEYID }}
-      ORG_GRADLE_PROJECT_SIGNINGINMEMORYKEYPASSWORD: ${{ secrets.ORG_GRADLE_PROJECT_SIGNINGINMEMORYKEYPASSWORD }}
+      ORG_GRADLE_PROJECT_REPOSILITEUSERNAME: ${{ secrets.ORG_GRADLE_PROJECT_REPOSILITEUSERNAME }}
+      ORG_GRADLE_PROJECT_REPOSILITEPASSWORD: ${{ secrets.ORG_GRADLE_PROJECT_REPOSILITEPASSWORD }}
   publish_github_release:
     name: "GitHub Release"
-    needs: [ publish_maven_central ]
+    needs: [ publish_reposilite ]
     permissions:
       contents: write
     uses: ./.github/workflows/call-publish-github-release.yml
