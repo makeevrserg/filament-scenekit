@@ -1,0 +1,62 @@
+name: "Run Unit Tests"
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  run_kotlin_unit_tests:
+    name: "Run Kotlin Unit Tests On ${{ matrix.platform }}"
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: "ubuntu-24.04"
+            gradle_tasks: ":scenekit-ffi:jvmTest :scenekit-core:testAndroidHostTest :scenekit-compose:testAndroidHostTest"
+            rust_targets: "aarch64-linux-android"
+          - platform: "macos-15"
+            gradle_tasks: ":scenekit-ffi:macosArm64Test"
+            rust_targets: ""
+    defaults:
+      run:
+        working-directory: scenekit-kotlin
+    steps:
+      - name: "Checkout Repository"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: "Set Up JDK"
+        uses: ./.github/actions/setup-jdk
+      - name: "Set Up Gradle"
+        uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
+      - name: "Set Up Rust"
+        uses: ./.github/actions/setup-rust
+        with:
+          targets: ${{ matrix.rust_targets }}
+      - name: "Set Up Android NDK"
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/setup-android-ndk
+      - name: "Make gradlew Executable"
+        run: chmod +x gradlew
+      - name: "Run Tests"
+        run: ./gradlew ${{ matrix.gradle_tasks }} --stacktrace
+
+  run_rust_unit_tests:
+    name: "Run Rust Unit Tests"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - name: "Checkout Repository"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: "Set Up Rust"
+        uses: ./.github/actions/setup-rust
+      - name: "Run cargo test"
+        run: cargo test --workspace --locked
