@@ -2,6 +2,11 @@ dependencyResolutionManagement {
     repositories {
         gradlePluginPortal()
         mavenCentral()
+        maven("https://reposilite.astrainteractive.ru/releases") {
+            content {
+                includeGroupAndSubgroups("ru.astrainteractive")
+            }
+        }
         google()
     }
     versionCatalogs {

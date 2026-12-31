@@ -45,3 +45,7 @@ jobs:
     name: "Kotlin Build"
     needs: [ validate_gradle_wrapper ]
     uses: ./.github/workflows/call-validate-kotlin-build.yml
+  run_unit_tests:
+    name: "Unit Tests"
+    needs: [ validate_gradle_wrapper ]
+    uses: ./.github/workflows/call-run-unit-tests.yml

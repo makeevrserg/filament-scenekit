@@ -143,7 +143,7 @@ What the ffi unit does (`scenekit-kotlin/ffi/build.gradle.kts`):
 - On a macOS host the unit also has the Kotlin/Native targets `iosArm64`, `iosSimulatorArm64` and `macosArm64`, which link `libsk_ffi.a` through cinterop.
 - Wire generates the protobuf classes from `core/proto` into `commonMain`.
 
-Published coordinates (group `ru.astrainteractive.scenekit` from `klibs.publish.groupId`, version `0.9.0` from `klibs.project.version.string` in `scenekit-kotlin/gradle.properties`), in `~/.m2/repository/ru/astrainteractive/scenekit/` after `publishToMavenLocal`, and on Maven Central after a release (see Releases below):
+Published coordinates (group `ru.astrainteractive.scenekit` from `klibs.publish.groupId`, version `0.9.2` from `klibs.project.version.string` in `scenekit-kotlin/gradle.properties`), in `~/.m2/repository/ru/astrainteractive/scenekit/` after `publishToMavenLocal`, and in `https://reposilite.astrainteractive.ru/releases` after a release (see Releases below):
 
 - `scenekit-ffi`, `scenekit-core`, `scenekit-compose` (KMP root) and their `-android` and `-jvm` variants.
 - `scenekit-ffi-iosarm64`, `scenekit-ffi-iossimulatorarm64` and `scenekit-ffi-macosarm64`, published only from a macOS host.
@@ -161,9 +161,9 @@ Once the Swift package's build dependencies are available, run `./scenekit-swift
 CI lives in `.github/workflows`: `call-*.yml` are reusable workflows, `validate-pull-request.yml` and `release-master.yml` call them.
 
 - **One version.** `klibs.project.version.string` in `scenekit-kotlin/gradle.properties` is the version of every product: the Kotlin artifacts, the Godot addon and the Swift package. The GitHub release tag is that version without a prefix.
-- **Pull requests into `master`** run `Validate Pull Request`: the Gradle wrapper checksum, a check that the version differs from the one on `master`, SwiftLint, the Godot addon build, the XCFramework build and `./gradlew assemble` of `scenekit-kotlin`. Bump the version in every pull request, because every push to `master` releases it.
-- **Every push to `master`** runs `Release Master`. It builds the Godot addon zip, the XCFrameworks and the Filament JNI library for Linux x64, Linux arm64 and Windows x64. Then it publishes `scenekit-kotlin` to Maven Central from a macOS runner with `-PreleaseBuild=true` and `-PfilamentArtifactsDir` (OxiKT cross-compiles `sk-ffi` for every desktop and Android target there). Last, it creates the GitHub release with `scenekit-godot-addon.zip`, `scenekit-swift.zip` (the Swift package with its generated `sk_ffi.swift` and `Proto/` and both XCFrameworks), `SkFFI.xcframework.zip` and `Filament.xcframework.zip`. Maven Central cannot take a version back, so the publication waits for every other product to build.
-- **Secrets.** The Maven Central publication needs the repository secrets `ORG_GRADLE_PROJECT_MAVENCENTRALUSERNAME`, `ORG_GRADLE_PROJECT_MAVENCENTRALPASSWORD`, `ORG_GRADLE_PROJECT_SIGNINGINMEMORYKEY`, `ORG_GRADLE_PROJECT_SIGNINGINMEMORYKEYID` and `ORG_GRADLE_PROJECT_SIGNINGINMEMORYKEYPASSWORD`. `ACTIONS_TOKEN` is optional; without it the release is created with the workflow token.
+- **Pull requests into `master`** run `Validate Pull Request`: the Gradle wrapper checksum, a check that the version differs from the one on `master`, SwiftLint, the Godot addon build, the XCFramework build, `./gradlew assemble` of `scenekit-kotlin` and the unit tests of `scenekit-kotlin` and `core/`. Bump the version in every pull request, because every push to `master` releases it.
+- **Every push to `master`** runs `Release Master`. It builds the Godot addon zip, the XCFrameworks and the Filament JNI library for Linux x64, Linux arm64 and Windows x64. Then it publishes `scenekit-kotlin` to Reposilite (`https://reposilite.astrainteractive.ru/releases`) from a macOS runner with `-PreleaseBuild=true` and `-PfilamentArtifactsDir` (OxiKT cross-compiles `sk-ffi` for every desktop and Android target there). Last, it creates the GitHub release with `scenekit-godot-addon.zip`, `scenekit-swift.zip` (the Swift package with its generated `sk_ffi.swift` and `Proto/` and both XCFrameworks), `SkFFI.xcframework.zip` and `Filament.xcframework.zip`. Reposilite does not accept a version twice, so the publication waits for every other product to build.
+- **Secrets.** The Reposilite publication needs the repository secrets `ORG_GRADLE_PROJECT_REPOSILITEUSERNAME` and `ORG_GRADLE_PROJECT_REPOSILITEPASSWORD`. `ACTIONS_TOKEN` is optional; without it the release is created with the workflow token.
 
 ## 4. Godot plugin and scene export
 
@@ -387,8 +387,8 @@ Example output size (from the handoffs): zen manifest 654 to 376 KB; all scene t
 ```kotlin
 // settings.gradle.kts: repositories { mavenLocal(); google(); mavenCentral(); maven("https://reposilite.astrainteractive.ru/releases") }
 // commonMain / jvmShared source set of your KMP module:
-implementation("com.flipperdevices.scenekit:scenekit-core:0.1.0")
-implementation("com.flipperdevices.scenekit:scenekit-compose:0.1.0")
+implementation("ru.astrainteractive.scenekit:scenekit-core:0.9.2")
+implementation("ru.astrainteractive.scenekit:scenekit-compose:0.9.2")
 ```
 
 - `scenekit-core` exposes coroutines and okio as `api`; on Android also `okio-assetfilesystem`.

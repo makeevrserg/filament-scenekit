@@ -41,7 +41,7 @@ jobs:
           body: |
             - Godot addon: `scenekit-godot-addon.zip`, unzip into the root of the Godot project.
             - Swift: `scenekit-swift.zip` is the Swift package with its generated sources and both XCFrameworks; `SkFFI.xcframework.zip` and `Filament.xcframework.zip` are the XCFrameworks alone.
-            - Kotlin: `ru.astrainteractive.scenekit:scenekit-core:${{ needs.read_project_properties.outputs.project_version }}` and `ru.astrainteractive.scenekit:scenekit-compose:${{ needs.read_project_properties.outputs.project_version }}` on Maven Central.
+            - Kotlin: `ru.astrainteractive.scenekit:scenekit-core:${{ needs.read_project_properties.outputs.project_version }}` and `ru.astrainteractive.scenekit:scenekit-compose:${{ needs.read_project_properties.outputs.project_version }}` in the Maven repository `https://reposilite.astrainteractive.ru/releases`.
           generate_release_notes: true
           draft: false
           prerelease: false

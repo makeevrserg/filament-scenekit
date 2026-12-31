@@ -1,39 +1,27 @@
-name: "Publish Maven Central"
+name: "Publish Reposilite"
 on:
   workflow_call:
     secrets:
-      ORG_GRADLE_PROJECT_MAVENCENTRALUSERNAME:
-        description: "Maven Central user token name"
+      ORG_GRADLE_PROJECT_REPOSILITEUSERNAME:
+        description: "Name of the Reposilite token that may write to /releases"
         required: true
-      ORG_GRADLE_PROJECT_MAVENCENTRALPASSWORD:
-        description: "Maven Central user token password"
-        required: true
-      ORG_GRADLE_PROJECT_SIGNINGINMEMORYKEY:
-        description: "PGP key that signs the publications"
-        required: true
-      ORG_GRADLE_PROJECT_SIGNINGINMEMORYKEYID:
-        description: "ID of the signing PGP key"
-        required: true
-      ORG_GRADLE_PROJECT_SIGNINGINMEMORYKEYPASSWORD:
-        description: "Password of the signing PGP key"
+      ORG_GRADLE_PROJECT_REPOSILITEPASSWORD:
+        description: "Secret of the Reposilite token"
         required: true
 
 permissions:
   contents: read
 
 jobs:
-  publish_maven_central:
-    name: "Publish scenekit-kotlin to Maven Central"
+  publish_reposilite:
+    name: "Publish scenekit-kotlin to Reposilite"
     # The Apple targets of scenekit-ffi build only on macOS. With -PreleaseBuild=true OxiKT also
     # cross-compiles sk-ffi for every desktop JVM target and all three Android ABIs from this host.
     runs-on: macos-15
     timeout-minutes: 120
     env:
-      ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.ORG_GRADLE_PROJECT_MAVENCENTRALUSERNAME }}
-      ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.ORG_GRADLE_PROJECT_MAVENCENTRALPASSWORD }}
-      ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.ORG_GRADLE_PROJECT_SIGNINGINMEMORYKEY }}
-      ORG_GRADLE_PROJECT_signingInMemoryKeyId: ${{ secrets.ORG_GRADLE_PROJECT_SIGNINGINMEMORYKEYID }}
-      ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.ORG_GRADLE_PROJECT_SIGNINGINMEMORYKEYPASSWORD }}
+      ORG_GRADLE_PROJECT_reposiliteUsername: ${{ secrets.ORG_GRADLE_PROJECT_REPOSILITEUSERNAME }}
+      ORG_GRADLE_PROJECT_reposilitePassword: ${{ secrets.ORG_GRADLE_PROJECT_REPOSILITEPASSWORD }}
       # Cross toolchains for the foreign desktop targets of sk-ffi, as in OxiKT's own publish workflow
       CC_x86_64_unknown_linux_gnu: x86_64-linux-gnu-gcc
       CXX_x86_64_unknown_linux_gnu: x86_64-linux-gnu-g++
@@ -88,9 +76,10 @@ jobs:
           ls -R
       - name: "Make gradlew Executable"
         run: chmod +x gradlew
-      - name: "Run publishAndReleaseToMavenCentral"
+      # Reposilite has no staging and refuses a second upload: delete a half-uploaded version there before re-running
+      - name: "Run publishAllPublicationsToReposiliteRepository"
         run: >-
-          ./gradlew publishAndReleaseToMavenCentral
+          ./gradlew publishAllPublicationsToReposiliteRepository
           -PreleaseBuild=true
           -PfilamentArtifactsDir="$RUNNER_TEMP/jvm-natives"
           --no-configuration-cache
